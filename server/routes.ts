@@ -14922,7 +14922,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const {
         Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
         AlignmentType, BorderStyle, WidthType, ShadingType,
-        convertInchesToTwip, SectionType, VerticalAlignSection,
+        convertInchesToTwip,
       } = await import("docx");
 
       // ── Palette ────────────────────────────────────────────────────────────
@@ -14944,7 +14944,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const cell = (children: any[], opts: any = {}) =>
         new TableCell({ borders: noAllBorders, children, ...opts });
       const run = (text: string, opts: any = {}) =>
-        new TextRun({ text, font: "Garamond", size: 22, color: DARK, ...opts });
+        new TextRun({ text, font: "Garamond", size: 20, color: DARK, ...opts });
       const para = (children: any[], opts: any = {}) =>
         new Paragraph({ children, spacing: { after: 100 }, ...opts });
       const secHead = (label: string) =>
@@ -14963,31 +14963,25 @@ Return your response in the following JSON format only (no markdown, no code blo
       const nextSteps = (proposal as any).nextSteps as string | null | undefined;
 
       // ══════════════════════════════════════════════════════════════════════
-      // SECTION 1 — Cover Page  (its own docx section → forced page break)
+      // COVER — studio name · rule · title · client table
       // ══════════════════════════════════════════════════════════════════════
       const coverChildren: any[] = [
-        // Studio name — prominent at top
+        // Studio name
         new Paragraph({
-          children: [new TextRun({ text: studioName.toUpperCase(), font: "Garamond", size: 72, bold: true, color: DARK })],
+          children: [new TextRun({ text: studioName.toUpperCase(), font: "Garamond", size: 40, bold: true, color: DARK })],
           spacing: { before: 0, after: 80 },
         }),
-        // Gold rule — tight under studio name
+        // Gold rule
         new Paragraph({
           children: [new TextRun({ text: "\u2014".repeat(12), font: "Garamond", size: 36, color: GOLD })],
           spacing: { after: 80 },
         }),
-        // "Design Proposal" label — tight under rule
+        // Proposal title (e.g. "Design Proposal — Chitra, 30 Little Gibbs")
         new Paragraph({
-          children: [new TextRun({ text: "Design Proposal", font: "Garamond", size: 28, color: GRAY, italics: true })],
-          spacing: { after: 360 },
-        }),
-        // Proposal title — moderate gap before client block
-        new Paragraph({
-          children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 60, bold: true, color: DARK })],
+          children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 32, bold: true, color: DARK })],
           spacing: { after: 480 },
         }),
-        // Two-column: Proposed To / Document Details
-        // cantSplit ensures Word never breaks this row across pages
+        // Two-column: PROPOSED FOR | DOCUMENT DETAILS
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
           borders: { top: nb, bottom: nb, left: nb, right: nb, insideH: nb, insideV: nb },
@@ -14998,10 +14992,10 @@ Return your response in the following JSON format only (no markdown, no code blo
                 borders: noAllBorders,
                 width: { size: 55, type: WidthType.PERCENTAGE },
                 children: [
-                  new Paragraph({ children: [new TextRun({ text: "PROPOSED TO", font: "Garamond", size: 18, color: GOLD, bold: true, characterSpacing: 150 })], spacing: { after: 80 } }),
-                  new Paragraph({ children: [new TextRun({ text: proposal.clientName, font: "Garamond", size: 32, bold: true, color: DARK })], spacing: { after: 60 } }),
-                  ...(proposal.clientEmail ? [new Paragraph({ children: [new TextRun({ text: proposal.clientEmail, font: "Garamond", size: 22, color: GRAY })], spacing: { after: 60 } })] : []),
-                  ...(brief?.propertyAddress ? [new Paragraph({ children: [new TextRun({ text: brief.propertyAddress, font: "Garamond", size: 22, color: GRAY })], spacing: { after: 0 } })] : [
+                  new Paragraph({ children: [new TextRun({ text: "PROPOSED FOR", font: "Garamond", size: 18, color: GOLD, bold: true, characterSpacing: 150 })], spacing: { after: 80 } }),
+                  new Paragraph({ children: [new TextRun({ text: proposal.clientName, font: "Garamond", size: 28, bold: true, color: DARK })], spacing: { after: 60 } }),
+                  ...(proposal.clientEmail ? [new Paragraph({ children: [new TextRun({ text: proposal.clientEmail, font: "Garamond", size: 20, color: GRAY })], spacing: { after: 60 } })] : []),
+                  ...(brief?.propertyAddress ? [new Paragraph({ children: [new TextRun({ text: brief.propertyAddress, font: "Garamond", size: 20, color: GRAY })], spacing: { after: 0 } })] : [
                     new Paragraph({ children: [], spacing: { after: 0 } }),
                   ]),
                 ],
@@ -15011,10 +15005,10 @@ Return your response in the following JSON format only (no markdown, no code blo
                 width: { size: 45, type: WidthType.PERCENTAGE },
                 children: [
                   new Paragraph({ children: [new TextRun({ text: "DOCUMENT DETAILS", font: "Garamond", size: 18, color: GOLD, bold: true, characterSpacing: 150 })], spacing: { after: 80 } }),
-                  new Paragraph({ children: [new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 22, color: DARK })], spacing: { after: 60 } }),
-                  new Paragraph({ children: [new TextRun({ text: `Valid until: ${validUntil}`, font: "Garamond", size: 22, color: DARK })], spacing: { after: 60 } }),
-                  new Paragraph({ children: [new TextRun({ text: "Confidential", font: "Garamond", size: 22, color: GRAY, italics: true })], spacing: { after: 60 } }),
-                  ...(brief?.projectType ? [new Paragraph({ children: [new TextRun({ text: `Project type: ${brief.projectType}`, font: "Garamond", size: 22, color: GRAY })], spacing: { after: 0 } })] : [
+                  new Paragraph({ children: [new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 20, color: DARK })], spacing: { after: 60 } }),
+                  new Paragraph({ children: [new TextRun({ text: `Valid until: ${validUntil}`, font: "Garamond", size: 20, color: DARK })], spacing: { after: 60 } }),
+                  new Paragraph({ children: [new TextRun({ text: "Confidential", font: "Garamond", size: 20, color: GRAY, italics: true })], spacing: { after: 60 } }),
+                  ...(brief?.projectType ? [new Paragraph({ children: [new TextRun({ text: `Project type: ${brief.projectType}`, font: "Garamond", size: 20, color: GRAY })], spacing: { after: 0 } })] : [
                     new Paragraph({ children: [], spacing: { after: 0 } }),
                   ]),
                 ],
@@ -15055,20 +15049,20 @@ Return your response in the following JSON format only (no markdown, no code blo
 
         const designRows: any[] = [];
         if (brief.stylePreferences) designRows.push(new TableRow({ children: [
-          cell([para([new TextRun({ text: "Aesthetic vision", font: "Garamond", size: 22, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
-          cell([para([new TextRun({ text: brief.stylePreferences, font: "Garamond", size: 22, color: DARK, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
+          cell([para([new TextRun({ text: "Aesthetic vision", font: "Garamond", size: 20, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
+          cell([para([new TextRun({ text: brief.stylePreferences, font: "Garamond", size: 20, color: DARK, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
         ]}));
         if (brief.mustHaves) designRows.push(new TableRow({ children: [
-          cell([para([new TextRun({ text: "Must-haves", font: "Garamond", size: 22, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
-          cell([para([new TextRun({ text: brief.mustHaves, font: "Garamond", size: 22, color: DARK })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
+          cell([para([new TextRun({ text: "Must-haves", font: "Garamond", size: 20, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
+          cell([para([new TextRun({ text: brief.mustHaves, font: "Garamond", size: 20, color: DARK })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
         ]}));
         if (brief.mustAvoids) designRows.push(new TableRow({ children: [
-          cell([para([new TextRun({ text: "To avoid", font: "Garamond", size: 22, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
-          cell([para([new TextRun({ text: brief.mustAvoids, font: "Garamond", size: 22, color: GRAY, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
+          cell([para([new TextRun({ text: "To avoid", font: "Garamond", size: 20, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
+          cell([para([new TextRun({ text: brief.mustAvoids, font: "Garamond", size: 20, color: GRAY, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
         ]}));
         if (brief.inspirationNotes) designRows.push(new TableRow({ children: [
-          cell([para([new TextRun({ text: "References & inspiration", font: "Garamond", size: 22, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
-          cell([para([new TextRun({ text: brief.inspirationNotes, font: "Garamond", size: 22, color: GRAY, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
+          cell([para([new TextRun({ text: "References & inspiration", font: "Garamond", size: 20, bold: true, color: DARK })])], { width: { size: 28, type: WidthType.PERCENTAGE }, shading: { type: ShadingType.SOLID, color: WARM } }),
+          cell([para([new TextRun({ text: brief.inspirationNotes, font: "Garamond", size: 20, color: GRAY, italics: true })])], { width: { size: 72, type: WidthType.PERCENTAGE } }),
         ]}));
 
         if (designRows.length > 0) {
@@ -15088,22 +15082,23 @@ Return your response in the following JSON format only (no markdown, no code blo
       phases.forEach((phase: any, i: number) => {
         const deliverables = (phase.deliverables as any[] ?? []).filter((d: any) => d.title);
 
-        // Phase heading row
+        // Phase heading row — page break before "Working Drawings"
+        const isWorkingDrawings = phase.name.toLowerCase().includes("working drawing");
         scopeSection.push(new Paragraph({
           children: [
-            new TextRun({ text: `Phase ${i + 1}`, font: "Garamond", size: 20, bold: true, color: GOLD }),
-            new TextRun({ text: "   ", font: "Garamond", size: 20 }),
-            new TextRun({ text: phase.name, font: "Garamond", size: 28, bold: true, color: DARK }),
+            new TextRun({ text: `Phase ${i + 1}   `, font: "Garamond", size: 20, bold: true, color: GOLD }),
+            new TextRun({ text: phase.name, font: "Garamond", size: 20, bold: true, color: GOLD }),
             ...(phase.timeline ? [new TextRun({ text: `   ·   ${phase.timeline}`, font: "Garamond", size: 20, color: GRAY })] : []),
           ],
           spacing: { before: 240, after: 80 },
           shading: { type: ShadingType.SOLID, color: WARM },
           indent: { left: convertInchesToTwip(0.1), right: convertInchesToTwip(0.1) },
+          pageBreakBefore: isWorkingDrawings,
         }));
 
         if (phase.description) {
           scopeSection.push(new Paragraph({
-            children: [new TextRun({ text: phase.description, font: "Garamond", size: 22, color: GRAY, italics: true })],
+            children: [new TextRun({ text: phase.description, font: "Garamond", size: 20, color: GRAY, italics: true })],
             spacing: { before: 60, after: 80 },
             indent: { left: convertInchesToTwip(0.1) },
           }));
@@ -15113,8 +15108,8 @@ Return your response in the following JSON format only (no markdown, no code blo
           deliverables.forEach((d: any) => {
             scopeSection.push(new Paragraph({
               children: [
-                new TextRun({ text: "\u2713  ", font: "Garamond", size: 22, color: GOLD, bold: true }),
-                new TextRun({ text: d.title, font: "Garamond", size: 22, color: DARK }),
+                new TextRun({ text: "\u2713  ", font: "Garamond", size: 20, color: GOLD, bold: true }),
+                new TextRun({ text: d.title, font: "Garamond", size: 20, color: GOLD, bold: true }),
               ],
               spacing: { before: 40, after: 40 },
               indent: { left: convertInchesToTwip(0.2) },
@@ -15124,7 +15119,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       });
 
       if (phases.length === 0) {
-        scopeSection.push(para([new TextRun({ text: "Scope to be agreed on engagement.", font: "Garamond", size: 22, color: GRAY, italics: true })], { spacing: { before: 60, after: 60 } }));
+        scopeSection.push(para([new TextRun({ text: "Scope to be agreed on engagement.", font: "Garamond", size: 20, color: GRAY, italics: true })], { spacing: { before: 60, after: 60 } }));
       }
 
       // ══════════════════════════════════════════════════════════════════════
@@ -15133,7 +15128,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const commercialSection: any[] = [secHead("Commercial Summary")];
 
       const headerStyle = (text: string) => new TextRun({ text, font: "Garamond", size: 20, bold: true, color: WHITE });
-      const bodyStyle = (text: string, opts: any = {}) => new TextRun({ text, font: "Garamond", size: 22, color: DARK, ...opts });
+      const bodyStyle = (text: string, opts: any = {}) => new TextRun({ text, font: "Garamond", size: 20, color: DARK, ...opts });
 
       const tableHeaderRow = new TableRow({
         tableHeader: true,
@@ -15173,8 +15168,8 @@ Return your response in the following JSON format only (no markdown, no code blo
       // Total row
       if (proposal.feeStructure === "flat_fee") {
         commRows.push(new TableRow({ children: [
-          new TableCell({ shading: { type: ShadingType.SOLID, color: "1A1A2E" }, borders: noAllBorders, children: [para([new TextRun({ text: "TOTAL DESIGN FEE", font: "Garamond", size: 22, bold: true, color: WHITE, characterSpacing: 100 })], { spacing: { before: 100, after: 100 } })] }),
-          new TableCell({ shading: { type: ShadingType.SOLID, color: "1A1A2E" }, borders: noAllBorders, children: [para([new TextRun({ text: fmtFee(totalFee, currency), font: "Garamond", size: 26, bold: true, color: GOLD })], { alignment: AlignmentType.RIGHT, spacing: { before: 100, after: 100 } })] }),
+          new TableCell({ shading: { type: ShadingType.SOLID, color: "1A1A2E" }, borders: noAllBorders, children: [para([new TextRun({ text: "TOTAL DESIGN FEE", font: "Garamond", size: 20, bold: true, color: WHITE, characterSpacing: 100 })], { spacing: { before: 100, after: 100 } })] }),
+          new TableCell({ shading: { type: ShadingType.SOLID, color: "1A1A2E" }, borders: noAllBorders, children: [para([new TextRun({ text: fmtFee(totalFee, currency), font: "Garamond", size: 24, bold: true, color: GOLD })], { alignment: AlignmentType.RIGHT, spacing: { before: 100, after: 100 } })] }),
           new TableCell({ shading: { type: ShadingType.SOLID, color: "1A1A2E" }, borders: noAllBorders, children: [para([], { spacing: { before: 100, after: 100 } })] }),
         ]}));
       }
@@ -15194,8 +15189,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         proposal.paymentSchedule.split("\n").filter(Boolean).forEach(line => {
           commercialSection.push(new Paragraph({
             children: [
-              new TextRun({ text: "\u00B7  ", font: "Garamond", size: 22, color: GOLD }),
-              new TextRun({ text: line.trim(), font: "Garamond", size: 22, color: DARK }),
+              new TextRun({ text: "\u00B7  ", font: "Garamond", size: 20, color: GOLD }),
+              new TextRun({ text: line.trim(), font: "Garamond", size: 20, color: DARK }),
             ],
             spacing: { before: 40, after: 60 },
             indent: { left: convertInchesToTwip(0.1) },
@@ -15213,7 +15208,7 @@ Return your response in the following JSON format only (no markdown, no code blo
           nextSection.push(new Paragraph({
             children: [
               new TextRun({ text: `${i + 1}.  `, font: "Garamond", size: 20, bold: true, color: GOLD }),
-              new TextRun({ text: line.trim(), font: "Garamond", size: 22, color: DARK }),
+              new TextRun({ text: line.trim(), font: "Garamond", size: 20, color: DARK }),
             ],
             spacing: { before: 60, after: 80 },
             indent: { left: convertInchesToTwip(0.1) },
@@ -15227,11 +15222,10 @@ Return your response in the following JSON format only (no markdown, no code blo
       const termsSection: any[] = [];
       if (proposal.termsAndConditions) {
         termsSection.push(secHead("Terms & Conditions"));
-        proposal.termsAndConditions.split("\n").filter(Boolean).forEach((line, i) => {
+        proposal.termsAndConditions.split("\n").filter(Boolean).forEach((line) => {
           termsSection.push(new Paragraph({
             children: [
-              new TextRun({ text: `${i + 1}.  `, font: "Garamond", size: 20, bold: true, color: GOLD }),
-              new TextRun({ text: line.trim(), font: "Garamond", size: 22, color: DARK }),
+              new TextRun({ text: line.trim(), font: "Garamond", size: 20, color: DARK }),
             ],
             spacing: { before: 40, after: 80 },
           }));
@@ -15250,14 +15244,14 @@ Return your response in the following JSON format only (no markdown, no code blo
           rows: [new TableRow({ children: [
             cell([
               para([new TextRun({ text: "CLIENT ACCEPTANCE", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], { spacing: { before: 0, after: 500 } }),
-              para([new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 22, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: "Name: ______________________________", font: "Garamond", size: 22, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: "Date: ________________________________", font: "Garamond", size: 22, color: DARK })], { spacing: { after: 0 } }),
+              para([new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 120 } }),
+              para([new TextRun({ text: "Name: ______________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 120 } }),
+              para([new TextRun({ text: "Date: ________________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 0 } }),
             ], { width: { size: 50, type: WidthType.PERCENTAGE } }),
             cell([
               para([new TextRun({ text: "AUTHORISED BY", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], { spacing: { before: 0, after: 500 } }),
               para([new TextRun({ text: studioName, font: "Garamond", size: 28, bold: true, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 22, color: GRAY })], { spacing: { after: 0 } }),
+              para([new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 20, color: GRAY })], { spacing: { after: 0 } }),
             ], { width: { size: 50, type: WidthType.PERCENTAGE } }),
           ]})],
         }),
@@ -15273,31 +15267,20 @@ Return your response in the following JSON format only (no markdown, no code blo
       ];
 
       // ══════════════════════════════════════════════════════════════════════
-      // BUILD DOCUMENT — two sections: cover (its own page) + body
+      // BUILD DOCUMENT — single section, cover flows into body
       // ══════════════════════════════════════════════════════════════════════
       const twip = convertInchesToTwip;
       const doc = new Document({
         styles: {
-          default: { document: { run: { font: "Garamond", size: 22, color: DARK } } },
+          default: { document: { run: { font: "Garamond", size: 20, color: DARK } } },
         },
         sections: [
-          // ─ Section 1: Cover page ─────────────────────────────────────────
-          {
-            properties: {
-              type: SectionType.NEXT_PAGE,
-              verticalAlign: VerticalAlignSection.CENTER,
-              page: {
-                margin: { top: twip(1.2), bottom: twip(1.2), left: twip(1.4), right: twip(1.4) },
-              },
-            },
-            children: coverChildren,
-          },
-          // ─ Section 2: Body ───────────────────────────────────────────────
           {
             properties: {
               page: { margin: { top: twip(1.1), bottom: twip(1.1), left: twip(1.2), right: twip(1.2) } },
             },
             children: [
+              ...coverChildren,
               ...introSection,
               ...understandingSection,
               ...scopeSection,
