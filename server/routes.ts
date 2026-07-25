@@ -15110,8 +15110,7 @@ Return your response in the following JSON format only (no markdown, no code blo
 
   <div class="sig-label">Client Acceptance</div>
   <div class="sig-line" style="margin-top:16px">Signature: ___________________________</div>
-  <div class="sig-line">Name: ______________________________</div>
-  <div class="sig-line">Date: ________________________________</div>
+  <div class="sig-line">Name: ______________________&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Date: ________________</div>
 
   <p class="footer">This proposal is submitted on a confidential basis and is intended solely for ${proposal.clientName}. ${studioName} reserves the right to engage with other parties in parallel pending execution of a formal agreement.</p>
 </div>
@@ -15177,7 +15176,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const secHead = (label: string) =>
         new Paragraph({
           children: [new TextRun({ text: label.toUpperCase(), font: "Garamond", size: 28, bold: true, color: GOLD, characterSpacing: 150 })],
-          spacing: { before: 360, after: 100 },
+          spacing: { before: 240, after: 80 },
           border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: GOLD } },
         });
 
@@ -15206,7 +15205,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         // Proposal title (e.g. "Design Proposal — Chitra, 30 Little Gibbs")
         new Paragraph({
           children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 32, bold: true, color: DARK })],
-          spacing: { after: 480 },
+          spacing: { after: 240 },
         }),
         // Two-column: PROPOSED FOR | DOCUMENT DETAILS
         new Table({
@@ -15254,7 +15253,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         notes.split("\n\n").filter(Boolean).forEach(block => {
           introSection.push(new Paragraph({
             children: [new TextRun({ text: block.trim(), font: "Garamond", size: 20, color: DARK })],
-            spacing: { before: 60, after: 180 },
+            spacing: { before: 60, after: 100 },
             indent: { firstLine: 0 },
           }));
         });
@@ -15270,7 +15269,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         if (brief.scopeOfWork) {
           understandingSection.push(new Paragraph({
             children: [new TextRun({ text: brief.scopeOfWork, font: "Garamond", size: 20, color: DARK })],
-            spacing: { before: 60, after: 180 },
+            spacing: { before: 60, after: 100 },
           }));
         }
 
@@ -15471,10 +15470,15 @@ Return your response in the following JSON format only (no markdown, no code blo
         new Paragraph({ children: [new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 20, color: GRAY })], spacing: { after: 80 } }),
         new Paragraph({ children: [new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 300 } }),
         // ── Client acceptance below ────────────────────────────────────────
-        new Paragraph({ children: [new TextRun({ text: "CLIENT ACCEPTANCE", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], spacing: { before: 0, after: 400 } }),
+        new Paragraph({ children: [new TextRun({ text: "CLIENT ACCEPTANCE", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], spacing: { before: 0, after: 240 } }),
         new Paragraph({ children: [new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 120 } }),
-        new Paragraph({ children: [new TextRun({ text: "Name: ______________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 120 } }),
-        new Paragraph({ children: [new TextRun({ text: "Date: ________________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 0 } }),
+        new Paragraph({
+          children: [
+            new TextRun({ text: "Name: ______________________", font: "Garamond", size: 20, color: DARK }),
+            new TextRun({ text: "        Date: ________________", font: "Garamond", size: 20, color: DARK }),
+          ],
+          spacing: { after: 0 },
+        }),
         // Confidentiality footer
         new Paragraph({ children: [], spacing: { before: 400 } }),
         new Paragraph({
