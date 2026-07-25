@@ -15238,23 +15238,16 @@ Return your response in the following JSON format only (no markdown, no code blo
       const sigSection: any[] = [
         new Paragraph({ children: [], spacing: { before: 400 } }),
         new Paragraph({ children: [new TextRun({ text: "\u2014".repeat(12), font: "Garamond", size: 36, color: GOLD })], spacing: { after: 200 } }),
-        new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
-          borders: { top: nb, bottom: nb, left: nb, right: nb, insideH: nb, insideV: nb },
-          rows: [new TableRow({ children: [
-            cell([
-              para([new TextRun({ text: "CLIENT ACCEPTANCE", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], { spacing: { before: 0, after: 500 } }),
-              para([new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: "Name: ______________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: "Date: ________________________________", font: "Garamond", size: 20, color: DARK })], { spacing: { after: 0 } }),
-            ], { width: { size: 50, type: WidthType.PERCENTAGE } }),
-            cell([
-              para([new TextRun({ text: "AUTHORISED BY", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], { spacing: { before: 0, after: 500 } }),
-              para([new TextRun({ text: studioName, font: "Garamond", size: 28, bold: true, color: DARK })], { spacing: { after: 120 } }),
-              para([new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 20, color: GRAY })], { spacing: { after: 0 } }),
-            ], { width: { size: 50, type: WidthType.PERCENTAGE } }),
-          ]})],
-        }),
+        // ── Studio sign-off first ──────────────────────────────────────────
+        new Paragraph({ children: [new TextRun({ text: "ISSUED BY", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], spacing: { before: 0, after: 80 } }),
+        new Paragraph({ children: [new TextRun({ text: studioName, font: "Garamond", size: 28, bold: true, color: DARK })], spacing: { after: 60 } }),
+        new Paragraph({ children: [new TextRun({ text: `Date: ${issueDate}`, font: "Garamond", size: 20, color: GRAY })], spacing: { after: 80 } }),
+        new Paragraph({ children: [new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 300 } }),
+        // ── Client acceptance below ────────────────────────────────────────
+        new Paragraph({ children: [new TextRun({ text: "CLIENT ACCEPTANCE", font: "Garamond", size: 18, bold: true, color: GOLD, characterSpacing: 100 })], spacing: { before: 0, after: 400 } }),
+        new Paragraph({ children: [new TextRun({ text: "Signature: ___________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 120 } }),
+        new Paragraph({ children: [new TextRun({ text: "Name: ______________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 120 } }),
+        new Paragraph({ children: [new TextRun({ text: "Date: ________________________________", font: "Garamond", size: 20, color: DARK })], spacing: { after: 0 } }),
         // Confidentiality footer
         new Paragraph({ children: [], spacing: { before: 400 } }),
         new Paragraph({
