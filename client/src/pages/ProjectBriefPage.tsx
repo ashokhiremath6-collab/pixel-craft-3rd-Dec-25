@@ -20,7 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import {
   ClipboardList, Plus, Pencil, Trash2, Eye, FileText,
   User, Mail, Phone, MapPin, DollarSign, Calendar, Send,
-  CheckCircle, XCircle, ChevronDown, ChevronUp, X, MoreHorizontal, Download
+  CheckCircle, XCircle, ChevronDown, ChevronUp, X, MoreHorizontal, Download, ExternalLink
 } from "lucide-react";
 import type { ClientBrief, Proposal, Project } from "@shared/schema";
 import { format } from "date-fns";
@@ -1110,9 +1110,13 @@ function ProposalPreview({ proposal, open, onClose }: { proposal: Proposal; open
         <div className="sticky top-0 z-10 flex items-center justify-between bg-white/95 backdrop-blur px-6 py-3 border-b">
           <span className="text-xs uppercase tracking-widest text-muted-foreground font-medium">Proposal Preview</span>
           <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => window.open(`/api/proposals/${proposal.id}/view`, "_blank")}>
+              <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+              Open
+            </Button>
             <Button size="sm" variant="outline" onClick={handleDownload} disabled={downloading}>
               <Download className="h-3.5 w-3.5 mr-1.5" />
-              {downloading ? "Generating…" : "Download .docx"}
+              {downloading ? "Generating…" : ".docx"}
             </Button>
             <Button size="sm" variant="ghost" onClick={onClose}><X className="h-4 w-4" /></Button>
           </div>
@@ -1610,6 +1614,9 @@ export default function ProjectBriefPage() {
                       <div className="flex flex-wrap gap-2 pt-2">
                         <Button size="sm" variant="outline" onClick={() => setPreviewProposal(p)}>
                           <Eye className="h-3.5 w-3.5 mr-1" />Preview
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => window.open(`/api/proposals/${p.id}/view`, "_blank")}>
+                          <ExternalLink className="h-3.5 w-3.5 mr-1" />Open
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => openEditProposal(p)}>
                           <Pencil className="h-3.5 w-3.5 mr-1" />Edit

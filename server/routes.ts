@@ -14899,6 +14899,233 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
+  // ─── Proposal HTML View (opens in browser tab) ───────────────────────────────
+  app.get("/api/proposals/:id/view", requireAuth, async (req: any, res) => {
+    try {
+      const orgId = req.user?.orgId;
+      const { id } = req.params;
+      const { eq, and } = await import("drizzle-orm");
+      const { proposals, clientBriefs } = await import("@shared/schema");
+
+      const [proposal] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
+      if (!proposal) return res.status(404).send("Not found");
+
+      let brief: any = null;
+      if (proposal.briefId) {
+        const [b] = await db.select().from(clientBriefs).where(eq(clientBriefs.id, proposal.briefId));
+        if (b) brief = b;
+      }
+
+      const org = await storage.getOrganisation(orgId);
+      const studioName = org?.name ?? "Design Studio";
+      const phases = (proposal.phases as any[]) ?? [];
+      const currency = proposal.currency ?? "INR";
+      const issueDate = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+      const validUntil = new Date(Date.now() + (proposal.validityDays || 30) * 864e5).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+      const notes = (proposal as any).notes as string | null;
+      const nextSteps = (proposal as any).nextSteps as string | null;
+
+      const fmt = (v: any, cur = currency) => {
+        const n = Number(v) || 0;
+        return new Intl.NumberFormat("en-IN", { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(n);
+      };
+
+      const feeLabel = proposal.feeStructure === "percentage" && proposal.percentageRate
+        ? `${proposal.percentageRate}% of project cost`
+        : proposal.feeStructure === "hourly" && proposal.hourlyRate
+          ? `${fmt(proposal.hourlyRate)}/hr`
+          : fmt(proposal.totalFee);
+
+      const phaseRows = phases.map((ph: any, i: number) => `
+        <div class="phase ${ph.name.toLowerCase().includes('working drawing') ? 'page-break-before' : ''}">
+          <div class="phase-head">
+            <span class="gold small-caps">Phase ${i + 1} &nbsp; ${ph.name}</span>
+            ${ph.timeline ? `<span class="gray">&nbsp;·&nbsp; ${ph.timeline}</span>` : ""}
+            ${proposal.feeStructure === "flat_fee" && ph.fee ? `<span class="phase-fee">${fmt(ph.fee)}</span>` : ""}
+          </div>
+          ${ph.description ? `<p class="phase-desc">${ph.description}</p>` : ""}
+          ${(ph.deliverables ?? []).filter((d: any) => d.title).map((d: any) =>
+            `<div class="deliverable"><span class="gold">✓</span> ${d.title}</div>`
+          ).join("")}
+        </div>`).join("");
+
+      const briefRows = [
+        brief?.stylePreferences ? `<tr><td class="brief-label">Aesthetic vision</td><td class="italic">${brief.stylePreferences}</td></tr>` : "",
+        brief?.mustHaves ? `<tr><td class="brief-label">Must-haves</td><td>${brief.mustHaves}</td></tr>` : "",
+        brief?.mustAvoids ? `<tr><td class="brief-label">To avoid</td><td class="gray italic">${brief.mustAvoids}</td></tr>` : "",
+        brief?.inspirationNotes ? `<tr><td class="brief-label">References</td><td class="gray italic">${brief.inspirationNotes}</td></tr>` : "",
+      ].filter(Boolean).join("");
+
+      const commRows = proposal.feeStructure === "percentage" && proposal.percentageRate
+        ? `<tr><td>Design Fee — All Phases</td><td>${proposal.percentageRate}% of project cost</td><td>On milestone completion</td></tr>`
+        : proposal.feeStructure === "hourly" && proposal.hourlyRate
+          ? `<tr><td>Design Services — Hourly</td><td>${fmt(proposal.hourlyRate)}/hr</td><td>Billed monthly</td></tr>`
+          : phases.map((ph: any, i: number) =>
+              `<tr><td>Phase ${i + 1} — ${ph.name}</td><td><strong>${fmt(ph.fee)}</strong></td><td>${ph.timeline ?? "On completion"}</td></tr>`
+            ).join("");
+
+      const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${proposal.proposalTitle}</title>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "EB Garamond", Georgia, serif; font-size: 11pt; color: #1A1A2E; background: #fff; }
+  .page { max-width: 780px; margin: 0 auto; padding: 56px 64px; }
+
+  /* Print button — hidden on print */
+  .toolbar { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 32px; }
+  .toolbar button { font-family: sans-serif; font-size: 12px; padding: 7px 16px; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; background: #fff; }
+  .toolbar button.primary { background: #1A1A2E; color: #fff; border-color: #1A1A2E; }
+  @media print { .toolbar { display: none; } .page-break-before { page-break-before: always; } }
+
+  /* Cover */
+  .studio-name { font-size: 20pt; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 4px; }
+  .rule { color: #B8860B; font-size: 14pt; margin-bottom: 4px; }
+  .proposal-title { font-size: 16pt; font-weight: 700; margin-bottom: 24px; }
+  .cover-table { width: 100%; border-collapse: collapse; margin-bottom: 48px; }
+  .cover-table td { vertical-align: top; padding: 0; width: 50%; }
+  .cover-label { font-size: 8pt; font-weight: 700; color: #B8860B; text-transform: uppercase; letter-spacing: 0.18em; margin-bottom: 6px; }
+  .cover-client { font-size: 14pt; font-weight: 700; margin-bottom: 4px; }
+  .cover-detail { font-size: 10pt; color: #6B7280; margin-bottom: 2px; }
+
+  /* Sections */
+  .sec-head { font-size: 14pt; font-weight: 700; color: #B8860B; text-transform: uppercase; letter-spacing: 0.12em; border-bottom: 1px solid #B8860B; padding-bottom: 4px; margin: 32px 0 12px; }
+  p, .body-text { font-size: 11pt; line-height: 1.6; margin-bottom: 8px; }
+
+  /* Brief table */
+  .brief-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  .brief-table td { padding: 5px 8px; font-size: 10.5pt; border-bottom: 1px solid #E8E0D4; vertical-align: top; }
+  .brief-label { width: 28%; font-weight: 700; background: #F5F0EB; }
+
+  /* Phase */
+  .phase { margin-bottom: 16px; }
+  .phase-head { background: #F0ECE6; padding: 7px 10px; font-size: 10pt; font-weight: 700; color: #B8860B; text-transform: uppercase; letter-spacing: 0.08em; display: flex; align-items: center; gap: 0; }
+  .phase-fee { margin-left: auto; font-size: 11pt; color: #1A1A2E; }
+  .phase-desc { font-size: 10pt; color: #6B7280; font-style: italic; padding: 6px 10px 2px; }
+  .deliverable { font-size: 10.5pt; color: #B8860B; font-weight: 700; padding: 2px 10px 2px 20px; }
+
+  /* Commercial table */
+  .comm-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+  .comm-table th { background: #1A1A2E; color: #fff; font-size: 10pt; font-weight: 700; padding: 6px 10px; text-align: left; }
+  .comm-table th:nth-child(2) { text-align: right; }
+  .comm-table td { font-size: 10.5pt; padding: 5px 10px; border-bottom: 1px solid #E8E0D4; }
+  .comm-table td:nth-child(2) { text-align: right; }
+  .comm-total td { background: #1A1A2E; color: #fff; font-weight: 700; }
+  .comm-total td:nth-child(2) { color: #B8860B; }
+  .pay-head { font-size: 10pt; font-weight: 700; color: #B8860B; text-transform: uppercase; letter-spacing: 0.1em; margin: 20px 0 6px; }
+  .pay-line { font-size: 10.5pt; color: #1A1A2E; padding: 2px 0 2px 12px; }
+  .pay-line::before { content: "·  "; color: #B8860B; font-weight: 700; }
+
+  /* Next Steps / Terms */
+  .num-item { font-size: 10.5pt; margin-bottom: 6px; }
+
+  /* Signature */
+  .sig-rule { color: #B8860B; font-size: 14pt; margin: 40px 0 16px; }
+  .sig-label { font-size: 8pt; font-weight: 700; color: #B8860B; text-transform: uppercase; letter-spacing: 0.18em; margin-bottom: 6px; }
+  .sig-name { font-size: 14pt; font-weight: 700; margin-bottom: 4px; }
+  .sig-date { font-size: 10pt; color: #6B7280; margin-bottom: 6px; }
+  .sig-line { font-size: 10.5pt; color: #1A1A2E; margin-bottom: 10px; }
+  .sig-divider { margin: 28px 0; border: none; border-top: 1px solid #E8E0D4; }
+  .footer { font-size: 9.5pt; color: #6B7280; font-style: italic; margin-top: 40px; }
+
+  /* Utilities */
+  .gold { color: #B8860B; }
+  .gray { color: #6B7280; }
+  .italic { font-style: italic; }
+  .small-caps { font-variant: small-caps; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="toolbar">
+    <button onclick="window.print()">🖨 Print / Save as PDF</button>
+  </div>
+
+  <!-- Cover -->
+  <div class="studio-name">${studioName}</div>
+  <div class="rule">————————————</div>
+  <div class="proposal-title">${proposal.proposalTitle}</div>
+
+  <table class="cover-table">
+    <tr>
+      <td>
+        <div class="cover-label">Proposed For</div>
+        <div class="cover-client">${proposal.clientName}</div>
+        ${proposal.clientEmail ? `<div class="cover-detail">${proposal.clientEmail}</div>` : ""}
+        ${brief?.propertyAddress ? `<div class="cover-detail">${brief.propertyAddress}</div>` : ""}
+      </td>
+      <td>
+        <div class="cover-label">Document Details</div>
+        <div class="cover-detail">Date: ${issueDate}</div>
+        <div class="cover-detail">Valid until: ${validUntil}</div>
+        <div class="cover-detail italic">Confidential</div>
+        ${brief?.projectType ? `<div class="cover-detail">Project type: ${brief.projectType}</div>` : ""}
+      </td>
+    </tr>
+  </table>
+
+  ${notes ? `<div class="sec-head">Introduction</div><p>${notes.replace(/\n/g, "<br>")}</p>` : ""}
+
+  ${brief && (brief.scopeOfWork || briefRows) ? `
+  <div class="sec-head">Project Understanding</div>
+  ${brief.scopeOfWork ? `<p>${brief.scopeOfWork}</p>` : ""}
+  ${briefRows ? `<table class="brief-table"><tbody>${briefRows}</tbody></table>` : ""}` : ""}
+
+  <div class="sec-head">Scope of Work</div>
+  ${phases.length === 0 ? '<p class="gray italic">Scope to be agreed on engagement.</p>' : phaseRows}
+
+  <div class="sec-head">Commercial Summary</div>
+  <table class="comm-table">
+    <thead><tr><th>Component</th><th>Amount</th><th>Timing</th></tr></thead>
+    <tbody>
+      ${commRows}
+      ${proposal.feeStructure === "flat_fee" ? `<tr class="comm-total"><td>TOTAL DESIGN FEE</td><td>${fmt(proposal.totalFee)}</td><td></td></tr>` : ""}
+    </tbody>
+  </table>
+  ${proposal.paymentSchedule ? `
+  <div class="pay-head">Payment Schedule</div>
+  ${proposal.paymentSchedule.split("\n").filter(Boolean).map((l: string) => `<div class="pay-line">${l.trim()}</div>`).join("")}` : ""}
+
+  ${nextSteps ? `
+  <div class="sec-head">Proposed Next Steps</div>
+  ${nextSteps.split("\n").filter(Boolean).map((l: string, i: number) => `<div class="num-item"><strong class="gold">${i + 1}.</strong>  ${l.trim()}</div>`).join("")}` : ""}
+
+  ${proposal.termsAndConditions ? `
+  <div class="sec-head">Terms &amp; Conditions</div>
+  ${proposal.termsAndConditions.split("\n").filter(Boolean).map((l: string) => `<div class="num-item">${l.trim()}</div>`).join("")}` : ""}
+
+  <!-- Signature block -->
+  <div class="sig-rule">————————————</div>
+  <div class="sig-label">Issued By</div>
+  <div class="sig-name">${studioName}</div>
+  <div class="sig-date">Date: ${issueDate}</div>
+  <div class="sig-line">Signature: ___________________________</div>
+
+  <hr class="sig-divider">
+
+  <div class="sig-label">Client Acceptance</div>
+  <div class="sig-line" style="margin-top:16px">Signature: ___________________________</div>
+  <div class="sig-line">Name: ______________________________</div>
+  <div class="sig-line">Date: ________________________________</div>
+
+  <p class="footer">This proposal is submitted on a confidential basis and is intended solely for ${proposal.clientName}. ${studioName} reserves the right to engage with other parties in parallel pending execution of a formal agreement.</p>
+</div>
+</body>
+</html>`;
+
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.send(html);
+    } catch (err) {
+      console.error("GET /api/proposals/:id/view error:", err);
+      res.status(500).send("Failed to render proposal");
+    }
+  });
+
   // ─── Proposal Word Document Download ─────────────────────────────────────────
   app.get("/api/proposals/:id/download", requireAuth, async (req: any, res) => {
     try {
