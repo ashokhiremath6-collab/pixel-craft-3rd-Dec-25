@@ -14976,15 +14976,15 @@ Return your response in the following JSON format only (no markdown, no code blo
           children: [new TextRun({ text: "\u2014".repeat(12), font: "Garamond", size: 36, color: GOLD })],
           spacing: { after: 80 },
         }),
-        // "Design Proposal" label — tight under rule, then big gap before title
+        // "Design Proposal" label — tight under rule
         new Paragraph({
           children: [new TextRun({ text: "Design Proposal", font: "Garamond", size: 28, color: GRAY, italics: true })],
-          spacing: { after: 1200 },
+          spacing: { after: 360 },
         }),
-        // Proposal title — large, then gap before client block
+        // Proposal title — moderate gap before client block
         new Paragraph({
           children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 60, bold: true, color: DARK })],
-          spacing: { after: 1600 },
+          spacing: { after: 480 },
         }),
         // Two-column: Proposed To / Document Details
         // cantSplit ensures Word never breaks this row across pages
