@@ -14966,25 +14966,25 @@ Return your response in the following JSON format only (no markdown, no code blo
       // SECTION 1 — Cover Page  (its own docx section → forced page break)
       // ══════════════════════════════════════════════════════════════════════
       const coverChildren: any[] = [
-        // Studio name — top of page, modest size
+        // Studio name — prominent at top
         new Paragraph({
-          children: [new TextRun({ text: studioName.toUpperCase(), font: "Garamond", size: 36, bold: true, color: DARK })],
-          spacing: { before: 0, after: 60 },
+          children: [new TextRun({ text: studioName.toUpperCase(), font: "Garamond", size: 52, bold: true, color: DARK })],
+          spacing: { before: 0, after: 120 },
         }),
         // Gold rule
         new Paragraph({
-          children: [new TextRun({ text: "\u2014".repeat(10), font: "Garamond", size: 20, color: GOLD })],
-          spacing: { after: 240 },
+          children: [new TextRun({ text: "\u2014".repeat(12), font: "Garamond", size: 22, color: GOLD })],
+          spacing: { after: 1800 },  // ~2.5in gap pushes title to mid-page
         }),
-        // "Design Proposal" subtitle
+        // "Design Proposal" label
         new Paragraph({
           children: [new TextRun({ text: "Design Proposal", font: "Garamond", size: 26, color: GRAY, italics: true })],
-          spacing: { after: 60 },
+          spacing: { after: 120 },
         }),
-        // Proposal title
+        // Proposal title — large and bold
         new Paragraph({
-          children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 36, bold: true, color: DARK })],
-          spacing: { after: 360 },
+          children: [new TextRun({ text: proposal.proposalTitle, font: "Garamond", size: 48, bold: true, color: DARK })],
+          spacing: { after: 2400 },  // ~3.3in gap pushes client block to bottom
         }),
         // Two-column: Proposed To / Document Details
         // cantSplit ensures Word never breaks this row across pages
