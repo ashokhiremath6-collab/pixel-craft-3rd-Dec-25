@@ -10555,13 +10555,17 @@ If you cannot find any total amount at all, respond with:
         { name: "Robe hook", category: "Master Bathroom", quantity: 2, unit: "nos" },
         { name: "Shower squeegee", category: "Master Bathroom", quantity: 1, unit: "nos" },
         { name: "Bath mat", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Towel linen (bath & hand towels)", category: "Master Bathroom", quantity: 1, unit: "set" },
         // Other Bathrooms
         { name: "Toilet brush & holder", category: "Other Bathrooms", quantity: 1, unit: "set" },
         { name: "Dustbin", category: "Other Bathrooms", quantity: 1, unit: "nos" },
         { name: "Towel rail", category: "Other Bathrooms", quantity: 1, unit: "nos" },
         { name: "Soap dispenser", category: "Other Bathrooms", quantity: 1, unit: "nos" },
         { name: "Toilet paper holder", category: "Other Bathrooms", quantity: 1, unit: "nos" },
+        { name: "Towel linen (bath & hand towels)", category: "Other Bathrooms", quantity: 1, unit: "set" },
         // Bedroom
+        { name: "Mattress", category: "Bedroom", quantity: 1, unit: "nos" },
+        { name: "Bed linen (bedsheet set)", category: "Bedroom", quantity: 2, unit: "sets" },
         { name: "Wardrobe hangers", category: "Bedroom", quantity: 20, unit: "nos" },
         { name: "Dustbin", category: "Bedroom", quantity: 1, unit: "nos" },
         { name: "Bedside lamp", category: "Bedroom", quantity: 2, unit: "nos" },
