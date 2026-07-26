@@ -1675,8 +1675,8 @@ export default function Dashboard({
                           {taskAlerts.overdue.length} task{taskAlerts.overdue.length !== 1 ? "s" : ""}
                         </span>
                       </div>
-                      <div className="flex flex-col gap-2">
-                        {taskAlerts.overdue.slice(0, 5).map(task => (
+                      <div className="flex flex-col gap-2 max-h-[520px] overflow-y-auto pr-1">
+                        {taskAlerts.overdue.map(task => (
                           <div
                             key={task.id}
                             data-testid={`alert-overdue-${task.id}`}
