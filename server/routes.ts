@@ -15694,7 +15694,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const orgId = req.user?.orgId;
       const requestedBy = req.user?.id;
-      const { sendPaymentRequestEmail, getBaseUrl } = await import("./email");
+      const { sendPaymentRequestEmail, sendPaymentRequestClientEmail, getBaseUrl } = await import("./email");
       const { eq, and } = await import("drizzle-orm");
       const { projects, vendors, projectClients, organisations } = await import("@shared/schema");
 
@@ -15756,6 +15756,7 @@ Return your response in the following JSON format only (no markdown, no code blo
 
       const baseUrl = getBaseUrl(req);
       const tokenLink = `${baseUrl}/pay/${clientToken}`;
+      // Always send admin/designer a records copy
       await sendPaymentRequestEmail({
         toEmails: [adminEmail],
         recipientName,
@@ -15770,7 +15771,27 @@ Return your response in the following JSON format only (no markdown, no code blo
         projectName: project.projectName,
         tokenLink,
         studioName: orgRow?.name,
-      }).catch(e => console.warn("[EMAIL] Payment request email failed:", e));
+      }).catch(e => console.warn("[EMAIL] Payment request admin email failed:", e));
+
+      // Also send client a payment instruction email if clientEmail is set on the project
+      const clientEmail = project.clientEmail?.trim();
+      if (clientEmail && clientEmail !== adminEmail) {
+        sendPaymentRequestClientEmail({
+          toEmail: clientEmail,
+          clientName: project.clientName || "Client",
+          vendorName: vendor?.name || "Vendor",
+          amount: Number(pr.amount),
+          description: pr.description,
+          bankName: vendor?.bankName,
+          accountHolderName: vendor?.accountHolderName,
+          accountNumber: vendor?.accountNumber,
+          ifscCode: vendor?.ifscCode,
+          branch: vendor?.branch,
+          projectName: project.projectName,
+          tokenLink,
+          studioName: orgRow?.name,
+        }).catch(e => console.warn("[EMAIL] Payment request client email failed:", e));
+      }
 
       res.status(201).json(pr);
     } catch (err) {
