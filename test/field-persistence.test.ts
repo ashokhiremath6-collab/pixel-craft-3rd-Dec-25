@@ -33,6 +33,8 @@ import {
   quoteFiles,
   boq,
   projectVendors,
+  worksOrders,
+  worksOrderFiles,
 } from "../shared/schema";
 
 // ---------------------------------------------------------------------------
@@ -54,6 +56,7 @@ const createdFloorPlanIds: string[] = [];
 const createdQuoteFileIds: string[] = [];
 const createdBoqIds: string[] = [];
 const createdProjectVendorIds: string[] = [];
+const createdWorksOrderIds: string[] = [];
 
 const TEST_PASSWORD = "TestPass123!";
 const TEST_EMAIL_PREFIX = `test-persist-${Date.now()}`;
@@ -174,6 +177,12 @@ afterAll(async () => {
 
   if (createdQuoteFileIds.length) {
     await db.delete(quoteFiles).where(inArray(quoteFiles.id, createdQuoteFileIds));
+  }
+  // works_order_files cascade-delete when works_order is deleted, but delete explicitly first
+  // to avoid FK constraint issues with any partial cleanup ordering.
+  if (createdWorksOrderIds.length) {
+    await db.delete(worksOrderFiles).where(inArray(worksOrderFiles.worksOrderId, createdWorksOrderIds));
+    await db.delete(worksOrders).where(inArray(worksOrders.id, createdWorksOrderIds));
   }
   // boq rows must be deleted before projectVendors (FK: boq.project_vendor_id → project_vendors.id)
   if (createdProjectVendorIds.length) {
@@ -440,5 +449,59 @@ describe("Quote file import — orgId persistence", () => {
 
     // Core assertion: org_id must be stamped from the session, not dropped.
     expect(row.orgId).toBe(orgId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Test 6: orgId is persisted when importing a works-order file
+// ---------------------------------------------------------------------------
+
+describe("Works-order file import — orgId persistence", () => {
+  it("stores org_id in works_order_files from POST /api/works-orders/import", async () => {
+    const orgId = await seedOrg("woimport");
+    const { email } = await seedAdminUser(orgId);
+    const projectId = await seedProject(orgId);
+    const categoryId = await seedVendorCategory(orgId);
+    const vendorId = await seedVendor(orgId, categoryId);
+    const agent = await loginAgent(email);
+
+    // A minimal PDF-like buffer (the route only needs a non-empty file buffer;
+    // it uploads to object storage and records metadata — no PDF parsing here).
+    const fileBuffer = Buffer.from("%PDF-1.4 minimal test file for org-isolation test", "utf8");
+
+    const res = await agent
+      .post("/api/works-orders/import")
+      .attach("files", fileBuffer, { filename: "test-works-order.pdf", contentType: "application/pdf" })
+      .field("projectId", projectId)
+      .field("categoryId", categoryId)
+      .field("categoryName", "Test Category")
+      .field("vendorId", vendorId);
+
+    // orgId is stamped from the session — the route must not silently drop it.
+    expect(
+      res.status,
+      `POST /api/works-orders/import returned ${res.status}: ${JSON.stringify(res.body)}`,
+    ).toBe(201);
+
+    const worksOrderId: string = res.body?.worksOrder?.id;
+    expect(worksOrderId, "Response missing worksOrder.id").toBeDefined();
+    createdWorksOrderIds.push(worksOrderId);
+
+    // Track the projectVendor that was created so afterAll can clean it up.
+    const pvId: string | undefined = res.body?.worksOrder?.projectVendorId;
+    if (pvId) {
+      createdProjectVendorIds.push(pvId);
+    }
+
+    // Query the DB directly to verify org_id was stamped on the works_order_files row.
+    const rows = await db
+      .select({ id: worksOrderFiles.id, orgId: worksOrderFiles.orgId })
+      .from(worksOrderFiles)
+      .where(eq(worksOrderFiles.worksOrderId, worksOrderId));
+
+    expect(rows.length, "No works_order_files row found in DB after import").toBeGreaterThan(0);
+
+    // Core assertion: org_id must be stamped from the session, not null or wrong.
+    expect(rows[0].orgId).toBe(orgId);
   });
 });
