@@ -29,6 +29,7 @@ import {
   moodboards,
   projects,
   activityLog,
+  floorPlans,
 } from "../shared/schema";
 
 // ---------------------------------------------------------------------------
@@ -46,6 +47,7 @@ const createdVendorIds: string[] = [];
 const createdTaskIds: string[] = [];
 const createdMoodboardIds: string[] = [];
 const createdProjectIds: string[] = [];
+const createdFloorPlanIds: string[] = [];
 
 const TEST_PASSWORD = "TestPass123!";
 const TEST_EMAIL_PREFIX = `test-persist-${Date.now()}`;
@@ -149,6 +151,9 @@ afterAll(async () => {
     await db.delete(activityLog).where(inArray(activityLog.userId, createdUserIds));
   }
 
+  if (createdFloorPlanIds.length) {
+    await db.delete(floorPlans).where(inArray(floorPlans.id, createdFloorPlanIds));
+  }
   if (createdMoodboardIds.length) {
     await db.delete(moodboards).where(inArray(moodboards.id, createdMoodboardIds));
   }
@@ -298,6 +303,59 @@ describe("Vendor creation — orgId persistence", () => {
       .where(eq(vendors.id, vendorId));
 
     expect(row, "Vendor row not found in DB").toBeDefined();
+    expect(row.orgId).toBe(orgId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Test 4: orgId is persisted when uploading a floor plan
+// ---------------------------------------------------------------------------
+
+describe("Floor plan upload — orgId persistence", () => {
+  it("stores org_id in the DB from POST /api/floor-plans", async () => {
+    const orgId = await seedOrg("floorplan");
+    const { email } = await seedAdminUser(orgId);
+    const projectId = await seedProject(orgId);
+    const agent = await loginAgent(email);
+
+    // A minimal 1×1 pixel PNG — small enough to keep storage usage negligible.
+    // prettier-ignore
+    const TINY_PNG = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // IHDR chunk length + type
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, // 1×1
+      0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, // bit depth, color, crc
+      0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, // IDAT chunk
+      0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, // compressed data
+      0x00, 0x00, 0x02, 0x00, 0x01, 0xe2, 0x21, 0xbc, // crc
+      0x33, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, // IEND chunk
+      0x44, 0xae, 0x42, 0x60, 0x82,                   // IEND crc
+    ]);
+
+    const res = await agent
+      .post("/api/floor-plans")
+      .attach("file", TINY_PNG, { filename: "test-plan.png", contentType: "image/png" })
+      .field("projectId", projectId)
+      .field("name", "Test Floor Plan Field Persistence");
+
+    // orgId is stamped from the session — the route must not silently drop it.
+    // A 500 here most likely means object storage is unavailable in this
+    // environment; treat that as a fatal test failure so CI catches it.
+    expect(
+      res.status,
+      `POST /api/floor-plans returned ${res.status}: ${JSON.stringify(res.body)}`,
+    ).toBe(201);
+
+    const floorPlanId: string = res.body.id;
+    createdFloorPlanIds.push(floorPlanId);
+
+    // Query the DB directly to verify org_id was stamped from the session.
+    const [row] = await db
+      .select({ orgId: floorPlans.orgId })
+      .from(floorPlans)
+      .where(eq(floorPlans.id, floorPlanId));
+
+    expect(row, "Floor plan row not found in DB").toBeDefined();
     expect(row.orgId).toBe(orgId);
   });
 });
