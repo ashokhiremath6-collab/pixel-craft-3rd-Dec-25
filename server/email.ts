@@ -524,7 +524,7 @@ export async function sendProjectUpdateEmail(
 
 export async function sendPaymentRequestEmail(opts: {
   toEmails: string[];
-  clientName: string;
+  recipientName: string;
   vendorName: string;
   amount: number;
   description: string;
@@ -552,8 +552,8 @@ export async function sendPaymentRequestEmail(opts: {
 
   const bankTextBlock = hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
 
-  const studioLabel = opts.studioName || "Your Designer";
-  const subject = `Payment request from ${studioLabel} — ${amountFormatted}`;
+  const studioLabel = opts.studioName || "Pixelcraft Designs";
+  const subject = `Payment request raised — ${amountFormatted} to ${opts.vendorName}`;
 
   for (const to of opts.toEmails) {
     console.info(`[EMAIL] Payment request to ${to}: ${amountFormatted} for ${opts.vendorName}`);
@@ -566,9 +566,9 @@ export async function sendPaymentRequestEmail(opts: {
             <h1 style="font-size:20px;font-weight:700;color:#1d1d1f;margin:0;letter-spacing:-0.3px;">${studioLabel}</h1>
           </div>
           <div style="background:#fff;border-radius:12px;padding:28px;">
-            <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request</h2>
+            <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request raised</h2>
             <p style="color:#3d3d3d;font-size:15px;line-height:1.6;margin:0 0 16px;">
-              Hi ${opts.clientName}, your designer has raised a payment request. Please transfer the amount below to your vendor${opts.projectName ? ` for project <strong>${opts.projectName}</strong>` : ""}.
+              Hi ${opts.recipientName}, a payment request has been raised. Please transfer the amount below to the vendor${opts.projectName ? ` for project <strong>${opts.projectName}</strong>` : ""} and click the button to confirm once done.
             </p>
             <table style="width:100%;border-collapse:collapse;margin:0 0 16px;">
               <tr>
@@ -585,18 +585,18 @@ export async function sendPaymentRequestEmail(opts: {
             </table>
             ${bankBlock}
             <p style="color:#3d3d3d;font-size:14px;line-height:1.6;margin:0 0 20px;">
-              After completing the payment, click the button below to confirm your transfer — no login required.
+              After completing the transfer, click the button below to confirm the payment — no login required.
             </p>
             <a href="${opts.tokenLink}" style="display:inline-block;background:#0071e3;color:#fff;font-size:15px;font-weight:600;padding:12px 28px;border-radius:8px;text-decoration:none;">
-              View &amp; Confirm Payment
+              Confirm Payment Made
             </a>
             <p style="color:#6e6e73;font-size:13px;margin:20px 0 0;">
-              If you have any questions, please contact your designer directly.
+              This is a record of a payment request created in ${studioLabel}.
             </p>
           </div>
         </div>
       `,
-      text: `Payment request from ${studioLabel}\n\nHi ${opts.clientName},\n\nYour designer has raised a payment request.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the payment, confirm it here (no login required):\n${opts.tokenLink}`,
+      text: `Payment request raised — ${studioLabel}\n\nHi ${opts.recipientName},\n\nA payment request has been raised.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the transfer, confirm it here (no login required):\n${opts.tokenLink}`,
     });
   }
 }

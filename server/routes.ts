@@ -15725,18 +15725,21 @@ Return your response in the following JSON format only (no markdown, no code blo
         }
       }
 
-      // Payment requests go only to the primary client email — not to all portal viewers
-      const primaryClientEmail = project.clientEmail?.trim();
-      if (!primaryClientEmail) {
-        return res.status(400).json({ error: "No client email is configured for this project. Add a client email before sending a payment request." });
-      }
-      const clientEmails: string[] = [primaryClientEmail];
-
       const { or, isNull } = await import("drizzle-orm");
       const [vendor] = await db.select().from(vendors)
         .where(and(eq(vendors.id, body.vendorId), or(eq(vendors.orgId, orgId), isNull(vendors.orgId))))
         .limit(1);
       if (!vendor) return res.status(400).json({ error: "Vendor not found or does not belong to your organisation." });
+
+      // Send confirmation email to the person who raised the request (admin/designer), not the client
+      const requestingUser = await storage.getUser(requestedBy);
+      const adminEmail = requestingUser?.email?.trim();
+      if (!adminEmail) {
+        return res.status(400).json({ error: "Could not resolve your account email to send the confirmation." });
+      }
+      const recipientName = requestingUser?.firstName
+        ? `${requestingUser.firstName}${requestingUser.lastName ? ` ${requestingUser.lastName}` : ""}`
+        : (requestingUser?.username || "there");
 
       const clientToken = randomUUID();
       const [pr] = await db.insert(paymentRequests).values({
@@ -15754,8 +15757,8 @@ Return your response in the following JSON format only (no markdown, no code blo
       const baseUrl = getBaseUrl(req);
       const tokenLink = `${baseUrl}/pay/${clientToken}`;
       await sendPaymentRequestEmail({
-        toEmails: clientEmails,
-        clientName: project.clientName || "Client",
+        toEmails: [adminEmail],
+        recipientName,
         vendorName: vendor?.name || "Vendor",
         amount: Number(pr.amount),
         description: pr.description,
