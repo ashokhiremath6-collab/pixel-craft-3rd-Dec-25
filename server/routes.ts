@@ -58,6 +58,7 @@ import {
   vendorInvoices,
 } from "@shared/schema";
 import { z } from "zod";
+import { parseBody } from "./lib/parseBody";
 
 // Session configuration types
 declare module 'express-session' {
@@ -769,15 +770,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/auth/role", requireAdminOnly, async (req, res) => {
     try {
-      const { userId, role } = req.body;
-      
-      if (!userId || !role) {
-        return res.status(400).json({ error: "User ID and role are required" });
-      }
-      
-      if (!['client', 'designer', 'project_manager', 'admin', 'vendor'].includes(role)) {
-        return res.status(400).json({ error: "Invalid role" });
-      }
+      const parsed = parseBody(z.object({
+        userId: z.string().min(1, "userId is required"),
+        role: z.enum(["client", "designer", "project_manager", "admin", "vendor"], {
+          errorMap: () => ({ message: "Invalid role" }),
+        }),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { userId, role } = parsed.data;
       
       // Check if user exists
       const user = await storage.getUser(userId);
@@ -897,7 +897,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // User project access routes
   app.post("/api/user-project-access", requireAdmin, async (req, res) => {
     try {
-      const access = await storage.createUserProjectAccess(req.body);
+      const parsed = parseBody(z.object({
+        userId: z.string().min(1, "userId is required"),
+        projectId: z.string().min(1, "projectId is required"),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const access = await storage.createUserProjectAccess(parsed.data);
       res.status(201).json(access);
     } catch (error) {
       console.error('Create user project access error:', error);
@@ -937,8 +942,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/user/switch-org", isAuthenticated, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const { orgId } = req.body;
-      if (!orgId) return res.status(400).json({ error: "orgId is required" });
+      const parsed = parseBody(z.object({ orgId: z.string().min(1, "orgId is required") }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { orgId } = parsed.data;
       const orgs = await storage.getOrgsForUser(userId);
       const target = orgs.find(o => o.id === orgId);
       if (!target) return res.status(403).json({ error: "You are not a member of that organisation." });
@@ -1131,11 +1137,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/invitations — send an invitation
   app.post("/api/invitations", requireAdmin, async (req, res) => {
     try {
-      const { email, role } = req.body;
-      if (!email || !role) return res.status(400).json({ error: "Email and role are required" });
-      if (!["admin", "designer", "project_manager", "client", "vendor"].includes(role)) {
-        return res.status(400).json({ error: "Invalid role" });
-      }
+      const parsed = parseBody(z.object({
+        email: z.string().email("A valid email is required"),
+        role: z.enum(["admin", "designer", "project_manager", "client", "vendor"], {
+          errorMap: () => ({ message: "Invalid role" }),
+        }),
+        // Optional vendor-invite fields
+        linkedVendorId: z.string().optional(),
+        inviteMessage: z.string().optional(),
+        rfqDocumentPath: z.string().optional(),
+        rfqDocumentName: z.string().optional(),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { email, role, linkedVendorId, inviteMessage, rfqDocumentPath, rfqDocumentName } = parsed.data;
 
       const callerUser = await storage.getUser((req.user as any).id);
       if (!callerUser?.orgId) {
@@ -1172,8 +1186,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const token = randomUUID();
       const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
-
-      const { linkedVendorId, inviteMessage, rfqDocumentPath, rfqDocumentName } = req.body;
 
       const invitation = await storage.createInvitation({
         orgId: callerUser.orgId,
@@ -1294,10 +1306,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POST /api/invitations/token/:token/accept — accept invite and create account
   app.post("/api/invitations/token/:token/accept", async (req, res) => {
     try {
-      const { firstName, lastName, password } = req.body;
-      if (!password || password.length < 8) {
-        return res.status(400).json({ error: "Password must be at least 8 characters." });
-      }
+      const parsed = parseBody(z.object({
+        firstName: z.string().optional(),
+        lastName: z.string().optional(),
+        password: z.string().min(8, "Password must be at least 8 characters."),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { firstName, lastName, password } = parsed.data;
 
       const invite = await storage.getInvitationByToken(req.params.token);
       if (!invite) return res.status(404).json({ error: "Invitation not found or already used." });
@@ -2747,13 +2762,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/project-cost-items/:projectId", requireAuth, async (req, res) => {
     try {
       const user = req.user as any;
+      const parsed = parseBody(z.object({
+        categoryName: z.string().default(""),
+        vendorName: z.string().default(""),
+        amount: z.string().default("0"),
+        sortOrder: z.number().default(0),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const item = await storage.createProjectCostItem({
         projectId: req.params.projectId,
-        categoryName: req.body.categoryName ?? "",
-        vendorName: req.body.vendorName ?? "",
-        amount: req.body.amount ?? "0",
-        sortOrder: req.body.sortOrder ?? 0,
-        orgId: user.orgId ?? null,
+        ...parsed.data,
+        orgId: user.orgId ?? null, // session-injected
       });
       res.json(item);
     } catch (error) {
@@ -4371,14 +4390,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // AI extraction: read the grand total (incl. GST) from a quote PDF
   app.post("/api/quotes/extract-amount", requireAuth, async (req, res) => {
     try {
-      const { projectVendorId, quoteFileId } = req.body as {
-        projectVendorId: string;
-        quoteFileId?: string | null;
-      };
-
-      if (!projectVendorId) {
-        return res.status(400).json({ error: "projectVendorId is required" });
-      }
+      const parsed = parseBody(z.object({
+        projectVendorId: z.string().min(1, "projectVendorId is required"),
+        quoteFileId: z.string().nullable().optional(),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { projectVendorId, quoteFileId } = parsed.data;
 
       // Resolve the file path — prefer specific portal file if quoteFileId given
       let filePath: string | null = null;
@@ -12596,7 +12613,12 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked to your account" });
 
-      const { quotedAmount, notes } = req.body;
+      const parsed = parseBody(z.object({
+        quotedAmount: z.number().nonnegative().optional(),
+        notes: z.string().optional(),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { quotedAmount, notes } = parsed.data;
       const pvId = req.params.id;
 
       // Verify this quote request belongs to this vendor
@@ -14173,11 +14195,15 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/working-drawings/rooms", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const { projectId, name, roomType } = req.body as { projectId?: string; name?: string; roomType?: string };
-      if (!orgId || !projectId || !name?.trim() || !roomType?.trim()) {
-        return res.status(400).json({ error: "projectId, name and roomType are required" });
-      }
-      const result = await storage.createRoom(orgId, projectId, { name: name.trim(), roomType: roomType.trim() });
+      if (!orgId) return res.status(400).json({ error: "orgId required" });
+      const parsed = parseBody(z.object({
+        projectId: z.string().trim().min(1, "projectId is required"),
+        name: z.string().trim().min(1, "name is required"),
+        roomType: z.string().trim().min(1, "roomType is required"),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { projectId, name, roomType } = parsed.data;
+      const result = await storage.createRoom(orgId, projectId, { name, roomType });
       res.status(201).json(result);
     } catch (err: any) {
       if (err?.code === "23505") {
@@ -14690,10 +14716,12 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/working-drawings/categories", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const { name } = req.body as { name?: string };
-      if (!orgId || !name?.trim()) return res.status(400).json({ error: "name is required" });
+      if (!orgId) return res.status(400).json({ error: "orgId required" });
+      const parsed = parseBody(z.object({ name: z.string().trim().min(1, "name is required") }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { name } = parsed.data;
       const { drawingCategories } = await import("@shared/schema");
-      const [result] = await db.insert(drawingCategories).values({ orgId, name: name.trim() }).returning();
+      const [result] = await db.insert(drawingCategories).values({ orgId, name }).returning();
       res.status(201).json(result);
     } catch (err: any) {
       if (err?.code === "23505") return res.status(409).json({ error: "A category with that name already exists." });
@@ -15631,8 +15659,11 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/payment-requests/public/:token/confirm", async (req, res) => {
     try {
       const { token } = req.params;
-      const { clientUtr } = req.body;
-      if (!clientUtr?.trim()) return res.status(400).json({ error: "UTR / reference is required" });
+      const parsed = parseBody(z.object({
+        clientUtr: z.string().trim().min(1, "UTR / reference is required"),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { clientUtr } = parsed.data;
 
       const { eq } = await import("drizzle-orm");
 
@@ -16285,10 +16316,13 @@ Return your response in the following JSON format only (no markdown, no code blo
   // Bug report submission
   app.post("/api/bug-report", requireAuth, async (req: any, res) => {
     try {
-      const { category, description, url: pageUrl } = req.body;
-      if (!category || !description?.trim()) {
-        return res.status(400).json({ error: "category and description are required" });
-      }
+      const parsed = parseBody(z.object({
+        category: z.string().trim().min(1, "category is required"),
+        description: z.string().trim().min(1, "description is required"),
+        url: z.string().optional(),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { category, description, url: pageUrl } = parsed.data;
 
       const user = await storage.getUser(req.user.id);
       const orgId = (req.user as any).orgId;
