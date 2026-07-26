@@ -16051,6 +16051,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         if (existing.length === 0) {
           await storage.createVendorPayment({
             vendorId: pr.vendorId,
+            projectId: pr.projectId || undefined,
             paymentDate: resolvedDate,
             amount: pr.amount,
             paymentReference: resolvedReference,
@@ -16109,6 +16110,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         if (existing.length === 0) {
           await storage.createVendorPayment({
             vendorId: pr.vendorId,
+            projectId: pr.projectId || undefined,
             paymentDate: resolvedDate,
             amount: pr.amount,
             paymentReference: resolvedReference,

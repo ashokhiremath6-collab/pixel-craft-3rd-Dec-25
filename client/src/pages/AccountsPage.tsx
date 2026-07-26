@@ -1760,6 +1760,11 @@ export default function AccountsPage() {
             projectVendorIds={projectVendorIds}
             allPayments={allPayments}
             projects={projects}
+            confirmedRequestRefs={new Set(
+              paymentRequestsList
+                .filter(pr => pr.projectId === selectedProjectId && pr.status === 'confirmed' && pr.clientUtr)
+                .map(pr => pr.clientUtr as string)
+            )}
           />
         </TabsContent>
 
@@ -2376,9 +2381,10 @@ interface PaymentsSummaryProps {
   projectVendorIds: Set<string> | null;
   allPayments: Array<VendorPayment & { vendorName: string }>;
   projects: Project[];
+  confirmedRequestRefs?: Set<string>;
 }
 
-function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects }: PaymentsSummaryProps) {
+function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, confirmedRequestRefs }: PaymentsSummaryProps) {
   const { toast } = useToast();
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
 
@@ -2388,10 +2394,15 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects }:
     return acc;
   }, {} as Record<string, string>);
 
-  // Filter payments by project-linked vendors (junction table, not payment.projectId which is often NULL)
+  // Filter payments by project: match via vendor-project junction table, projectId stamped on the payment,
+  // or UTR matching a confirmed payment request for this project (backward-compat for pre-fix entries)
   const filteredPayments = projectVendorIds === null
     ? allPayments
-    : allPayments.filter(p => projectVendorIds.has(p.vendorId));
+    : allPayments.filter(p =>
+        projectVendorIds.has(p.vendorId) ||
+        (p as any).projectId === projectId ||
+        (confirmedRequestRefs && p.paymentReference && confirmedRequestRefs.has(p.paymentReference))
+      );
 
   // Group filtered payments by vendor
   const vendorPayments = filteredPayments.reduce((acc, payment) => {
