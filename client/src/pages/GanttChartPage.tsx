@@ -129,6 +129,9 @@ export default function GanttChartPage() {
   // Expanded subcategory groups: key = "phaseKey|||subcategoryName"
   const [expandedSubcategories, setExpandedSubcategories] = useState<Set<string>>(new Set());
 
+  // Expanded "completed tasks" accordion per phase group
+  const [expandedCompletedGroups, setExpandedCompletedGroups] = useState<Set<string>>(new Set());
+
   // Deadline extension dialog
   const [extendDeadlineTask, setExtendDeadlineTask] = useState<Task | null>(null);
   const [extendDeadlineNewDate, setExtendDeadlineNewDate] = useState<string>("");
@@ -1540,10 +1543,16 @@ export default function GanttChartPage() {
                             );
                           })()}
                           {/* Task Rows */}
-                          {(group.phase === 'General Tasks' || expandedPhases.has(group.phase) || !isPhaseHeader(group.tasks[0]?.name || '')) && 
-                            group.tasks
-                              .filter((task, idx) => !(isPhaseHeader(task.name) && idx === 0 && group.phase !== 'General Tasks'))
-                              .flatMap((task, index, arr) => {
+                          {(group.phase === 'General Tasks' || expandedPhases.has(group.phase) || !isPhaseHeader(group.tasks[0]?.name || '')) && (() => {
+                            const isTaskDone = (t: Task) => t.status === 'completed' || Number(t.progressPercentage || 0) >= 100;
+                            const nonPhaseTasks = group.tasks.filter((task, idx) => !(isPhaseHeader(task.name) && idx === 0 && group.phase !== 'General Tasks'));
+                            const activeTasks = nonPhaseTasks.filter(t => !isTaskDone(t));
+                            const completedTasks = nonPhaseTasks.filter(t => isTaskDone(t));
+                            const completedGroupKey = group.phase;
+                            const isCompletedExpanded = expandedCompletedGroups.has(completedGroupKey);
+                            const colSpan = Object.values(visibleColumns).filter(Boolean).length + 2;
+
+                            const renderRows = (taskList: Task[]) => taskList.flatMap((task, index, arr) => {
                                 const subcat = (task as any).subcategory || '';
                                 const subcatKey = `${group.phase}|||${subcat}`;
                                 const isFirstInSubcat = !!(subcat && arr.filter(t => ((t as any).subcategory || '') === subcat)[0]?.id === task.id);
@@ -2057,8 +2066,38 @@ export default function GanttChartPage() {
                                   </tr>
                                 );
                                 return [subcatHeaderRow, subcatIsCollapsed ? null : taskRow].filter((x): x is JSX.Element => x !== null);
-                              })
-                          }
+                              });
+
+                            return (
+                              <>
+                                {renderRows(activeTasks)}
+                                {completedTasks.length > 0 && (
+                                  <>
+                                    <tr
+                                      className="cursor-pointer select-none border-b"
+                                      style={{ background: '#f0fdf4' }}
+                                      onClick={() => {
+                                        const s = new Set(expandedCompletedGroups);
+                                        if (s.has(completedGroupKey)) s.delete(completedGroupKey); else s.add(completedGroupKey);
+                                        setExpandedCompletedGroups(new Set(s));
+                                      }}
+                                    >
+                                      <td colSpan={colSpan} className="py-2 px-4">
+                                        <div className="flex items-center gap-2 text-green-700 dark:text-green-400 text-xs font-medium">
+                                          {isCompletedExpanded
+                                            ? <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                                            : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+                                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                          {completedTasks.length} completed task{completedTasks.length !== 1 ? 's' : ''}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                    {isCompletedExpanded && renderRows(completedTasks)}
+                                  </>
+                                )}
+                              </>
+                            );
+                          })()}
                         </Fragment>
                       ))}
                     </tbody>
