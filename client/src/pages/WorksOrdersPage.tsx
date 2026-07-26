@@ -741,6 +741,7 @@ export default function WorksOrdersPage() {
       }
 
       queryClient.invalidateQueries({ queryKey: ["/api/works-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/project-vendors"] });
       setImportDialogOpen(false);
       toast({
         title: "Success",
