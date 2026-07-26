@@ -27,8 +27,10 @@ export function getSession() {
     rolling: true,
     cookie: {
       httpOnly: true,
-      secure: true, // Always secure — Replit always serves via HTTPS
-      sameSite: "lax",
+      // In test environments supertest uses plain HTTP, so cookies must not be
+      // flagged secure or they are never echoed back on subsequent requests.
+      secure: process.env.NODE_ENV !== "test",
+      sameSite: "lax" as const,
       maxAge: sessionTtl,
       path: "/",
     },
