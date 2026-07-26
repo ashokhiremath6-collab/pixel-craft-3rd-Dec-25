@@ -593,6 +593,25 @@ app.use((req, res, next) => {
     console.error("Failed to backfill working drawing activity logs:", err);
   }
 
+  // ── One-time restore: reinstate tasks bulk-completed accidentally on 2026-07-09 ──
+  // Those tasks were overdue (past end_date) and were swept up by the
+  // "Mark all overdue tasks as completed" bulk-complete button. Restore them to
+  // in_progress so they reappear on the Gantt chart and dashboard as overdue.
+  try {
+    await db.execute(sql`
+      UPDATE tasks
+      SET status = 'in_progress',
+          progress_percentage = NULL,
+          updated_at = NOW()
+      WHERE status = 'completed'
+        AND updated_at >= '2026-07-09 17:20:44'
+        AND updated_at <= '2026-07-09 17:20:49'
+    `);
+    console.log("[startup] Overdue task restore: completed.");
+  } catch (err) {
+    console.warn("[startup] Overdue task restore skipped:", err);
+  }
+
   const server = await registerRoutes(app);
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
