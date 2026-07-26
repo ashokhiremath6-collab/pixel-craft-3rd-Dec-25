@@ -177,10 +177,12 @@ export default function RendersPage() {
   const { data: projects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
 
   useEffect(() => {
-    if (!activeProjectId && projects.length > 0) {
-      setActiveProjectId(sortProjectsForDropdown(projects)[0]?.id ?? "");
+    if (projects.length > 0) {
+      const firstId = sortProjectsForDropdown(projects)[0]?.id ?? "";
+      if (!activeProjectId) setActiveProjectId(firstId);
+      if (!uploadProjectId) setUploadProjectId(firstId);
     }
-  }, [projects, activeProjectId]);
+  }, [projects, activeProjectId, uploadProjectId]);
 
   const { data: users = [] } = useQuery<User[]>({
     queryKey: ["/api/users"],
