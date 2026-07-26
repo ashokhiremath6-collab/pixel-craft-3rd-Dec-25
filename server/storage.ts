@@ -3652,8 +3652,9 @@ export class DBStorage implements IStorage {
   }
 
   // Object Assets methods for photo processing
-  async getAllObjectAssets(): Promise<ObjectAsset[]> {
-    return await db.select().from(objectAssets).orderBy(desc(objectAssets.createdAt));
+  async getAllObjectAssets(orgId?: string | null): Promise<ObjectAsset[]> {
+    const condition = orgId ? or(eq(objectAssets.orgId, orgId), isNull(objectAssets.orgId)) : undefined;
+    return await db.select().from(objectAssets).where(condition).orderBy(desc(objectAssets.createdAt));
   }
 
   async getObjectAsset(id: string): Promise<ObjectAsset | undefined> {
@@ -3661,17 +3662,19 @@ export class DBStorage implements IStorage {
     return result[0];
   }
 
-  async getObjectAssetsByType(objectType: string): Promise<ObjectAsset[]> {
+  async getObjectAssetsByType(objectType: string, orgId?: string | null): Promise<ObjectAsset[]> {
+    const orgCondition = orgId ? or(eq(objectAssets.orgId, orgId), isNull(objectAssets.orgId)) : undefined;
     return await db.select()
       .from(objectAssets)
-      .where(eq(objectAssets.objectType, objectType))
+      .where(and(eq(objectAssets.objectType, objectType), orgCondition))
       .orderBy(desc(objectAssets.createdAt));
   }
 
-  async getObjectAssetsByStatus(status: string): Promise<ObjectAsset[]> {
+  async getObjectAssetsByStatus(status: string, orgId?: string | null): Promise<ObjectAsset[]> {
+    const orgCondition = orgId ? or(eq(objectAssets.orgId, orgId), isNull(objectAssets.orgId)) : undefined;
     return await db.select()
       .from(objectAssets)
-      .where(eq(objectAssets.processingStatus, status))
+      .where(and(eq(objectAssets.processingStatus, status), orgCondition))
       .orderBy(desc(objectAssets.createdAt));
   }
 

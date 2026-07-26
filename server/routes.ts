@@ -9288,17 +9288,18 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Get all object assets
-  app.get("/api/object-assets", requireAdmin, async (req, res) => {
+  app.get("/api/object-assets", requireAdmin, async (req: any, res) => {
     try {
       const { type, status } = req.query;
+      const orgId = req.orgId ?? (req.user as any)?.orgId ?? null;
       let assets;
       
       if (type) {
-        assets = await storage.getObjectAssetsByType(type as string);
+        assets = await storage.getObjectAssetsByType(type as string, orgId);
       } else if (status) {
-        assets = await storage.getObjectAssetsByStatus(status as string);
+        assets = await storage.getObjectAssetsByStatus(status as string, orgId);
       } else {
-        assets = await storage.getAllObjectAssets();
+        assets = await storage.getAllObjectAssets(orgId);
       }
       
       res.json(assets);
