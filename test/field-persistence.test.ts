@@ -453,7 +453,123 @@ describe("Quote file import — orgId persistence", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Test 6: orgId is persisted when importing a works-order file
+// Test 6: orgId is persisted through the quote-import conflict-resolution path
+// ---------------------------------------------------------------------------
+
+describe("Quote import resolve — orgId persistence", () => {
+  it("stores org_id in quote_files when conflict is resolved via POST /api/quotes/import/resolve", async () => {
+    const orgId = await seedOrg("quoteresolve");
+    const { email } = await seedAdminUser(orgId);
+    const projectId = await seedProject(orgId);
+    const categoryId = await seedVendorCategory(orgId);
+    const vendorId = await seedVendor(orgId, categoryId);
+    const agent = await loginAgent(email);
+
+    // Minimal CSV accepted by the parser
+    const csvContent = [
+      "description,quantity,unit,unit rate,category",
+      "Resolve Test Item,2,nos,500,General",
+    ].join("\n");
+    const csvBuffer = Buffer.from(csvContent, "utf8");
+
+    // --- Step 1: Import the first quote (no conflict yet) → 201 ---
+    const firstRes = await agent
+      .post("/api/quotes/import")
+      .attach("quoteFile", csvBuffer, { filename: "quote-first.csv", contentType: "text/csv" })
+      .field("projectId", projectId)
+      .field("vendorId", vendorId);
+
+    expect(
+      firstRes.status,
+      `First POST /api/quotes/import returned ${firstRes.status}: ${JSON.stringify(firstRes.body)}`,
+    ).toBe(201);
+
+    const firstPvId: string | undefined = firstRes.body?.projectVendor?.id;
+    if (firstPvId) {
+      createdProjectVendorIds.push(firstPvId);
+      // Track the quote file created by the first import so afterAll can delete
+      // it before the project_vendor (FK: quote_files.project_vendor_id → project_vendors.id).
+      const firstQFs = await db
+        .select({ id: quoteFiles.id })
+        .from(quoteFiles)
+        .where(eq(quoteFiles.projectVendorId, firstPvId));
+      for (const qf of firstQFs) createdQuoteFileIds.push(qf.id);
+    }
+
+    // --- Step 2: Import a second quote for the same project + vendor → 409 conflict ---
+    const conflictRes = await agent
+      .post("/api/quotes/import")
+      .attach("quoteFile", csvBuffer, { filename: "quote-second.csv", contentType: "text/csv" })
+      .field("projectId", projectId)
+      .field("vendorId", vendorId);
+
+    expect(
+      conflictRes.status,
+      `Second POST /api/quotes/import should return 409: ${JSON.stringify(conflictRes.body)}`,
+    ).toBe(409);
+
+    const tempFileId: string = conflictRes.body?.tempFileId;
+    expect(tempFileId, "409 response must include tempFileId").toBeDefined();
+
+    // --- Step 3: Snapshot quote_files before resolve so we can isolate the new row ---
+    // The resolve operation creates a brand-new projectVendor (resolutionType='new_item'),
+    // so its ID is unknown until after the call. We capture all existing quote_file IDs
+    // scoped to this org now; any ID we see afterward that isn't in this set was produced
+    // by the resolve path.
+    const preResolveIds = new Set(
+      (
+        await db
+          .select({ id: quoteFiles.id })
+          .from(quoteFiles)
+          .where(eq(quoteFiles.orgId, orgId))
+      ).map((r) => r.id),
+    );
+
+    // --- Step 4: Resolve the conflict as a new item category ---
+    const resolveRes = await agent.post("/api/quotes/import/resolve").send({
+      tempFileId,
+      projectId,
+      vendorId,
+      resolutionType: "new_item",
+      quotationName: "Resolve Test Quote",
+      itemCategory: "Extra Works",
+    });
+
+    expect(
+      resolveRes.status,
+      `POST /api/quotes/import/resolve returned ${resolveRes.status}: ${JSON.stringify(resolveRes.body)}`,
+    ).toBe(201);
+
+    // resolvedPvId must be present — a missing ID means the route failed silently.
+    const resolvedPvId: string = resolveRes.body?.projectVendor?.id;
+    expect(resolvedPvId, "resolve response must include projectVendor.id").toBeDefined();
+    createdProjectVendorIds.push(resolvedPvId);
+
+    // --- Step 5: Find the quote_files row created by the resolve operation ---
+    // Query strictly by the resolved projectVendorId (no org-wide fallback).
+    const resolvedRows = await db
+      .select({ id: quoteFiles.id, orgId: quoteFiles.orgId })
+      .from(quoteFiles)
+      .where(eq(quoteFiles.projectVendorId, resolvedPvId));
+
+    expect(resolvedRows.length, "No quote_files row found for resolved projectVendor").toBeGreaterThan(0);
+
+    // Prove this row is new — its ID must not have existed before the resolve call.
+    const resolvedRow = resolvedRows[0];
+    expect(
+      preResolveIds.has(resolvedRow.id),
+      "quote_files row for resolved projectVendor must be newly created, not pre-existing",
+    ).toBe(false);
+
+    createdQuoteFileIds.push(resolvedRow.id);
+
+    // Core assertion: org_id must survive the conflict-resolve path unchanged.
+    expect(resolvedRow.orgId).toBe(orgId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Test 7: orgId is persisted when importing a works-order file
 // ---------------------------------------------------------------------------
 
 describe("Works-order file import — orgId persistence", () => {
