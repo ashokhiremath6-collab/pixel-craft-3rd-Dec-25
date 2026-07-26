@@ -304,11 +304,13 @@ export default function AccountsPage() {
   const scopedRequests = selectedProjectId
     ? paymentRequestsList.filter(pr => pr.projectId === selectedProjectId)
     : paymentRequestsList;
+  // Active requests: only pending / acknowledged / client_paid — confirmed ones leave immediately
   const recentRequests = scopedRequests.filter(pr =>
-    !pr.ledgerAdded && (pr.status !== 'confirmed' || new Date(pr.requestedAt) >= sevenDaysAgo)
+    pr.status !== 'confirmed'
   );
+  // History: all confirmed requests (ledgered or not — "Add to Ledger" still available if missed)
   const historyRequests = scopedRequests.filter(pr =>
-    !pr.ledgerAdded && pr.status === 'confirmed' && new Date(pr.requestedAt) < sevenDaysAgo
+    pr.status === 'confirmed'
   );
 
   // Invoice form
@@ -1953,7 +1955,7 @@ export default function AccountsPage() {
                   Payment Request History
                 </CardTitle>
                 <CardDescription>
-                  Confirmed payment requests older than 7 days. {historyRequests.length} record{historyRequests.length !== 1 ? 's' : ''}.
+                  Confirmed payment requests. {historyRequests.length} record{historyRequests.length !== 1 ? 's' : ''}.
                 </CardDescription>
               </CardHeader>
               <CardContent>
