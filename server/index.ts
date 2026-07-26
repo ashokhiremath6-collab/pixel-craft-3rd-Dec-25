@@ -692,6 +692,25 @@ app.use((req, res, next) => {
     console.warn("[startup] Overdue task restore skipped:", err);
   }
 
+  // ── Backfill project_id on vendor_payments entries created from payment request confirmations.
+  // All historical confirmed payment requests had project_id omitted from the vendorPayments insert.
+  // Match by payment_reference = client_utr and copy the project_id across. Idempotent.
+  try {
+    await db.execute(sql`
+      UPDATE vendor_payments vp
+      SET project_id = pr.project_id
+      FROM payment_requests pr
+      WHERE pr.client_utr IS NOT NULL
+        AND pr.status = 'confirmed'
+        AND pr.project_id IS NOT NULL
+        AND vp.payment_reference = pr.client_utr
+        AND vp.project_id IS NULL
+    `);
+    console.log("[startup] vendor_payments project_id backfill: completed.");
+  } catch (err) {
+    console.warn("[startup] vendor_payments project_id backfill skipped:", err);
+  }
+
   const server = await registerRoutes(app);
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
