@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -509,74 +510,99 @@ function ItemRow({
   onInstallToggle: (item: HandoverItem) => void;
 }) {
   const isInstalled = item.status === "installed";
-  return (
-    <div className={`flex items-center gap-3 px-4 py-2.5 rounded-md border ${isInstalled ? "opacity-70" : ""} hover-elevate`}>
-      {/* Install checkbox */}
-      <Checkbox
-        checked={isInstalled}
-        onCheckedChange={() => canEdit && onInstallToggle(item)}
-        disabled={!canEdit}
-        className="shrink-0"
-        title="Mark as installed"
-      />
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
-      {/* Name + notes */}
-      <div className="flex-1 min-w-0">
-        <p className={`text-sm font-medium ${isInstalled ? "line-through text-muted-foreground" : ""}`}>
-          {item.name}
-        </p>
-        {item.notes && (
-          <p className="text-xs text-muted-foreground mt-0.5 truncate">{item.notes}</p>
+  return (
+    <>
+      <div className={`flex items-center gap-3 px-4 py-2.5 rounded-md border ${isInstalled ? "opacity-70" : ""} hover-elevate`}>
+        {/* Install checkbox */}
+        <Checkbox
+          checked={isInstalled}
+          onCheckedChange={() => canEdit && onInstallToggle(item)}
+          disabled={!canEdit}
+          className="shrink-0"
+          title="Mark as installed"
+        />
+
+        {/* Name + notes */}
+        <div className="flex-1 min-w-0">
+          <p className={`text-sm font-medium ${isInstalled ? "line-through text-muted-foreground" : ""}`}>
+            {item.name}
+          </p>
+          {item.notes && (
+            <p className="text-xs text-muted-foreground mt-0.5 truncate">{item.notes}</p>
+          )}
+        </div>
+
+        {/* Qty */}
+        <span className="text-xs text-muted-foreground shrink-0 tabular-nums">
+          {item.quantity} {item.unit}
+        </span>
+
+        {/* Status badge — click to cycle status */}
+        {canEdit ? (
+          <button
+            onClick={() => onStatusToggle(item)}
+            title="Click to advance status"
+            className="shrink-0"
+          >
+            <StatusBadge status={item.status} />
+          </button>
+        ) : (
+          <StatusBadge status={item.status} />
+        )}
+
+        {/* Actions */}
+        {canEdit && (
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => onEdit(item)}
+              title="Edit"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" title="More actions">
+                  <MoreVertical className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => setConfirmOpen(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5 mr-2" />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         )}
       </div>
 
-      {/* Qty */}
-      <span className="text-xs text-muted-foreground shrink-0 tabular-nums">
-        {item.quantity} {item.unit}
-      </span>
-
-      {/* Status badge — click to cycle status */}
-      {canEdit ? (
-        <button
-          onClick={() => onStatusToggle(item)}
-          title="Click to advance status"
-          className="shrink-0"
-        >
-          <StatusBadge status={item.status} />
-        </button>
-      ) : (
-        <StatusBadge status={item.status} />
-      )}
-
-      {/* Actions */}
-      {canEdit && (
-        <div className="flex items-center gap-0.5 shrink-0">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => onEdit(item)}
-            title="Edit"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" title="More actions">
-                <MoreVertical className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onClick={() => onDelete(item.id)}
-              >
-                <Trash2 className="h-3.5 w-3.5 mr-2" />
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-    </div>
+      {/* Delete confirmation — prevents accidental taps on mobile */}
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete item?</AlertDialogTitle>
+            <AlertDialogDescription>
+              "{item.name}" will be permanently removed from the checklist.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => onDelete(item.id)}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

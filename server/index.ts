@@ -798,6 +798,48 @@ app.use((req, res, next) => {
     console.warn("[startup] Accessories checklist seed skipped:", err);
   }
 
+  // ── Backfill linen/towel items for orgs that were seeded before these were added ──
+  try {
+    const { handoverItems: hi, organisations } = await import("@shared/schema");
+    const { eq, and } = await import("drizzle-orm");
+    const LINEN_ITEMS: { name: string; category: string; quantity: number; unit: string }[] = [
+      { name: "Towel linen (bath & hand towels)", category: "Master Bathroom", quantity: 1, unit: "set" },
+      { name: "Towel linen (bath & hand towels)", category: "Other Bathrooms", quantity: 1, unit: "set" },
+      { name: "Bed linen (bedsheet set)", category: "Bedroom", quantity: 2, unit: "sets" },
+      { name: "Pillow covers", category: "Bedroom", quantity: 4, unit: "nos" },
+      { name: "Duvet / blanket", category: "Bedroom", quantity: 1, unit: "nos" },
+      { name: "Bath towels", category: "Master Bathroom", quantity: 2, unit: "nos" },
+      { name: "Hand towels", category: "Master Bathroom", quantity: 2, unit: "nos" },
+      { name: "Bath mat", category: "Master Bathroom", quantity: 1, unit: "nos" },
+    ];
+    const allOrgs = await db.select({ id: organisations.id }).from(organisations);
+    let linenBackfillCount = 0;
+    for (const org of allOrgs) {
+      for (const item of LINEN_ITEMS) {
+        const existing = await db.select({ id: hi.id }).from(hi)
+          .where(and(eq(hi.orgId, org.id), eq(hi.name, item.name), eq(hi.category, item.category)))
+          .limit(1);
+        if (existing.length === 0) {
+          await db.insert(hi).values({
+            orgId: org.id,
+            name: item.name,
+            category: item.category,
+            quantity: item.quantity,
+            unit: item.unit,
+            status: "pending",
+            sortOrder: 999,
+          });
+          linenBackfillCount++;
+        }
+      }
+    }
+    if (linenBackfillCount > 0) {
+      console.log(`[startup] Linen/towel backfill: inserted ${linenBackfillCount} missing item(s) across ${allOrgs.length} org(s).`);
+    }
+  } catch (err) {
+    console.warn("[startup] Linen/towel backfill skipped:", err);
+  }
+
   const server = await registerRoutes(app);
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
