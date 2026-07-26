@@ -30,6 +30,9 @@ import {
   projects,
   activityLog,
   floorPlans,
+  quoteFiles,
+  boq,
+  projectVendors,
 } from "../shared/schema";
 
 // ---------------------------------------------------------------------------
@@ -48,6 +51,9 @@ const createdTaskIds: string[] = [];
 const createdMoodboardIds: string[] = [];
 const createdProjectIds: string[] = [];
 const createdFloorPlanIds: string[] = [];
+const createdQuoteFileIds: string[] = [];
+const createdBoqIds: string[] = [];
+const createdProjectVendorIds: string[] = [];
 
 const TEST_PASSWORD = "TestPass123!";
 const TEST_EMAIL_PREFIX = `test-persist-${Date.now()}`;
@@ -108,6 +114,21 @@ async function seedVendorCategory(orgId: string) {
   return id;
 }
 
+async function seedVendor(orgId: string, categoryId: string) {
+  const id = randomUUID();
+  await db.insert(vendors).values({
+    id,
+    name: `Test Vendor ${id.slice(0, 6)}`,
+    categoryId,
+    contactPerson: "Test Contact",
+    phone: "1234567890",
+    email: `vendor-${id.slice(0, 8)}@example.com`,
+    orgId,
+  });
+  createdVendorIds.push(id);
+  return id;
+}
+
 async function seedProject(orgId: string) {
   const id = randomUUID();
   await db.insert(projects).values({
@@ -151,6 +172,14 @@ afterAll(async () => {
     await db.delete(activityLog).where(inArray(activityLog.userId, createdUserIds));
   }
 
+  if (createdQuoteFileIds.length) {
+    await db.delete(quoteFiles).where(inArray(quoteFiles.id, createdQuoteFileIds));
+  }
+  // boq rows must be deleted before projectVendors (FK: boq.project_vendor_id → project_vendors.id)
+  if (createdProjectVendorIds.length) {
+    await db.delete(boq).where(inArray(boq.projectVendorId, createdProjectVendorIds));
+    await db.delete(projectVendors).where(inArray(projectVendors.id, createdProjectVendorIds));
+  }
   if (createdFloorPlanIds.length) {
     await db.delete(floorPlans).where(inArray(floorPlans.id, createdFloorPlanIds));
   }
@@ -356,6 +385,60 @@ describe("Floor plan upload — orgId persistence", () => {
       .where(eq(floorPlans.id, floorPlanId));
 
     expect(row, "Floor plan row not found in DB").toBeDefined();
+    expect(row.orgId).toBe(orgId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Test 5: orgId is persisted when importing a quote file
+// ---------------------------------------------------------------------------
+
+describe("Quote file import — orgId persistence", () => {
+  it("stores org_id in the DB from POST /api/quotes/import", async () => {
+    const orgId = await seedOrg("quoteimport");
+    const { email } = await seedAdminUser(orgId);
+    const projectId = await seedProject(orgId);
+    const categoryId = await seedVendorCategory(orgId);
+    const vendorId = await seedVendor(orgId, categoryId);
+    const agent = await loginAgent(email);
+
+    // Minimal CSV that the parser will accept (any non-empty rows are collected)
+    const csvContent = [
+      "description,quantity,unit,unit rate,category",
+      "Test Item,1,nos,1000,General",
+    ].join("\n");
+    const csvBuffer = Buffer.from(csvContent, "utf8");
+
+    const res = await agent
+      .post("/api/quotes/import")
+      .attach("quoteFile", csvBuffer, { filename: "test-quote.csv", contentType: "text/csv" })
+      .field("projectId", projectId)
+      .field("vendorId", vendorId);
+
+    // orgId is stamped from the session — the route must not silently drop it.
+    expect(
+      res.status,
+      `POST /api/quotes/import returned ${res.status}: ${JSON.stringify(res.body)}`,
+    ).toBe(201);
+
+    // The response contains the projectVendor and quote file info; record IDs for cleanup.
+    const projectVendorId: string | undefined = res.body?.projectVendor?.id;
+    if (projectVendorId) {
+      createdProjectVendorIds.push(projectVendorId);
+    }
+
+    // Locate the quote_files row created for this import.
+    const rows = await db
+      .select({ id: quoteFiles.id, orgId: quoteFiles.orgId })
+      .from(quoteFiles)
+      .where(projectVendorId ? eq(quoteFiles.projectVendorId, projectVendorId) : eq(quoteFiles.orgId, orgId));
+
+    expect(rows.length, "No quote_files row found in DB after import").toBeGreaterThan(0);
+
+    const row = rows[0];
+    createdQuoteFileIds.push(row.id);
+
+    // Core assertion: org_id must be stamped from the session, not dropped.
     expect(row.orgId).toBe(orgId);
   });
 });
