@@ -711,6 +711,93 @@ app.use((req, res, next) => {
     console.warn("[startup] vendor_payments project_id backfill skipped:", err);
   }
 
+  // ── Seed accessories checklist defaults for every org that has none yet ──
+  try {
+    const { organisations, handoverItems: hi } = await import("@shared/schema");
+    const { notInArray } = await import("drizzle-orm");
+    // Find orgs that already have at least one handover item
+    const orgsWithItems = await db.selectDistinct({ orgId: hi.orgId }).from(hi);
+    const excludeIds = orgsWithItems.map((r: any) => r.orgId);
+    // Get all orgs (optionally excluding those that already have items)
+    let orgsToSeed: { id: string }[];
+    if (excludeIds.length > 0) {
+      orgsToSeed = await db.select({ id: organisations.id }).from(organisations)
+        .where(notInArray(organisations.id, excludeIds));
+    } else {
+      orgsToSeed = await db.select({ id: organisations.id }).from(organisations);
+    }
+
+    if (orgsToSeed.length > 0) {
+      const DEFAULTS: { name: string; category: string; quantity: number; unit: string }[] = [
+        // Kitchen
+        { name: "Pedal dustbin", category: "Kitchen", quantity: 1, unit: "nos" },
+        { name: "Sink strainer", category: "Kitchen", quantity: 1, unit: "nos" },
+        { name: "Dish drying rack", category: "Kitchen", quantity: 1, unit: "nos" },
+        { name: "Liquid soap dispenser", category: "Kitchen", quantity: 1, unit: "nos" },
+        { name: "Hand towel holder", category: "Kitchen", quantity: 1, unit: "nos" },
+        { name: "Gas lighter", category: "Kitchen", quantity: 1, unit: "nos" },
+        // Master Bathroom
+        { name: "Toilet brush & holder", category: "Master Bathroom", quantity: 1, unit: "set" },
+        { name: "Dustbin", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Towel rail", category: "Master Bathroom", quantity: 2, unit: "nos" },
+        { name: "Soap dispenser", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Toilet paper holder", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Robe hook", category: "Master Bathroom", quantity: 2, unit: "nos" },
+        { name: "Shower squeegee", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Bath mat", category: "Master Bathroom", quantity: 1, unit: "nos" },
+        { name: "Towel linen (bath & hand towels)", category: "Master Bathroom", quantity: 1, unit: "set" },
+        // Other Bathrooms
+        { name: "Toilet brush & holder", category: "Other Bathrooms", quantity: 1, unit: "set" },
+        { name: "Dustbin", category: "Other Bathrooms", quantity: 1, unit: "nos" },
+        { name: "Towel rail", category: "Other Bathrooms", quantity: 1, unit: "nos" },
+        { name: "Soap dispenser", category: "Other Bathrooms", quantity: 1, unit: "nos" },
+        { name: "Toilet paper holder", category: "Other Bathrooms", quantity: 1, unit: "nos" },
+        { name: "Towel linen (bath & hand towels)", category: "Other Bathrooms", quantity: 1, unit: "set" },
+        // Bedroom
+        { name: "Mattress", category: "Bedroom", quantity: 1, unit: "nos" },
+        { name: "Bed linen (bedsheet set)", category: "Bedroom", quantity: 2, unit: "sets" },
+        { name: "Wardrobe hangers", category: "Bedroom", quantity: 20, unit: "nos" },
+        { name: "Dustbin", category: "Bedroom", quantity: 1, unit: "nos" },
+        { name: "Bedside lamp", category: "Bedroom", quantity: 2, unit: "nos" },
+        // Living / Dining
+        { name: "Doormat", category: "Living / Dining", quantity: 1, unit: "nos" },
+        { name: "Dustbin", category: "Living / Dining", quantity: 1, unit: "nos" },
+        { name: "Umbrella stand", category: "Living / Dining", quantity: 1, unit: "nos" },
+        // General
+        { name: "Door stoppers", category: "General", quantity: 1, unit: "set" },
+        { name: "Curtain rods & brackets", category: "General", quantity: 1, unit: "set" },
+        { name: "Coat hooks", category: "General", quantity: 4, unit: "nos" },
+        { name: "Spare light bulbs", category: "General", quantity: 6, unit: "nos" },
+        { name: "Extension boards", category: "General", quantity: 2, unit: "nos" },
+        { name: "Fire extinguisher", category: "General", quantity: 1, unit: "nos" },
+        { name: "First aid kit", category: "General", quantity: 1, unit: "nos" },
+        { name: "Toolbox (basic)", category: "General", quantity: 1, unit: "nos" },
+        { name: "Step ladder", category: "General", quantity: 1, unit: "nos" },
+        { name: "Vacuum cleaner", category: "General", quantity: 1, unit: "nos" },
+        { name: "Mop & bucket", category: "General", quantity: 1, unit: "set" },
+        { name: "Iron & ironing board", category: "General", quantity: 1, unit: "set" },
+      ];
+
+      for (const org of orgsToSeed) {
+        const rows = DEFAULTS.map((d, i) => ({
+          orgId: org.id,
+          name: d.name,
+          category: d.category,
+          quantity: d.quantity,
+          unit: d.unit,
+          status: "pending" as const,
+          sortOrder: i,
+        }));
+        await db.insert(hi).values(rows);
+      }
+      console.log(`[startup] Accessories checklist seeded for ${orgsToSeed.length} org(s).`);
+    } else {
+      console.log("[startup] Accessories checklist: all orgs already have items, skipping.");
+    }
+  } catch (err) {
+    console.warn("[startup] Accessories checklist seed skipped:", err);
+  }
+
   const server = await registerRoutes(app);
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
