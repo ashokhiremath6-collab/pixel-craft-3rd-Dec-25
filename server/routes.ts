@@ -5478,7 +5478,7 @@ If you cannot find any total amount at all, respond with:
     });
   }, async (req, res) => {
     try {
-      const { description, tags, projectId, canvaLink, linkOnly, assetType, folder } = req.body;
+      const { description, tags, projectId, canvaLink, linkOnly, assetType, folder, roomType } = req.body;
       
       // Check if this is a Canva link-only upload (no file)
       const isLinkOnly = linkOnly === 'true';
@@ -5529,12 +5529,14 @@ If you cannot find any total amount at all, respond with:
       }
 
       const userId = (req.user as any).id;
+      const orgId = (req.user as any).orgId || null;
       const moodboardData = isLinkOnly ? {
         projectId: validatedProjectId,
         assetType: assetType || 'moodboard',
         name: `Canva Design - ${new Date().toLocaleDateString()}`,
         description: description || null,
         folder: folder && typeof folder === 'string' ? folder.trim() : null,
+        roomType: roomType && typeof roomType === 'string' ? roomType.trim() : null,
         fileName: null,
         filePath: null,
         fileType: null,
@@ -5542,19 +5544,22 @@ If you cannot find any total amount at all, respond with:
         tags: parsedTags,
         canvaLink: canvaLink.trim(),
         savedBy: userId,
+        orgId,
       } : {
         projectId: validatedProjectId,
         assetType: assetType || 'moodboard',
         name: req.file!.originalname,
         description: description || null,
         folder: folder && typeof folder === 'string' ? folder.trim() : null,
+        roomType: roomType && typeof roomType === 'string' ? roomType.trim() : null,
         fileName: req.file!.originalname,
-        filePath: objectPath, // Save object storage path instead of local path
-        fileType: path.extname(req.file!.originalname).toLowerCase().substring(1), // Remove dot
-        fileSize: req.file!.size.toString(), // Convert number to string for decimal schema
+        filePath: objectPath,
+        fileType: path.extname(req.file!.originalname).toLowerCase().substring(1),
+        fileSize: req.file!.size.toString(),
         tags: parsedTags,
         canvaLink: canvaLink && typeof canvaLink === 'string' ? canvaLink.trim() : null,
         savedBy: userId,
+        orgId,
       };
 
       // Validate with Zod schema

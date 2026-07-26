@@ -593,6 +593,21 @@ app.use((req, res, next) => {
     console.error("Failed to backfill working drawing activity logs:", err);
   }
 
+  // ── Backfill moodboards missing orgId (inherit from their project) ──
+  try {
+    await db.execute(sql`
+      UPDATE moodboards m
+      SET org_id = p.org_id
+      FROM projects p
+      WHERE m.project_id = p.id
+        AND m.org_id IS NULL
+        AND p.org_id IS NOT NULL
+    `);
+    console.log("[startup] Moodboard orgId backfill: completed.");
+  } catch (err) {
+    console.warn("[startup] Moodboard orgId backfill skipped:", err);
+  }
+
   // ── One-time restore: reinstate tasks bulk-completed accidentally on 2026-07-09 ──
   // Those tasks were overdue (past end_date) and were swept up by the
   // "Mark all overdue tasks as completed" bulk-complete button. Restore them to

@@ -2694,7 +2694,7 @@ export class DBStorage implements IStorage {
   async getMoodboardsForUser(userId: string, role: string, projectId?: string, assetType?: string, orgId?: string | null): Promise<Moodboard[]> {
     if (role === 'designer' || role === 'admin') {
       const conditions = [];
-      if (orgId) conditions.push(eq(moodboards.orgId, orgId));
+      if (orgId) conditions.push(or(eq(moodboards.orgId, orgId), isNull(moodboards.orgId)));
       if (projectId && projectId !== 'general') {
         conditions.push(eq(moodboards.projectId, projectId));
       } else if (projectId === 'general') {
