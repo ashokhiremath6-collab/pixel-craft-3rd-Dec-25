@@ -593,19 +593,84 @@ app.use((req, res, next) => {
     console.error("Failed to backfill working drawing activity logs:", err);
   }
 
-  // ── Backfill moodboards missing orgId (inherit from their project) ──
+  // ── Add org_id columns that the migration runner may skip (timestamp ordering bug) ──
   try {
-    await db.execute(sql`
-      UPDATE moodboards m
-      SET org_id = p.org_id
-      FROM projects p
-      WHERE m.project_id = p.id
-        AND m.org_id IS NULL
-        AND p.org_id IS NOT NULL
-    `);
-    console.log("[startup] Moodboard orgId backfill: completed.");
+    await db.execute(sql`ALTER TABLE works_order_files ADD COLUMN IF NOT EXISTS org_id varchar`);
+    await db.execute(sql`ALTER TABLE meeting_action_items ADD COLUMN IF NOT EXISTS org_id varchar`);
+    console.log("[startup] org_id DDL columns ensured.");
   } catch (err) {
-    console.warn("[startup] Moodboard orgId backfill skipped:", err);
+    console.warn("[startup] org_id DDL columns skipped:", err);
+  }
+
+  // ── Comprehensive orgId backfill: stamp org_id on records that were saved before
+  //    routes were fixed to include it. Each UPDATE is idempotent (WHERE org_id IS NULL). ──
+  try {
+    // Moodboards, floor_plans, tasks, project_vendors, boq, quote_files — derive from project
+    await db.execute(sql`
+      UPDATE moodboards m SET org_id = p.org_id
+      FROM projects p WHERE m.project_id = p.id AND m.org_id IS NULL AND p.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE floor_plans f SET org_id = p.org_id
+      FROM projects p WHERE f.project_id = p.id AND f.org_id IS NULL AND p.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE tasks t SET org_id = p.org_id
+      FROM projects p WHERE t.project_id = p.id AND t.org_id IS NULL AND p.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE project_vendors pv SET org_id = p.org_id
+      FROM projects p WHERE pv.project_id = p.id AND pv.org_id IS NULL AND p.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE boq b SET org_id = pv.org_id
+      FROM project_vendors pv WHERE b.project_vendor_id = pv.id AND b.org_id IS NULL AND pv.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE quote_files qf SET org_id = pv.org_id
+      FROM project_vendors pv WHERE qf.project_vendor_id = pv.id AND qf.org_id IS NULL AND pv.org_id IS NOT NULL
+    `);
+    // vendor_contacts — derive from vendor
+    await db.execute(sql`
+      UPDATE vendor_contacts vc SET org_id = v.org_id
+      FROM vendors v WHERE vc.vendor_id = v.id AND vc.org_id IS NULL AND v.org_id IS NOT NULL
+    `);
+    // specifications, saved_assets, object_assets — derive from uploader's orgId
+    await db.execute(sql`
+      UPDATE specifications s SET org_id = u.org_id
+      FROM users u WHERE s.uploaded_by = u.id AND s.org_id IS NULL AND u.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE saved_assets sa SET org_id = u.org_id
+      FROM users u WHERE sa.saved_by = u.id AND sa.org_id IS NULL AND u.org_id IS NOT NULL
+    `);
+    await db.execute(sql`
+      UPDATE object_assets oa SET org_id = u.org_id
+      FROM users u WHERE oa.uploaded_by = u.id AND oa.org_id IS NULL AND u.org_id IS NOT NULL
+    `);
+    // works_order_templates — derive from creator
+    await db.execute(sql`
+      UPDATE works_order_templates wot SET org_id = u.org_id
+      FROM users u WHERE wot.created_by = u.id AND wot.org_id IS NULL AND u.org_id IS NOT NULL
+    `);
+    // works_order_files — derive from the parent works_order
+    await db.execute(sql`
+      UPDATE works_order_files wof SET org_id = wo.org_id
+      FROM works_orders wo WHERE wof.works_order_id = wo.id AND wof.org_id IS NULL AND wo.org_id IS NOT NULL
+    `);
+    // meeting_action_items — derive from parent meeting_minutes
+    await db.execute(sql`
+      UPDATE meeting_action_items mai SET org_id = mm.org_id
+      FROM meeting_minutes mm WHERE mai.meeting_minutes_id = mm.id AND mai.org_id IS NULL AND mm.org_id IS NOT NULL
+    `);
+    // project_clients — derive from project
+    await db.execute(sql`
+      UPDATE project_clients pc SET org_id = p.org_id
+      FROM projects p WHERE pc.project_id = p.id AND pc.org_id IS NULL AND p.org_id IS NOT NULL
+    `);
+    console.log("[startup] Comprehensive orgId backfill: completed.");
+  } catch (err) {
+    console.warn("[startup] Comprehensive orgId backfill skipped:", err);
   }
 
   // ── One-time restore: reinstate tasks bulk-completed accidentally on 2026-07-09 ──

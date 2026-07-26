@@ -1570,7 +1570,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/vendor-categories", requireAdmin, async (req, res) => {
     try {
-      const parsed = insertVendorCategorySchema.parse(req.body);
+      const parsed = insertVendorCategorySchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const category = await storage.createVendorCategory(parsed);
       res.status(201).json(category);
     } catch (error) {
@@ -1869,9 +1869,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/vendors/:vendorId/contacts", requireAdmin, async (req, res) => {
     try {
+      const vendor = await storage.getVendor(req.params.vendorId);
       const parsed = insertVendorContactSchema.parse({
         ...req.body,
-        vendorId: req.params.vendorId
+        vendorId: req.params.vendorId,
+        orgId: vendor?.orgId ?? (req.user as any).orgId ?? null,
       });
       const contact = await storage.createVendorContact(parsed);
       res.json(contact);
@@ -2266,7 +2268,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { insertProjectClientSchema } = await import("@shared/schema");
       const parsed = insertProjectClientSchema.parse({
         ...req.body,
-        projectId: req.params.projectId
+        projectId: req.params.projectId,
+        orgId: (req.user as any).orgId ?? null,
       });
       const client = await storage.addProjectClient(parsed);
       res.status(201).json(client);
@@ -2326,7 +2329,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/project-vendors", requireAuth, async (req, res) => {
     try {
-      const parsed = insertProjectVendorSchema.parse(req.body);
+      // Derive orgId from the project so every project-vendor link is org-scoped
+      let orgId = (req.user as any).orgId ?? null;
+      if (req.body.projectId) {
+        const projRow = await db.execute(sql`SELECT org_id FROM projects WHERE id = ${req.body.projectId}`);
+        orgId = (projRow.rows[0] as any)?.org_id ?? orgId;
+      }
+      const parsed = insertProjectVendorSchema.parse({ ...req.body, orgId });
       const projectVendor = await storage.createProjectVendor(parsed);
       res.status(201).json(projectVendor);
     } catch (error) {
@@ -2965,7 +2974,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/quote-templates", requireProjectManagerOrAdmin, async (req, res) => {
     try {
-      const parsed = insertQuoteTemplateSchema.parse(req.body);
+      const parsed = insertQuoteTemplateSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const template = await storage.createQuoteTemplate(parsed);
       res.status(201).json(template);
     } catch (error) {
@@ -3566,7 +3575,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     unitRateSubtype?: string;
     categoryId?: string;
     categoryName?: string;
-  }) => {
+  }, orgId?: string | null) => {
     const results = {
       projectVendor: null as any,
       boqItems: [] as any[],
@@ -3672,7 +3681,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         quotationName: importParams?.quotationName || "Main Quote",
         quotationType: importParams?.quotationType || "item",
         itemCategory: importParams?.itemCategory || null,
-        parentQuotationId: importParams?.parentQuotationId || null
+        parentQuotationId: importParams?.parentQuotationId || null,
+        orgId: orgId ?? null,
       };
       
       // For comparative statements, use categoryName instead of vendorId
@@ -3707,7 +3717,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (boqItems.length > 0) {
         const boqDataWithProjectVendor = boqItems.map(item => ({
           ...item,
-          projectVendorId: projectVendor.id
+          projectVendorId: projectVendor.id,
+          orgId: orgId ?? null,
         }));
         
         results.boqItems = await storage.createBOQBatch(boqDataWithProjectVendor);
@@ -3861,7 +3872,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         data, 
         projectId, 
         isComparativeStatement ? null : vendorId,
-        unitRateSubtype ? { unitRateSubtype, categoryId, categoryName } : undefined
+        unitRateSubtype ? { unitRateSubtype, categoryId, categoryName } : undefined,
+        (req.user as any).orgId ?? null
       );
       
       // Upload file to object storage
@@ -3881,7 +3893,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         fileName: req.file.originalname,
         filePath: objectPath,
         fileType: path.extname(req.file.originalname).toLowerCase(),
-        fileSize: req.file.size.toString()
+        fileSize: req.file.size.toString(),
+        orgId: (req.user as any).orgId ?? null,
       };
       
       await storage.createQuoteFile(quoteFileData);
@@ -4060,7 +4073,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         data, 
         projectId, 
         isComparativeStatement ? null : vendorId, 
-        importParams
+        importParams,
+        (req.user as any).orgId ?? null
       );
       
       // Upload file to object storage
@@ -4080,7 +4094,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         fileName: tempData.originalname,
         filePath: objectPath,
         fileType: extension,
-        fileSize: tempData.size.toString()
+        fileSize: tempData.size.toString(),
+        orgId: (req.user as any).orgId ?? null,
       };
       
       await storage.createQuoteFile(quoteFileData);
@@ -5176,11 +5191,12 @@ If you cannot find any total amount at all, respond with:
         name,
         description: description || null,
         fileName: req.file.originalname,
-        filePath: objectPath, // Save object storage path instead of local path
-        fileType: path.extname(req.file.originalname).toLowerCase().substring(1), // Remove dot
-        fileSize: req.file.size.toString(), // Convert number to string for decimal schema
+        filePath: objectPath,
+        fileType: path.extname(req.file.originalname).toLowerCase().substring(1),
+        fileSize: req.file.size.toString(),
         version: version || "1.0",
-        isActive: true
+        isActive: true,
+        orgId: (req.user as any).orgId ?? null,
       };
 
       // Validate with Zod schema
@@ -5437,6 +5453,7 @@ If you cannot find any total amount at all, respond with:
         canvaLink: canvaLink && typeof canvaLink === 'string' ? canvaLink.trim() : null,
         savedBy: userId,
         roomType: roomType || null,
+        orgId: orgId || null,
       };
 
       const validatedData = insertMoodboardSchema.parse(moodboardData);
@@ -6135,6 +6152,7 @@ If you cannot find any total amount at all, respond with:
         roomType: roomTypeForGrouping,
         referenceMetadata: referenceMetadataForStorage,
         savedBy: userId,
+        orgId: (req.user as any).orgId ?? null,
       };
 
       console.log('[AI Render Save] Creating moodboard with data:', {
@@ -6253,7 +6271,7 @@ If you cannot find any total amount at all, respond with:
   // Create task
   app.post("/api/tasks", requireAuth, async (req, res) => {
     try {
-      const validatedData = insertTaskSchema.parse(req.body);
+      const validatedData = insertTaskSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const task = await storage.createTask(validatedData);
       try {
         const userId = (req.user as any)?.id;
@@ -8103,7 +8121,7 @@ If you cannot find any total amount at all, respond with:
   // Keeping basic endpoint for future use
   app.post("/api/task-dependencies", requireAuth, async (req, res) => {
     try {
-      const validatedData = insertTaskDependencySchema.parse(req.body);
+      const validatedData = insertTaskDependencySchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       
       // Basic validation: no self-reference
       if (validatedData.fromTaskId === validatedData.toTaskId) {
@@ -8239,7 +8257,7 @@ If you cannot find any total amount at all, respond with:
 
   app.post("/api/task-alerts", requireAuth, async (req, res) => {
     try {
-      const validatedData = insertTaskAlertSchema.parse(req.body);
+      const validatedData = insertTaskAlertSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const alert = await storage.createTaskAlert(validatedData);
       res.status(201).json(alert);
     } catch (error) {
@@ -8279,7 +8297,7 @@ If you cannot find any total amount at all, respond with:
 
   app.post("/api/approvals", requireAuth, async (req, res) => {
     try {
-      const validatedData = insertApprovalSchema.parse(req.body);
+      const validatedData = insertApprovalSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const approval = await storage.createApproval(validatedData);
       res.status(201).json(approval);
     } catch (error) {
@@ -9319,6 +9337,7 @@ If you cannot find any total amount at all, respond with:
           originalFilePath: originalPath,
           processingStatus: 'pending', // Stays pending until user triggers processing
           uploadedBy: userId,
+          orgId: (req.user as any).orgId ?? null,
         });
 
         // Return immediately - user can trigger processing separately
@@ -9913,6 +9932,7 @@ If you cannot find any total amount at all, respond with:
           fileName: req.file.originalname,
           filePath: objectPath,
           uploadedBy: userId,
+          orgId: (req.user as any).orgId ?? null,
         };
 
         const spec = await storage.createSpecification(specData);
@@ -10667,6 +10687,7 @@ If you cannot find any total amount at all, respond with:
         catalogueItemId: catalogueItemId || null,
         aiPromptHints: aiPromptHints || null,
         savedBy: userId,
+        orgId: (req.user as any).orgId ?? null,
       });
 
       res.status(201).json(asset);
@@ -10737,6 +10758,7 @@ If you cannot find any total amount at all, respond with:
         catalogueItemId: null,
         aiPromptHints: aiPromptHints || description || null,
         savedBy: userId,
+        orgId: (req.user as any).orgId ?? null,
       });
       res.json(asset);
     } catch (error: any) {
@@ -10989,6 +11011,7 @@ If you cannot find any total amount at all, respond with:
       await storage.deleteMeetingActionItems(id);
       
       const createdItems = [];
+      const actionOrgId = meeting.orgId ?? (req.user as any).orgId ?? null;
       for (const item of actionItems) {
         const created = await storage.createMeetingActionItem({
           meetingMinutesId: id,
@@ -10997,6 +11020,7 @@ If you cannot find any total amount at all, respond with:
           responsibility: item.responsibility || null,
           deadline: item.deadline || null,
           remarks: item.remarks || null,
+          orgId: actionOrgId,
         });
         createdItems.push(created);
       }
@@ -11197,7 +11221,7 @@ Return your response in the following JSON format only (no markdown, no code blo
 
       // Create template with file metadata
       const template = await storage.createWorksOrderTemplate({
-        name: categoryName || (category?.name) || "Terms of Contract Template", // Use provided name, category name, or default
+        name: categoryName || (category?.name) || "Terms of Contract Template",
         categoryId: categoryId || null,
         description: description || null,
         objectPath,
@@ -11206,6 +11230,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         fileSize: req.file.size,
         isActive: true,
         createdBy: userId,
+        orgId: (req.user as any).orgId ?? null,
       });
 
       // Log activity
@@ -11252,6 +11277,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const template = await storage.createWorksOrderTemplate({
         ...validated,
         createdBy: userId,
+        orgId: (req.user as any).orgId ?? null,
       });
       
       // Log activity
@@ -11955,6 +11981,7 @@ Return your response in the following JSON format only (no markdown, no code blo
           fileType: fileExtension,
           fileSize: file.size.toString(),
           uploadedBy: userId,
+          orgId: (req.user as any).orgId ?? null,
         });
 
         uploadedFiles.push({

@@ -518,6 +518,7 @@ export const worksOrderFiles = pgTable("works_order_files", {
   fileSize: text("file_size").notNull(),
   uploadedBy: varchar("uploaded_by").notNull().references(() => users.id),
   uploadedAt: timestamp("uploaded_at").notNull().default(sql`now()`),
+  orgId: varchar("org_id"),
 });
 
 // Insert schemas
@@ -835,6 +836,7 @@ export const meetingActionItems = pgTable("meeting_action_items", {
   deadline: date("deadline"),
   remarks: text("remarks"),
   createdAt: timestamp("created_at").notNull().default(sql`now()`),
+  orgId: varchar("org_id"),
 }, (table) => [
   index("idx_meeting_action_meeting_id").on(table.meetingMinutesId),
 ]);

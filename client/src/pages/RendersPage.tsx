@@ -169,7 +169,7 @@ export default function RendersPage() {
   const [dragActive, setDragActive] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadName, setUploadName] = useState("");
-  const [uploadRoomType, setUploadRoomType] = useState("");
+  const [uploadRoomType, setUploadRoomType] = useState("__none__");
   const [uploadCustomRoom, setUploadCustomRoom] = useState("");
   const [uploadProjectId, setUploadProjectId] = useState("");
 
@@ -299,7 +299,9 @@ export default function RendersPage() {
     mutationFn: async () => {
       if (!uploadFile) throw new Error("No file selected");
       if (!uploadProjectId) throw new Error("Select a project");
-      const effectiveRoom = uploadRoomType !== "__custom__" ? uploadRoomType : uploadCustomRoom.trim();
+      const effectiveRoom = uploadRoomType === "__custom__"
+        ? uploadCustomRoom.trim()
+        : (uploadRoomType === "__none__" ? "" : uploadRoomType);
       const fd = new FormData();
       fd.append("moodboard", uploadFile);
       fd.append("assetType", "render");
@@ -315,7 +317,7 @@ export default function RendersPage() {
       setUploadOpen(false);
       setUploadFile(null);
       setUploadName("");
-      setUploadRoomType("");
+      setUploadRoomType("__none__");
       setUploadCustomRoom("");
       setUploadProjectId(activeProjectId || "");
       toast({ title: "Render uploaded", description: "Your render has been added." });
@@ -377,7 +379,7 @@ export default function RendersPage() {
     setUploadFile(file);
     if (!uploadName) setUploadName(file.name.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ").trim());
     const inferred = inferRoomType(file.name);
-    if (!uploadRoomType && inferred !== "General") setUploadRoomType(inferred);
+    if ((!uploadRoomType || uploadRoomType === "__none__") && inferred !== "General") setUploadRoomType(inferred);
   };
 
   const handleView = async (render: Moodboard) => {
@@ -391,7 +393,7 @@ export default function RendersPage() {
 
   // Derived helpers for room selectors
   const effectiveEditRoom = editRoomType === "__custom__" ? editCustomRoom : editRoomType;
-  const effectiveUploadRoom = uploadRoomType === "__custom__" ? uploadCustomRoom : uploadRoomType;
+  const effectiveUploadRoom = uploadRoomType === "__custom__" ? uploadCustomRoom : (uploadRoomType === "__none__" ? "" : uploadRoomType);
 
   return (
     <div className="flex flex-col h-full">

@@ -407,6 +407,13 @@
       "when": 1753100000000,
       "tag": "0057_proposal_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1753200000000,
+      "tag": "0058_orgid_missing_columns",
+      "breakpoints": true
     }
   ]
 }
