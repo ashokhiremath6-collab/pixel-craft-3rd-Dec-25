@@ -12285,25 +12285,48 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!project) return res.status(403).json({ error: "Access denied" });
 
       const { db: reqDb } = await import("./db");
-      const { clientBriefs, proposals } = await import("@shared/schema");
-      const { eq, desc, and, inArray } = await import("drizzle-orm");
+      const { clientBriefs, proposals, projectClients } = await import("@shared/schema");
+      const { eq, desc, and, inArray, or, isNull } = await import("drizzle-orm");
 
-      const [brief] = await reqDb.select().from(clientBriefs)
+      // Collect client emails for this project so we can fall back to email-matching
+      const clientRows = await reqDb.select({ clientEmail: projectClients.clientEmail })
+        .from(projectClients).where(eq(projectClients.projectId, projectId));
+      const clientEmails = clientRows.map((r: any) => r.clientEmail).filter(Boolean);
+
+      // Look for brief by projectId first; fall back to clientEmail match for
+      // briefs created by admin on the Briefs & Proposals page without a projectId
+      let [brief] = await reqDb.select().from(clientBriefs)
         .where(eq(clientBriefs.projectId, projectId)).limit(1);
+      if (!brief && clientEmails.length > 0) {
+        [brief] = await reqDb.select().from(clientBriefs)
+          .where(and(
+            inArray(clientBriefs.clientEmail, clientEmails),
+            or(isNull(clientBriefs.projectId), eq(clientBriefs.projectId, projectId))
+          ))
+          .orderBy(desc(clientBriefs.createdAt))
+          .limit(1);
+      }
 
-      // For display: return the most recent sent/accepted proposal
+      // For display: return the most recent sent/accepted proposal linked to this
+      // project by projectId, or by the brief we just found, or by client email
+      const proposalFilters: any[] = [eq(proposals.projectId, projectId)];
+      if (brief?.id) proposalFilters.push(eq(proposals.briefId, brief.id));
+      if (clientEmails.length > 0) proposalFilters.push(inArray(proposals.clientEmail, clientEmails));
+
       const [displayProposal] = await reqDb.select().from(proposals)
         .where(and(
-          eq(proposals.projectId, projectId),
+          or(...proposalFilters),
           inArray(proposals.status, ['sent', 'accepted'])
         ))
         .orderBy(desc(proposals.createdAt))
         .limit(1);
 
-      // For unlock: check whether ANY accepted proposal exists for this project
-      // (independent of which proposal is displayed — handles accepted+newer-sent edge case)
+      // For unlock: check whether ANY accepted proposal exists (same broad scope)
       const [acceptedProposal] = await reqDb.select({ id: proposals.id }).from(proposals)
-        .where(and(eq(proposals.projectId, projectId), inArray(proposals.status, ['accepted'])))
+        .where(and(
+          or(...proposalFilters),
+          inArray(proposals.status, ['accepted'])
+        ))
         .limit(1);
 
       res.json({
