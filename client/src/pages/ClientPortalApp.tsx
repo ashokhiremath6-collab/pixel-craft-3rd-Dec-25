@@ -556,12 +556,14 @@ function ProposalSection({ projectId, proposal, onAccepted }: { projectId: strin
               </CardContent>
             </Card>
           ))}
-          <div className="flex justify-end border-t pt-3">
-            <div className="text-right">
-              <span className="text-sm text-muted-foreground mr-3">Total Design Fee</span>
-              <span className="text-lg font-semibold">{fmtCurrency(proposal.totalFee, currency)}</span>
+          {feeSummaryLabel() && (
+            <div className="flex justify-end border-t pt-3">
+              <div className="text-right">
+                <span className="text-sm text-muted-foreground mr-3">Design Fee</span>
+                <span className="text-lg font-semibold">{feeSummaryLabel()}</span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
