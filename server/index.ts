@@ -673,6 +673,36 @@ app.use((req, res, next) => {
     console.warn("[startup] Comprehensive orgId backfill skipped:", err);
   }
 
+  // ── Backfill project_clients from projects.client_email ───────────────────────
+  // Historic projects were created with clientEmail on the project row; the separate
+  // project_clients table (used by the portal access-control query) was never
+  // populated for them. This idempotent INSERT … ON CONFLICT DO NOTHING bridges
+  // the gap so existing clients can access their projects without admin intervention.
+  try {
+    await db.execute(sql`
+      INSERT INTO project_clients (id, project_id, client_email, client_name, role, added_at, org_id)
+      SELECT
+        gen_random_uuid(),
+        p.id,
+        lower(trim(p.client_email)),
+        p.client_name,
+        'client',
+        now(),
+        p.org_id
+      FROM projects p
+      WHERE p.client_email IS NOT NULL
+        AND trim(p.client_email) <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM project_clients pc
+          WHERE pc.project_id = p.id
+            AND lower(trim(pc.client_email)) = lower(trim(p.client_email))
+        )
+    `);
+    console.log("[startup] project_clients backfill from client_email: completed.");
+  } catch (err) {
+    console.warn("[startup] project_clients backfill skipped:", err);
+  }
+
   // ── One-time restore: reinstate tasks bulk-completed accidentally on 2026-07-09 ──
   // Those tasks were overdue (past end_date) and were swept up by the
   // "Mark all overdue tasks as completed" bulk-complete button. Restore them to

@@ -2154,13 +2154,12 @@ export class DBStorage implements IStorage {
     const assignments = await this.getUserProjectAssignments(userId);
     const assignedProjectIds = new Set(assignments.map(a => a.projectId));
 
+    // Always fetch the user so email and orgId are available for the client path below.
+    const user = await this.getUser(userId);
+
     // Use the provided orgId override (from session activeOrgId via req.user.orgId) if available.
     // Fall back to looking up the user's home orgId from the DB.
-    let effectiveOrgId = orgId ?? null;
-    if (!effectiveOrgId) {
-      const user = await this.getUser(userId);
-      effectiveOrgId = user?.orgId ?? null;
-    }
+    const effectiveOrgId = orgId ?? user?.orgId ?? null;
 
     // Helper: base project query scoped to the user's org.
     // Migration 0042 assigned orgIds to all legacy null-orgId projects,

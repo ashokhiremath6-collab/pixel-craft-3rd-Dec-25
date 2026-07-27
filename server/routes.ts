@@ -1986,12 +1986,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const parsed = insertProjectSchema.parse(req.body);
       // Stamp orgId so the project is org-scoped for usage counting
       const project = await storage.createProject({ ...parsed, orgId: user.orgId ?? null });
+
+      // Auto-populate project_clients when clientEmail is set on a new project so
+      // clients can access the portal without the admin needing to use the separate
+      // Client Access Management page.
+      if (project.clientEmail?.trim()) {
+        try {
+          await storage.addProjectClient({
+            projectId: project.id,
+            clientEmail: project.clientEmail.trim().toLowerCase(),
+            clientName: project.clientName || null,
+            role: 'client',
+            orgId: user.orgId ?? null,
+          });
+        } catch (dupErr: any) {
+          // Ignore duplicate-key errors — the record already exists
+          if (!dupErr?.message?.includes('unique') && !dupErr?.code?.includes('23505')) throw dupErr;
+        }
+      }
+
       res.status(201).json(project);
     } catch (error: any) {
       if (error.limitExceeded) return res.status(403).json({ error: error.message, limitExceeded: true, current: error.current, limit: error.limit, resource: error.resource });
       res.status(400).json({ error: "Invalid project data" });
     }
   });
+
+  // Helper: whenever clientEmail is set on a project, ensure a matching row exists in
+  // project_clients so clients can access the portal via the standard access-control path.
+  async function syncProjectClientEmail(projectId: string, clientEmail: string | null | undefined, clientName: string | null | undefined, orgId: string | null | undefined) {
+    const email = clientEmail?.trim().toLowerCase();
+    if (!email) return;
+    try {
+      await storage.addProjectClient({ projectId, clientEmail: email, clientName: clientName ?? null, role: 'client', orgId: orgId ?? null });
+    } catch (dupErr: any) {
+      // Ignore duplicate-key violations — the row already exists
+      if (!dupErr?.message?.includes('unique') && !dupErr?.code?.includes('23505')) throw dupErr;
+    }
+  }
 
   app.put("/api/projects/:id", requireAuth, async (req, res) => {
     try {
@@ -2009,6 +2041,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!project) {
           return res.status(404).json({ error: "Project not found" });
         }
+        // Sync clientEmail → project_clients so clients can access the portal
+        await syncProjectClientEmail(project.id, project.clientEmail, project.clientName, project.orgId);
         // Notify assigned non-admin users who have projectUpdates enabled
         try {
           const assignments = await storage.getUsersAssignedToProject(project.id);
@@ -2085,6 +2119,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!project) {
           return res.status(404).json({ error: "Project not found" });
         }
+        // Sync clientEmail → project_clients so clients can access the portal
+        await syncProjectClientEmail(project.id, project.clientEmail, project.clientName, project.orgId);
         // Notify assigned non-admin users who have projectUpdates enabled
         try {
           const assignments = await storage.getUsersAssignedToProject(project.id);
