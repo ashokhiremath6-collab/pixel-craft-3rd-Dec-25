@@ -474,6 +474,17 @@ function ProposalSection({ projectId, proposal, onAccepted }: { projectId: strin
   const phases = (proposal.phases as ProposalPhase[]) ?? [];
   const currency = proposal.currency ?? "INR";
   const isAccepted = proposal.status === "accepted";
+  const feeStructure = (proposal as any).feeStructure ?? "flat_fee";
+  const percentageRate = (proposal as any).percentageRate;
+  const hourlyRate = (proposal as any).hourlyRate;
+  const totalFeeNum = Number((proposal as any).totalFee) || 0;
+
+  function feeSummaryLabel(): string {
+    if (feeStructure === "percentage" && percentageRate) return `${percentageRate}% of project cost`;
+    if (feeStructure === "hourly" && hourlyRate) return `${fmtCurrency(hourlyRate, currency)}/hr`;
+    if (totalFeeNum > 0) return fmtCurrency(totalFeeNum, currency);
+    return "";
+  }
 
   return (
     <div className="max-w-2xl space-y-6">
