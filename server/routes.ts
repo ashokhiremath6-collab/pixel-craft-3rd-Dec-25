@@ -16335,6 +16335,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       })
       .from(vendorPayments)
       .innerJoin(vendors, eq(vendorPayments.vendorId, vendors.id))
+      .where(eq(vendorPayments.orgId, orgId))
       .orderBy(desc(vendorPayments.paymentDate));
 
       res.json(rows);
