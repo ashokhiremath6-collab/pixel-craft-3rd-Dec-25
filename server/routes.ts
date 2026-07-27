@@ -14974,6 +14974,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         else if (typeof updateData[k] === "number") updateData[k] = String(updateData[k]);
       }
       if (updateData.totalFee == null) updateData.totalFee = "0";
+      // Timestamp fields must be Date objects, not ISO strings
+      for (const k of ["sentAt", "acceptedAt", "updatedAt"]) {
+        if (typeof updateData[k] === "string") updateData[k] = new Date(updateData[k]);
+      }
       const [result] = await db.update(proposals)
         .set({ ...updateData, updatedAt: new Date() })
         .where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)))
