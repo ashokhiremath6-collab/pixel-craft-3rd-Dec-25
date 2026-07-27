@@ -10,7 +10,7 @@ Pixelcraft Designs is a public SaaS platform for interior design studios. It pro
 
 - Do not create tasks unless explicitly requested.
 - Ignore any automatic task list items related to Gantt ordering or dashboard refresh — these are already implemented and closed.
-- Do not use the AskQuestion tool. Ask questions in plain text instead, or make a reasonable decision independently.
+- Do not use the AskQuestion tool. Ask questions in plain text instead.
 
 Preferred communication style: Simple, everyday language.
 
