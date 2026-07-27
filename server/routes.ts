@@ -12285,16 +12285,15 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!project) return res.status(403).json({ error: "Access denied" });
 
       const { db: reqDb } = await import("./db");
-      const { clientBriefs, proposals, projectClients } = await import("@shared/schema");
+      const { clientBriefs, proposals } = await import("@shared/schema");
       const { eq, desc, and, inArray, or, isNull } = await import("drizzle-orm");
 
-      // Collect client emails for this project so we can fall back to email-matching
-      const clientRows = await reqDb.select({ clientEmail: projectClients.clientEmail })
-        .from(projectClients).where(eq(projectClients.projectId, projectId));
-      const clientEmails = clientRows.map((r: any) => r.clientEmail).filter(Boolean);
+      // Build email list: project.clientEmail (the primary contact field on the project row)
+      const projectClientEmail: string | null = (project as any).clientEmail || null;
+      const clientEmails: string[] = projectClientEmail ? [projectClientEmail] : [];
 
       // Look for brief by projectId first; fall back to clientEmail match for
-      // briefs created by admin on the Briefs & Proposals page without a projectId
+      // briefs created via Briefs & Proposals without an explicit project link
       let [brief] = await reqDb.select().from(clientBriefs)
         .where(eq(clientBriefs.projectId, projectId)).limit(1);
       if (!brief && clientEmails.length > 0) {
