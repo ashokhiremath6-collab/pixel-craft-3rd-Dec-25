@@ -512,6 +512,18 @@ function BriefSheet({ open, onClose, brief, projects }: {
               <FormField control={form.control} name="propertyAddress" render={({ field }) => (
                 <FormItem><FormLabel>Property address</FormLabel><FormControl><Input placeholder="City / locality is fine if full address is not yet known" {...field} /></FormControl><FormMessage /></FormItem>
               )} />
+              <FormField control={form.control} name="projectId" render={({ field }) => (
+                <FormItem><FormLabel>Link to project</FormLabel>
+                  <Select onValueChange={(v) => field.onChange(v === "__none__" ? "" : v)} value={field.value || "__none__"}>
+                    <FormControl><SelectTrigger><SelectValue placeholder="Select a project…" /></SelectTrigger></FormControl>
+                    <SelectContent>
+                      <SelectItem value="__none__">None</SelectItem>
+                      {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.projectName}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )} />
             </div>
 
             <Separator />
@@ -947,6 +959,18 @@ function ProposalSheet({ open, onClose, proposal, prefillBrief, briefs, projects
                 )} />
                 <FormField control={form.control} name="clientEmail" render={({ field }) => (
                   <FormItem><FormLabel>Client Email</FormLabel><FormControl><Input type="email" {...field} /></FormControl><FormMessage /></FormItem>
+                )} />
+                <FormField control={form.control} name="projectId" render={({ field }) => (
+                  <FormItem className="col-span-2"><FormLabel>Link to project</FormLabel>
+                    <Select onValueChange={(v) => field.onChange(v === "__none__" ? "" : v)} value={field.value || "__none__"}>
+                      <FormControl><SelectTrigger><SelectValue placeholder="Select a project…" /></SelectTrigger></FormControl>
+                      <SelectContent>
+                        <SelectItem value="__none__">None</SelectItem>
+                        {projects.map(p => <SelectItem key={p.id} value={p.id}>{p.projectName}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
                 )} />
               </div>
             </div>
