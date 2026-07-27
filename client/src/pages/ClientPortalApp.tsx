@@ -539,7 +539,9 @@ function ProposalSection({ projectId, proposal, onAccepted }: { projectId: strin
                     <span className="font-medium">{phase.name}</span>
                     {phase.timeline && <span className="ml-2 text-xs text-muted-foreground">· {phase.timeline}</span>}
                   </div>
-                  <span className="font-semibold text-sm shrink-0">{fmtCurrency(phase.fee, currency)}</span>
+                  {Number(phase.fee) > 0 && (
+                    <span className="font-semibold text-sm shrink-0">{fmtCurrency(phase.fee, currency)}</span>
+                  )}
                 </div>
                 {phase.description && <p className="text-sm text-muted-foreground mt-1">{phase.description}</p>}
                 {phase.deliverables?.length > 0 && (
