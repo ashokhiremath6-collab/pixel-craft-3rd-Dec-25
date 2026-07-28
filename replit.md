@@ -79,6 +79,10 @@ Preferred communication style: Simple, everyday language.
 - **Replit Object Storage**: Permanent cloud file storage (Google Cloud Storage backend).
 - **Google Gemini 2.5 Flash**: AI integration for design intelligence and render generation.
 
+## User Preferences
+- **Do not propose follow-up tasks** after completing work — the user does not want them.
+- **Do not ask for the Resend API key** — it is already stored as a Replit secret (`RESEND_API_KEY`) and is read automatically from `process.env`. Never prompt for it.
+
 ### Runtime Dependencies
 - **TanStack Query**: Server state management.
 - **React Hook Form**: Form state management.
