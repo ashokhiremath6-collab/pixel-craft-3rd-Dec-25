@@ -428,6 +428,13 @@
       "when": 1753400000000,
       "tag": "0060_vendor_gpay",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1753500000000,
+      "tag": "0061_catalogue_item_name",
+      "breakpoints": true
     }
   ]
 }

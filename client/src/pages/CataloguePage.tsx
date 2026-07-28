@@ -221,6 +221,7 @@ export default function CataloguePage() {
         attributes: data.attributes || '',
       };
 
+      if ((data as any).name) payload.name = (data as any).name;
       if (data.vendorBrand) payload.vendorBrand = data.vendorBrand;
       if (data.description) payload.description = data.description;
       if (data.catalogueUrl) payload.catalogueUrl = data.catalogueUrl;
@@ -326,6 +327,7 @@ export default function CataloguePage() {
       form.reset({
         mainCategory: item.mainCategory,
         subcategory: item.subcategory,
+        name: (item as any).name || "",
         vendorBrand: item.vendorBrand || "",
         description: item.description || "",
         catalogueUrl: item.catalogueUrl || "",
@@ -338,6 +340,7 @@ export default function CataloguePage() {
       form.reset({
         mainCategory: mainCategory !== "all" ? mainCategory : "",
         subcategory: subcategory !== "all" ? subcategory : "",
+        name: "",
         vendorBrand: "",
         description: "",
         catalogueUrl: "",
@@ -545,6 +548,7 @@ export default function CataloguePage() {
                 <table className="w-full">
                   <thead>
                     <tr className="border-b">
+                      <th className="text-left py-3 px-4 font-semibold text-sm">Name</th>
                       <th className="text-left py-3 px-4 font-semibold text-sm">Main Category</th>
                       <th className="text-left py-3 px-4 font-semibold text-sm">Subcategory</th>
                       <th className="text-left py-3 px-4 font-semibold text-sm">Vendor / Brand</th>
@@ -562,6 +566,9 @@ export default function CataloguePage() {
                         data-testid={`row-catalogue-item-${item.id}`}
                         onClick={() => item.id === highlightedItemId && setHighlightedItemId(null)}
                       >
+                        <td className="py-3 px-4 text-sm font-medium">
+                          {(item as any).name || <span className="text-muted-foreground font-normal">-</span>}
+                        </td>
                         <td className="py-3 px-4 text-sm">{item.mainCategory}</td>
                         <td className="py-3 px-4 text-sm">{item.subcategory}</td>
                         <td className="py-3 px-4 text-sm">
@@ -907,6 +914,24 @@ export default function CataloguePage() {
                       </FormItem>
                     );
                   }}
+                />
+                <FormField
+                  control={form.control}
+                  name={"name" as any}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Item Name (Optional)</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="e.g., Marble Coffee Table"
+                          {...field}
+                          value={field.value || ""}
+                          data-testid="input-name"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
                 />
                 <FormField
                   control={form.control}

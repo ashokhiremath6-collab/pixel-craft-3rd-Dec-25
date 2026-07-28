@@ -177,8 +177,9 @@ export default function AssetIngestionPage() {
   });
 
   const saveToCatalogueMutation = useMutation({
-    mutationFn: async (data: { id: string; mainCategory: string; subcategory: string; vendorBrand?: string; description?: string }) => {
+    mutationFn: async (data: { id: string; name?: string; mainCategory: string; subcategory: string; vendorBrand?: string; description?: string }) => {
       return apiRequest('POST', `/api/object-assets/${data.id}/save-to-catalogue`, {
+        name: data.name,
         mainCategory: data.mainCategory,
         subcategory: data.subcategory,
         vendorBrand: data.vendorBrand,
@@ -320,6 +321,7 @@ export default function AssetIngestionPage() {
   }, [lightboxIndex, lightboxAssets.length]);
 
   const [catalogueForm, setCatalogueForm] = useState({
+    name: '',
     mainCategory: '',
     subcategory: '',
     vendorBrand: '',
@@ -910,12 +912,14 @@ export default function AssetIngestionPage() {
               <Button 
                 onClick={() => {
                   setSaveToCatalogueDialogOpen(true);
+                  const assetName = (selectedAsset as any).displayName ?? selectedAsset.originalFileName.replace(/\.[^/.]+$/, '');
                   const baseDesc = (selectedAsset as any).displayName ?? selectedAsset.aiDescription ?? '';
                   const dims = (selectedAsset as any).physicalDimensions;
                   const description = dims
                     ? `${baseDesc}${baseDesc ? '\n' : ''}Dimensions: ${dims}`
                     : baseDesc;
                   setCatalogueForm({
+                    name: assetName,
                     mainCategory: '',
                     subcategory: '',
                     vendorBrand: '',
@@ -942,6 +946,16 @@ export default function AssetIngestionPage() {
           </DialogHeader>
 
           <div className="space-y-4">
+            <div>
+              <Label htmlFor="catalogueName">Item Name</Label>
+              <Input
+                id="catalogueName"
+                value={catalogueForm.name}
+                onChange={(e) => setCatalogueForm(f => ({ ...f, name: e.target.value }))}
+                placeholder="e.g., Marble Coffee Table"
+                data-testid="input-catalogue-name"
+              />
+            </div>
             <div>
               <Label htmlFor="mainCategory">Main Category *</Label>
               <Input
@@ -993,7 +1007,11 @@ export default function AssetIngestionPage() {
                 if (selectedAsset && catalogueForm.mainCategory && catalogueForm.subcategory) {
                   saveToCatalogueMutation.mutate({
                     id: selectedAsset.id,
-                    ...catalogueForm
+                    name: catalogueForm.name || undefined,
+                    mainCategory: catalogueForm.mainCategory,
+                    subcategory: catalogueForm.subcategory,
+                    vendorBrand: catalogueForm.vendorBrand || undefined,
+                    description: catalogueForm.description || undefined,
                   });
                 }
               }}

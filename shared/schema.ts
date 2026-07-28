@@ -344,6 +344,7 @@ export const catalogueItems = pgTable("catalogue_items", {
   orgId: varchar("org_id"), // FK to organisations — null for seed/legacy rows; set for all new items
   mainCategory: text("main_category").notNull(), // Furniture, Lighting, Kitchens, etc.
   subcategory: text("subcategory").notNull(), // Sofas & Sectionals, Ceiling Lights, etc.
+  name: text("name"), // Display name / title for the item (e.g. "Marble Coffee Table")
   vendorBrand: text("vendor_brand"), // Vendor or brand name
   description: text("description"), // Description of the item
   attributes: text("attributes").notNull().default(''), // Comma-separated attributes (e.g., "Style, seats, fabric/leather")

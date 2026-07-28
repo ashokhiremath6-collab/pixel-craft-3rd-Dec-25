@@ -9161,6 +9161,7 @@ If you cannot find any total amount at all, respond with:
         return res.status(400).json({ error: "Main category and subcategory are required" });
       }
 
+      if (req.body.name) itemData.name = req.body.name;
       if (req.body.vendorBrand) itemData.vendorBrand = req.body.vendorBrand;
       if (req.body.description) itemData.description = req.body.description;
       if (req.body.catalogueUrl) itemData.catalogueUrl = req.body.catalogueUrl;
@@ -9215,6 +9216,7 @@ If you cannot find any total amount at all, respond with:
       // Parse fields from JSON body
       if (req.body.mainCategory) updates.mainCategory = req.body.mainCategory;
       if (req.body.subcategory) updates.subcategory = req.body.subcategory;
+      if (req.body.name !== undefined) updates.name = req.body.name;
       if (req.body.vendorBrand !== undefined) updates.vendorBrand = req.body.vendorBrand;
       if (req.body.description !== undefined) updates.description = req.body.description;
       if (req.body.catalogueUrl !== undefined) updates.catalogueUrl = req.body.catalogueUrl;
@@ -9872,7 +9874,7 @@ If you cannot find any total amount at all, respond with:
         return res.status(400).json({ error: "Asset must be fully processed before saving to catalogue" });
       }
 
-      const { mainCategory, subcategory, vendorBrand, description, attributes } = req.body;
+      const { mainCategory, subcategory, vendorBrand, description, attributes, name } = req.body;
 
       if (!mainCategory || !subcategory) {
         return res.status(400).json({ error: "Category and subcategory are required" });
@@ -9885,6 +9887,7 @@ If you cannot find any total amount at all, respond with:
       const catalogueItem = await storage.createCatalogueItem({
         mainCategory,
         subcategory,
+        name: name || null,
         vendorBrand: vendorBrand || null,
         description: description || asset.aiDescription || null,
         attributes: attributes || '',
