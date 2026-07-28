@@ -414,6 +414,13 @@
       "when": 1753200000000,
       "tag": "0058_orgid_missing_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1753300000000,
+      "tag": "0059_object_asset_name_dimensions",
+      "breakpoints": true
     }
   ]
 }

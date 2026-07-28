@@ -373,6 +373,8 @@ export const objectAssets = pgTable("object_assets", {
   aiPromptHints: text("ai_prompt_hints"), // Hints for using in AI render generation
   processingInstructions: text("processing_instructions"), // User instructions for AI-based processing (centering, brightness, etc.)
   userDescription: text("user_description"), // User-provided description
+  displayName: text("display_name"), // User-set title/name for the asset (shown instead of filename)
+  physicalDimensions: text("physical_dimensions"), // e.g. "120 × 80 cm" or "48 × 36 inches"
   catalogueItemId: varchar("catalogue_item_id").references(() => catalogueItems.id), // Link if saved to catalogue
   uploadedBy: varchar("uploaded_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at").notNull().default(sql`now()`),

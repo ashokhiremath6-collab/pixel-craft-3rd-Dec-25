@@ -9734,13 +9734,15 @@ If you cannot find any total amount at all, respond with:
   // Update object asset metadata
   app.put("/api/object-assets/:id", requireAdmin, async (req, res) => {
     try {
-      const { userDescription, objectType, aiPromptHints, processingInstructions } = req.body;
+      const { userDescription, objectType, aiPromptHints, processingInstructions, displayName, physicalDimensions } = req.body;
       
       const updates: any = {};
       if (userDescription !== undefined) updates.userDescription = userDescription;
       if (objectType) updates.objectType = objectType;
       if (aiPromptHints !== undefined) updates.aiPromptHints = aiPromptHints;
       if (processingInstructions !== undefined) updates.processingInstructions = processingInstructions;
+      if (displayName !== undefined) updates.displayName = displayName;
+      if (physicalDimensions !== undefined) updates.physicalDimensions = physicalDimensions;
 
       const asset = await storage.updateObjectAsset(req.params.id, updates);
       if (!asset) {

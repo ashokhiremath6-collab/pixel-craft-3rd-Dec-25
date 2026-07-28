@@ -35,6 +35,8 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Pencil,
+  Ruler,
 } from "lucide-react";
 import type { ObjectAsset } from "@shared/schema";
 import { AccessDenied } from "@/components/AccessDenied";
@@ -79,6 +81,8 @@ export default function AssetIngestionPage() {
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [saveToCatalogueDialogOpen, setSaveToCatalogueDialogOpen] = useState(false);
+  const [editingDisplayName, setEditingDisplayName] = useState<string | null>(null);
+  const [editingPhysicalDimensions, setEditingPhysicalDimensions] = useState<string | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadPreview, setUploadPreview] = useState<string | null>(null);
   const [selectedObjectType, setSelectedObjectType] = useState<string>("");
@@ -413,7 +417,16 @@ export default function AssetIngestionPage() {
                 <CardContent className="p-3">
                   <div className="flex items-center gap-3 mb-2">
                     {getObjectTypeIcon(asset.objectType)}
-                    <span className="text-sm font-medium truncate flex-1">{asset.originalFileName}</span>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-sm font-medium truncate block">
+                        {(asset as any).displayName || asset.originalFileName}
+                      </span>
+                      {(asset as any).physicalDimensions && (
+                        <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                          <Ruler className="w-3 h-3 shrink-0" />{(asset as any).physicalDimensions}
+                        </span>
+                      )}
+                    </div>
                     {(asset.originalFilePath || asset.thumbnailPath || asset.processedFilePath) && (
                       <button
                         className="flex-shrink-0 text-muted-foreground hover:text-foreground transition-colors"
@@ -564,6 +577,102 @@ export default function AssetIngestionPage() {
 
           {selectedAsset && (
             <div className="space-y-4">
+
+              {/* ── Name & Dimensions ────────────────────────────────────── */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg border bg-muted/30">
+                {/* Display Name */}
+                <div>
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1.5 flex items-center gap-1">
+                    <Pencil className="w-3 h-3" /> Name / Title
+                  </Label>
+                  {editingDisplayName !== null ? (
+                    <div className="flex gap-1.5">
+                      <Input
+                        value={editingDisplayName}
+                        onChange={e => setEditingDisplayName(e.target.value)}
+                        placeholder={selectedAsset.originalFileName}
+                        className="h-8 text-sm"
+                        autoFocus
+                        onKeyDown={e => {
+                          if (e.key === "Enter") {
+                            updateAssetMutation.mutate({ id: selectedAsset.id, displayName: editingDisplayName });
+                            setSelectedAsset({ ...selectedAsset, ...(({ displayName: editingDisplayName }) as any) });
+                            setEditingDisplayName(null);
+                          }
+                          if (e.key === "Escape") setEditingDisplayName(null);
+                        }}
+                      />
+                      <Button size="sm" className="h-8 px-2"
+                        onClick={() => {
+                          updateAssetMutation.mutate({ id: selectedAsset.id, displayName: editingDisplayName });
+                          setSelectedAsset({ ...selectedAsset, ...(({ displayName: editingDisplayName }) as any) });
+                          setEditingDisplayName(null);
+                        }}
+                      ><CheckCircle className="w-3.5 h-3.5" /></Button>
+                      <Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setEditingDisplayName(null)}>
+                        <X className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <button
+                      className="w-full text-left text-sm px-2 py-1.5 rounded border border-dashed border-muted-foreground/30 hover:border-primary/50 hover:bg-background transition-colors"
+                      onClick={() => setEditingDisplayName((selectedAsset as any).displayName ?? "")}
+                    >
+                      {(selectedAsset as any).displayName
+                        ? <span className="font-medium">{(selectedAsset as any).displayName}</span>
+                        : <span className="text-muted-foreground italic text-xs">Click to add a name…</span>
+                      }
+                    </button>
+                  )}
+                </div>
+
+                {/* Physical Dimensions */}
+                <div>
+                  <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1.5 flex items-center gap-1">
+                    <Ruler className="w-3 h-3" /> Dimensions
+                  </Label>
+                  {editingPhysicalDimensions !== null ? (
+                    <div className="flex gap-1.5">
+                      <Input
+                        value={editingPhysicalDimensions}
+                        onChange={e => setEditingPhysicalDimensions(e.target.value)}
+                        placeholder="e.g. 120 × 80 cm"
+                        className="h-8 text-sm"
+                        autoFocus
+                        onKeyDown={e => {
+                          if (e.key === "Enter") {
+                            updateAssetMutation.mutate({ id: selectedAsset.id, physicalDimensions: editingPhysicalDimensions });
+                            setSelectedAsset({ ...selectedAsset, ...(({ physicalDimensions: editingPhysicalDimensions }) as any) });
+                            setEditingPhysicalDimensions(null);
+                          }
+                          if (e.key === "Escape") setEditingPhysicalDimensions(null);
+                        }}
+                      />
+                      <Button size="sm" className="h-8 px-2"
+                        onClick={() => {
+                          updateAssetMutation.mutate({ id: selectedAsset.id, physicalDimensions: editingPhysicalDimensions });
+                          setSelectedAsset({ ...selectedAsset, ...(({ physicalDimensions: editingPhysicalDimensions }) as any) });
+                          setEditingPhysicalDimensions(null);
+                        }}
+                      ><CheckCircle className="w-3.5 h-3.5" /></Button>
+                      <Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setEditingPhysicalDimensions(null)}>
+                        <X className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <button
+                      className="w-full text-left text-sm px-2 py-1.5 rounded border border-dashed border-muted-foreground/30 hover:border-primary/50 hover:bg-background transition-colors"
+                      onClick={() => setEditingPhysicalDimensions((selectedAsset as any).physicalDimensions ?? "")}
+                    >
+                      {(selectedAsset as any).physicalDimensions
+                        ? <span className="font-medium flex items-center gap-1.5"><Ruler className="w-3 h-3 text-muted-foreground" />{(selectedAsset as any).physicalDimensions}</span>
+                        : <span className="text-muted-foreground italic text-xs">Click to add dimensions…</span>
+                      }
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <Label className="text-sm mb-1 block">Original Image</Label>
