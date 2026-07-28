@@ -142,6 +142,8 @@ const paymentRequestFormSchema = z.object({
 type PaymentRequestFormData = z.infer<typeof paymentRequestFormSchema>;
 
 const bankDetailsSchema = z.object({
+  paymentMethod: z.enum(["bank_transfer", "gpay"]).default("bank_transfer"),
+  gpayNumber: z.string().optional(),
   bankName: z.string().optional(),
   accountHolderName: z.string().optional(),
   accountNumber: z.string().optional(),
@@ -394,17 +396,17 @@ export default function AccountsPage() {
     },
   });
 
-  // Save bank details mutation
+  // Save payment details mutation
   const saveBankDetailsMutation = useMutation({
     mutationFn: (data: BankDetailsFormData) =>
       apiRequest('PATCH', `/api/vendors/${bankDetailsVendorId}`, data),
     onSuccess: () => {
-      toast({ title: "Bank details saved" });
+      toast({ title: "Payment details saved" });
       setBankDetailsOpen(false);
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
     },
     onError: () => {
-      toast({ variant: "destructive", title: "Failed to save bank details" });
+      toast({ variant: "destructive", title: "Failed to save payment details" });
     },
   });
 
@@ -1060,7 +1062,7 @@ export default function AccountsPage() {
                   Request Payment
                 </Button>
 
-                {/* Edit Bank Details Button */}
+                {/* Edit Payment Details Button */}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1068,6 +1070,8 @@ export default function AccountsPage() {
                     const v = vendors.find(x => x.id === selectedVendorId);
                     setBankDetailsVendorId(selectedVendorId);
                     bankDetailsForm.reset({
+                      paymentMethod: ((v as any)?.paymentMethod as "bank_transfer" | "gpay") || "bank_transfer",
+                      gpayNumber: (v as any)?.gpayNumber || "",
                       bankName: (v as any)?.bankName || "",
                       accountHolderName: (v as any)?.accountHolderName || "",
                       accountNumber: (v as any)?.accountNumber || "",
@@ -1077,8 +1081,8 @@ export default function AccountsPage() {
                     setBankDetailsOpen(true);
                   }}
                 >
-                  <Building2 className="h-4 w-4 mr-1.5" />
-                  Bank Details
+                  <CreditCard className="h-4 w-4 mr-1.5" />
+                  Payment Details
                 </Button>
 
                 <Dialog open={addInvoiceDialogOpen} onOpenChange={(open) => {
@@ -2140,47 +2144,95 @@ export default function AccountsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* ── Bank Details Dialog (outside Tabs so it renders on any tab) ── */}
+      {/* ── Payment Details Dialog (outside Tabs so it renders on any tab) ── */}
       <Dialog open={bankDetailsOpen} onOpenChange={setBankDetailsOpen}>
         <DialogContent className="max-w-[95vw] sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Bank Details</DialogTitle>
+            <DialogTitle>Payment Details</DialogTitle>
             <DialogDescription>
-              Set the bank account details for {vendors.find(v => v.id === bankDetailsVendorId)?.name || "this vendor"}. These are shown to clients in payment request emails.
+              Set how {vendors.find(v => v.id === bankDetailsVendorId)?.name || "this vendor"} gets paid. These details are shown to clients in payment request emails.
             </DialogDescription>
           </DialogHeader>
           <Form {...bankDetailsForm}>
             <form onSubmit={bankDetailsForm.handleSubmit(d => saveBankDetailsMutation.mutate(d))} className="space-y-4">
-              <FormField control={bankDetailsForm.control} name="bankName" render={({ field }) => (
+              {/* Payment method toggle */}
+              <FormField control={bankDetailsForm.control} name="paymentMethod" render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Bank Name</FormLabel>
-                  <FormControl><BankNameField field={field} /></FormControl>
+                  <FormLabel>Payment Method</FormLabel>
+                  <div className="grid grid-cols-2 gap-2 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => field.onChange("bank_transfer")}
+                      className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
+                        field.value === "bank_transfer"
+                          ? "border-primary bg-primary/5 text-primary"
+                          : "border-border text-muted-foreground hover:border-primary/40"
+                      }`}
+                    >
+                      <Building2 className="w-4 h-4 shrink-0" />
+                      RTGS / NEFT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => field.onChange("gpay")}
+                      className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
+                        field.value === "gpay"
+                          ? "border-primary bg-primary/5 text-primary"
+                          : "border-border text-muted-foreground hover:border-primary/40"
+                      }`}
+                    >
+                      <Smartphone className="w-4 h-4 shrink-0" />
+                      GPay / UPI
+                    </button>
+                  </div>
                 </FormItem>
               )} />
-              <FormField control={bankDetailsForm.control} name="accountHolderName" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Account Holder Name</FormLabel>
-                  <FormControl><Input {...field} value={field.value || ""} placeholder="e.g. Rajesh Kumar" /></FormControl>
-                </FormItem>
-              )} />
-              <FormField control={bankDetailsForm.control} name="accountNumber" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Account Number</FormLabel>
-                  <FormControl><Input {...field} value={field.value || ""} placeholder="1234567890" /></FormControl>
-                </FormItem>
-              )} />
-              <FormField control={bankDetailsForm.control} name="ifscCode" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>IFSC Code</FormLabel>
-                  <FormControl><Input {...field} value={field.value || ""} placeholder="HDFC0001234" /></FormControl>
-                </FormItem>
-              )} />
-              <FormField control={bankDetailsForm.control} name="branch" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Branch</FormLabel>
-                  <FormControl><Input {...field} value={field.value || ""} placeholder="Koramangala, Bengaluru" /></FormControl>
-                </FormItem>
-              )} />
+
+              {/* GPay fields */}
+              {bankDetailsForm.watch("paymentMethod") === "gpay" ? (
+                <FormField control={bankDetailsForm.control} name="gpayNumber" render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>GPay / UPI Phone Number</FormLabel>
+                    <FormControl><Input {...field} value={field.value || ""} placeholder="e.g. 9876543210" /></FormControl>
+                    <p className="text-xs text-muted-foreground mt-1">The mobile number registered with GPay. Clients will be asked to pay to this number.</p>
+                  </FormItem>
+                )} />
+              ) : (
+                /* Bank fields */
+                <>
+                  <FormField control={bankDetailsForm.control} name="bankName" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Bank Name</FormLabel>
+                      <FormControl><BankNameField field={field} /></FormControl>
+                    </FormItem>
+                  )} />
+                  <FormField control={bankDetailsForm.control} name="accountHolderName" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Account Holder Name</FormLabel>
+                      <FormControl><Input {...field} value={field.value || ""} placeholder="e.g. Rajesh Kumar" /></FormControl>
+                    </FormItem>
+                  )} />
+                  <FormField control={bankDetailsForm.control} name="accountNumber" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Account Number</FormLabel>
+                      <FormControl><Input {...field} value={field.value || ""} placeholder="1234567890" /></FormControl>
+                    </FormItem>
+                  )} />
+                  <FormField control={bankDetailsForm.control} name="ifscCode" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>IFSC Code</FormLabel>
+                      <FormControl><Input {...field} value={field.value || ""} placeholder="HDFC0001234" /></FormControl>
+                    </FormItem>
+                  )} />
+                  <FormField control={bankDetailsForm.control} name="branch" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Branch</FormLabel>
+                      <FormControl><Input {...field} value={field.value || ""} placeholder="Koramangala, Bengaluru" /></FormControl>
+                    </FormItem>
+                  )} />
+                </>
+              )}
+
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setBankDetailsOpen(false)}>Cancel</Button>
                 <Button type="submit" disabled={saveBankDetailsMutation.isPending}>
