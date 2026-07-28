@@ -421,6 +421,13 @@
       "when": 1753300000000,
       "tag": "0059_object_asset_name_dimensions",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1753400000000,
+      "tag": "0060_vendor_gpay",
+      "breakpoints": true
     }
   ]
 }

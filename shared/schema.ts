@@ -28,6 +28,8 @@ export const vendors = pgTable("vendors", {
   accountNumber: text("account_number"),
   ifscCode: text("ifsc_code"),
   branch: text("branch"),
+  paymentMethod: text("payment_method").notNull().default("bank_transfer"), // 'bank_transfer' | 'gpay'
+  gpayNumber: text("gpay_number"), // Phone number registered with GPay / UPI ID
 });
 
 // Vendor Contacts table - supports multiple contact persons per vendor

@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
-import { Search, Plus, Filter, ChevronRight, ChevronDown, FolderPlus, Edit, Trash2, Phone, Mail, User, Building2, Users, FileText, AlertTriangle, ArrowRightLeft, Send, X } from "lucide-react";
+import { Search, Plus, Filter, ChevronRight, ChevronDown, FolderPlus, Edit, Trash2, Phone, Mail, User, Building2, Users, FileText, AlertTriangle, ArrowRightLeft, Send, X, Smartphone } from "lucide-react";
 import InviteVendorDialog from "./InviteVendorDialog";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -223,6 +223,8 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
       phone: "",
       email: "",
       notes: "",
+      paymentMethod: "bank_transfer",
+      gpayNumber: "",
       bankName: "",
       accountHolderName: "",
       accountNumber: "",
@@ -470,6 +472,8 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
       phone: vendor.phone,
       email: vendor.email || "",
       notes: vendor.notes || "",
+      paymentMethod: (vendor as any).paymentMethod || "bank_transfer",
+      gpayNumber: (vendor as any).gpayNumber || "",
       bankName: (vendor as any).bankName || "",
       accountHolderName: (vendor as any).accountHolderName || "",
       accountNumber: (vendor as any).accountNumber || "",
@@ -1294,71 +1298,129 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
                       </FormItem>
                     )}
                   />
-                  {/* Bank Details Section */}
+                  {/* Payment Method Section */}
                   <div className="pt-1">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Bank Details (for payment requests)</p>
-                    <div className="space-y-3">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Payment Details (for payment requests)</p>
+
+                    {/* Payment method toggle */}
+                    <FormField
+                      control={editVendorForm.control}
+                      name="paymentMethod"
+                      render={({ field }) => (
+                        <FormItem className="mb-4">
+                          <FormLabel>Payment Method</FormLabel>
+                          <div className="grid grid-cols-2 gap-2 mt-1">
+                            <button
+                              type="button"
+                              onClick={() => field.onChange("bank_transfer")}
+                              className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
+                                field.value === "bank_transfer"
+                                  ? "border-primary bg-primary/5 text-primary"
+                                  : "border-border text-muted-foreground hover:border-primary/40"
+                              }`}
+                            >
+                              <Building2 className="w-4 h-4 shrink-0" />
+                              RTGS / NEFT
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => field.onChange("gpay")}
+                              className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
+                                field.value === "gpay"
+                                  ? "border-primary bg-primary/5 text-primary"
+                                  : "border-border text-muted-foreground hover:border-primary/40"
+                              }`}
+                            >
+                              <Smartphone className="w-4 h-4 shrink-0" />
+                              GPay / UPI
+                            </button>
+                          </div>
+                        </FormItem>
+                      )}
+                    />
+
+                    {/* GPay field */}
+                    {editVendorForm.watch("paymentMethod") === "gpay" && (
                       <FormField
                         control={editVendorForm.control}
-                        name="bankName"
+                        name="gpayNumber"
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Bank Name</FormLabel>
+                            <FormLabel>GPay / UPI Phone Number</FormLabel>
                             <FormControl>
-                              <BankNameField field={field} />
+                              <Input placeholder="e.g. 9876543210" {...field} value={field.value || ""} />
                             </FormControl>
+                            <p className="text-xs text-muted-foreground mt-1">The mobile number registered with GPay. Clients will be asked to pay to this number.</p>
                           </FormItem>
                         )}
                       />
-                      <FormField
-                        control={editVendorForm.control}
-                        name="accountHolderName"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Account Holder Name</FormLabel>
-                            <FormControl>
-                              <Input placeholder="e.g. Rajesh Kumar" {...field} value={field.value || ""} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={editVendorForm.control}
-                        name="branch"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Branch</FormLabel>
-                            <FormControl>
-                              <Input placeholder="e.g. Andheri West" {...field} value={field.value || ""} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={editVendorForm.control}
-                        name="accountNumber"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Account Number</FormLabel>
-                            <FormControl>
-                              <Input placeholder="e.g. 00120987654321" {...field} value={field.value || ""} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={editVendorForm.control}
-                        name="ifscCode"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>IFSC Code</FormLabel>
-                            <FormControl>
-                              <Input placeholder="e.g. HDFC0001234" {...field} value={field.value || ""} />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                    </div>
+                    )}
+
+                    {/* Bank fields */}
+                    {editVendorForm.watch("paymentMethod") !== "gpay" && (
+                      <div className="space-y-3">
+                        <FormField
+                          control={editVendorForm.control}
+                          name="bankName"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Bank Name</FormLabel>
+                              <FormControl>
+                                <BankNameField field={field} />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={editVendorForm.control}
+                          name="accountHolderName"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Account Holder Name</FormLabel>
+                              <FormControl>
+                                <Input placeholder="e.g. Rajesh Kumar" {...field} value={field.value || ""} />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={editVendorForm.control}
+                          name="branch"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Branch</FormLabel>
+                              <FormControl>
+                                <Input placeholder="e.g. Andheri West" {...field} value={field.value || ""} />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={editVendorForm.control}
+                          name="accountNumber"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Account Number</FormLabel>
+                              <FormControl>
+                                <Input placeholder="e.g. 00120987654321" {...field} value={field.value || ""} />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={editVendorForm.control}
+                          name="ifscCode"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>IFSC Code</FormLabel>
+                              <FormControl>
+                                <Input placeholder="e.g. HDFC0001234" {...field} value={field.value || ""} />
+                              </FormControl>
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    )}
                   </div>
                   <div className="flex justify-end gap-2">
                     <Button

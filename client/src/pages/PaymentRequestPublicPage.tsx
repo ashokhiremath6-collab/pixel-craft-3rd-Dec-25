@@ -4,7 +4,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CheckCircle2, AlertCircle, Building2 } from "lucide-react";
+import { CheckCircle2, AlertCircle, Building2, Smartphone } from "lucide-react";
 
 interface PublicPaymentRequest {
   id: string;
@@ -22,6 +22,8 @@ interface PublicPaymentRequest {
   accountNumber: string | null;
   ifscCode: string | null;
   branch: string | null;
+  paymentMethod: string | null;
+  gpayNumber: string | null;
   orgName: string;
 }
 
@@ -113,11 +115,33 @@ export default function PaymentRequestPublicPage() {
                   )}
                 </div>
 
-                {(pr.bankName || pr.accountNumber || pr.ifscCode) && (
+                {/* GPay payment details */}
+                {pr.paymentMethod === "gpay" && pr.gpayNumber && (
+                  <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-3">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Smartphone className="h-4 w-4 text-[#6e6e73]" />
+                      <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Pay via GPay / UPI</p>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-[#6e6e73]">GPay number</span>
+                      <span className="font-mono font-bold text-[#1d1d1f] text-base tracking-wide">{pr.gpayNumber}</span>
+                    </div>
+                    <div className="rounded-lg bg-white border border-[#e5e5ea] px-3 py-2.5 text-xs text-[#3d3d3d] space-y-1.5">
+                      <p className="font-semibold text-[#1d1d1f]">How to pay:</p>
+                      <p>1. Open <strong>Google Pay</strong> on your phone</p>
+                      <p>2. Tap <strong>New payment → Pay phone number</strong></p>
+                      <p>3. Enter <strong>{pr.gpayNumber}</strong> and pay <strong>₹{Number(pr.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></p>
+                      <p>4. After payment, copy the <strong>UPI Transaction ID</strong> shown on the success screen and enter it below</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bank transfer payment details */}
+                {pr.paymentMethod !== "gpay" && (pr.bankName || pr.accountNumber || pr.ifscCode) && (
                   <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-2">
                     <div className="flex items-center gap-2 mb-1">
                       <Building2 className="h-4 w-4 text-[#6e6e73]" />
-                      <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Transfer to</p>
+                      <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Transfer to (RTGS / NEFT)</p>
                     </div>
                     {pr.bankName && (
                       <div className="flex justify-between text-sm">

@@ -15705,6 +15705,8 @@ Return your response in the following JSON format only (no markdown, no code blo
           accountNumber: vendors.accountNumber,
           ifscCode: vendors.ifscCode,
           branch: vendors.branch,
+          paymentMethod: vendors.paymentMethod,
+          gpayNumber: vendors.gpayNumber,
           projectName: projects.projectName,
         })
         .from(paymentRequests)
