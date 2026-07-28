@@ -2027,9 +2027,28 @@ export default function AccountsPage() {
                     <Alert variant="destructive">
                       <AlertCircle className="h-4 w-4" />
                       <AlertDescription>
-                        <strong>{v.name}</strong> has no {isGpay ? "GPay number" : "bank details"} on file. The client will not know where to transfer the money.
+                        <strong>{v.name}</strong> has no payment details on file. The client will not know where to transfer the money.
                         <br />
-                        <span className="text-sm">Close this dialog and click <strong>"Edit"</strong> next to the vendor to add {isGpay ? "a GPay phone number" : "account number, IFSC and bank name"} first.</span>
+                        <button
+                          type="button"
+                          className="mt-2 underline text-sm font-semibold"
+                          onClick={() => {
+                            setRequestPaymentOpen(false);
+                            setBankDetailsVendorId(v.id);
+                            bankDetailsForm.reset({
+                              paymentMethod: ((v as any)?.paymentMethod as "bank_transfer" | "gpay") || "bank_transfer",
+                              gpayNumber: (v as any)?.gpayNumber || "",
+                              bankName: (v as any)?.bankName || "",
+                              accountHolderName: (v as any)?.accountHolderName || "",
+                              accountNumber: (v as any)?.accountNumber || "",
+                              ifscCode: (v as any)?.ifscCode || "",
+                              branch: (v as any)?.branch || "",
+                            });
+                            setBankDetailsOpen(true);
+                          }}
+                        >
+                          Add Bank / GPay details →
+                        </button>
                       </AlertDescription>
                     </Alert>
                   );
@@ -2048,7 +2067,7 @@ export default function AccountsPage() {
                     ) : (
                       <>
                         <p className="font-semibold text-muted-foreground uppercase tracking-wide text-[10px] flex items-center gap-1">
-                          <Building2 className="h-3 w-3" /> Vendor — bank details that will be sent to client
+                          <Building2 className="h-3 w-3" /> Vendor — bank / GPay details that will be sent to client
                         </p>
                         <p className="font-medium text-sm">{v.name}</p>
                         {(v as any).bankName && <p><span className="text-muted-foreground">Bank:</span> {(v as any).bankName}{(v as any).branch ? ` — ${(v as any).branch}` : ""}</p>}
