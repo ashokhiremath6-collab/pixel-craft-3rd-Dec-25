@@ -1019,6 +1019,75 @@ export default function AssetIngestionPage() {
         isDeleting={deleteMutation.isPending}
       />
 
+      {/* Save to Saved Assets dialog */}
+      <Dialog open={saveToSavedAssetsDialogOpen} onOpenChange={setSaveToSavedAssetsDialogOpen}>
+        <DialogContent className="max-w-[95vw] sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Save to Saved Assets</DialogTitle>
+            <DialogDescription>
+              Review the name before saving this asset to your collection.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="saved-asset-display-name">Name</Label>
+              <Input
+                id="saved-asset-display-name"
+                value={savedAssetForm.displayName}
+                onChange={e => setSavedAssetForm(f => ({ ...f, displayName: e.target.value }))}
+                placeholder="Asset name"
+                className="mt-1"
+              />
+            </div>
+            <div>
+              <Label htmlFor="saved-asset-description">Description (optional)</Label>
+              <Textarea
+                id="saved-asset-description"
+                value={savedAssetForm.description}
+                onChange={e => setSavedAssetForm(f => ({ ...f, description: e.target.value }))}
+                placeholder="Add a description…"
+                className="mt-1"
+                rows={2}
+              />
+            </div>
+            <div>
+              <Label htmlFor="saved-asset-tags">Tags (optional)</Label>
+              <Input
+                id="saved-asset-tags"
+                value={savedAssetForm.tags}
+                onChange={e => setSavedAssetForm(f => ({ ...f, tags: e.target.value }))}
+                placeholder="e.g. modern, chair, blue"
+                className="mt-1"
+              />
+            </div>
+          </div>
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            <Button variant="outline" onClick={() => setSaveToSavedAssetsDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                if (selectedAsset?.processedFilePath) {
+                  saveToSavedAssetsMutation.mutate({
+                    displayName: savedAssetForm.displayName || selectedAsset.originalFileName.replace(/\.[^/.]+$/, ''),
+                    description: savedAssetForm.description || undefined,
+                    tags: savedAssetForm.tags || undefined,
+                    filePath: selectedAsset.processedFilePath,
+                    thumbnailPath: selectedAsset.thumbnailPath || undefined,
+                    objectAssetId: selectedAsset.id,
+                    aiPromptHints: (selectedAsset as any).aiPromptHints || undefined,
+                  });
+                }
+              }}
+              disabled={saveToSavedAssetsMutation.isPending}
+            >
+              {saveToSavedAssetsMutation.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Full-screen lightbox */}
       {lightboxIndex !== null && lightboxAssets[lightboxIndex] && (() => {
         const asset = lightboxAssets[lightboxIndex];
@@ -1101,13 +1170,15 @@ export default function AssetIngestionPage() {
                 {asset.processedFilePath && (
                   <button
                     className="flex items-center gap-2 text-white px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                    onClick={() => saveToSavedAssetsMutation.mutate({
-                      displayName: (asset as any).displayName ?? asset.originalFileName.replace(/\.[^/.]+$/, ''),
-                      filePath: asset.processedFilePath!,
-                      thumbnailPath: asset.thumbnailPath || undefined,
-                      objectAssetId: asset.id,
-                      aiPromptHints: (asset as any).aiPromptHints || undefined,
-                    })}
+                    onClick={() => {
+                      setSelectedAsset(asset);
+                      setSavedAssetForm({
+                        displayName: (asset as any).displayName ?? asset.originalFileName.replace(/\.[^/.]+$/, ''),
+                        description: '',
+                        tags: ''
+                      });
+                      setSaveToSavedAssetsDialogOpen(true);
+                    }}
                     disabled={saveToSavedAssetsMutation.isPending}
                     title="Save the processed/cropped version to your Saved Assets collection"
                   >
