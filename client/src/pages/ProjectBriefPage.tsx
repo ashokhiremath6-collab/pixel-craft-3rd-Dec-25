@@ -118,6 +118,13 @@ const proposalFormSchema = z.object({
   status: z.string().default("draft"),
   briefId: z.string().optional(),
   projectId: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.feeStructure === "percentage" && (!data.percentageRate || data.percentageRate.trim() === "")) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Rate (%) is required for percentage fee structure", path: ["percentageRate"] });
+  }
+  if (data.feeStructure === "hourly" && (!data.hourlyRate || data.hourlyRate.trim() === "")) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Hourly rate is required", path: ["hourlyRate"] });
+  }
 });
 type ProposalFormValues = z.infer<typeof proposalFormSchema>;
 

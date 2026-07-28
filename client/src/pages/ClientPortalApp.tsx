@@ -616,9 +616,9 @@ function ProposalSection({ projectId, proposal, brief, onAccepted }: { projectId
             <div className="grid grid-cols-3 px-3 py-2 border-t text-muted-foreground">
               <span>Design Fee — All Phases</span>
               <span className="text-right font-medium text-foreground">
-                {percentageRate ? `${percentageRate}% of project cost` : "% of project cost (TBC)"}
+                {percentageRate ? `${percentageRate}% of project cost` : "% of project cost"}
               </span>
-              <span className="text-right">On milestone completion</span>
+              <span className="text-right">As per payment schedule</span>
             </div>
           ) : feeStructure === "hourly" && hourlyRate ? (
             <div className="grid grid-cols-3 px-3 py-2 border-t text-muted-foreground">

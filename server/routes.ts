@@ -15057,8 +15057,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         return new Intl.NumberFormat("en-IN", { style: "currency", currency: cur, maximumFractionDigits: 0 }).format(n);
       };
 
-      const feeLabel = proposal.feeStructure === "percentage" && proposal.percentageRate
-        ? `${proposal.percentageRate}% of project cost`
+      const feeLabel = proposal.feeStructure === "percentage"
+        ? (proposal.percentageRate ? `${proposal.percentageRate}% of project cost` : "% of project cost")
         : proposal.feeStructure === "hourly" && proposal.hourlyRate
           ? `${fmt(proposal.hourlyRate)}/hr`
           : fmt(proposal.totalFee);
@@ -15083,8 +15083,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         brief?.inspirationNotes ? `<tr><td class="brief-label">References</td><td class="gray italic">${brief.inspirationNotes}</td></tr>` : "",
       ].filter(Boolean).join("");
 
-      const commRows = proposal.feeStructure === "percentage" && proposal.percentageRate
-        ? `<tr><td>Design Fee — All Phases</td><td>${proposal.percentageRate}% of project cost</td><td>On milestone completion</td></tr>`
+      const commRows = proposal.feeStructure === "percentage"
+        ? `<tr><td>Design Fee — All Phases</td><td>${proposal.percentageRate ? `${proposal.percentageRate}% of project cost` : "% of project cost"}</td><td>As per payment schedule</td></tr>`
         : proposal.feeStructure === "hourly" && proposal.hourlyRate
           ? `<tr><td>Design Services — Hourly</td><td>${fmt(proposal.hourlyRate)}/hr</td><td>Billed monthly</td></tr>`
           : phases.map((ph: any, i: number) =>
@@ -15496,11 +15496,12 @@ Return your response in the following JSON format only (no markdown, no code blo
       const commRows: any[] = [tableHeaderRow];
       const thinRowBorder = { top: nb, bottom: { style: BorderStyle.SINGLE, size: 2, color: "E8E0D4" }, left: nb, right: nb };
 
-      if (proposal.feeStructure === "percentage" && proposal.percentageRate) {
+      if (proposal.feeStructure === "percentage") {
+        const rateLabel = proposal.percentageRate ? `${proposal.percentageRate}% of total project cost` : "% of project cost";
         commRows.push(new TableRow({ children: [
           new TableCell({ borders: thinRowBorder, children: [para([bodyStyle("Design Fee — All Phases")])] }),
-          new TableCell({ borders: thinRowBorder, children: [para([bodyStyle(`${proposal.percentageRate}% of total project cost`)], { alignment: AlignmentType.RIGHT })] }),
-          new TableCell({ borders: thinRowBorder, children: [para([bodyStyle("On milestone completion")])] }),
+          new TableCell({ borders: thinRowBorder, children: [para([bodyStyle(rateLabel)], { alignment: AlignmentType.RIGHT })] }),
+          new TableCell({ borders: thinRowBorder, children: [para([bodyStyle("As per payment schedule")])] }),
         ]}));
       } else if (proposal.feeStructure === "hourly" && proposal.hourlyRate) {
         commRows.push(new TableRow({ children: [
