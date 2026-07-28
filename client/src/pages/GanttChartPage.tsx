@@ -1452,7 +1452,7 @@ export default function GanttChartPage() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-muted/50">
-                        <th className="text-left py-3 px-3 font-medium">Task</th>
+                        <th className="text-left py-3 px-3 font-medium sticky left-0 z-20 bg-muted/50 border-r border-border">Task</th>
                         {visibleColumns.subcategory && <th className="text-left py-3 px-2 font-medium">Subcategory</th>}
                         {visibleColumns.startDate && <th className="text-left py-3 px-2 font-medium">Start</th>}
                         {visibleColumns.endDate && <th className="text-left py-3 px-2 font-medium">End</th>}
@@ -1614,10 +1614,20 @@ export default function GanttChartPage() {
                                     }`}
                                     data-testid={`row-task-${task.id}`}
                                   >
-                                    <td className="py-2.5 px-3">
+                                    <td className={`py-2.5 px-3 sticky left-0 z-10 border-r border-border ${
+                                        highlightedTaskId === task.id
+                                          ? 'bg-violet-100 dark:bg-violet-900/40'
+                                          : overdue
+                                            ? 'bg-red-50/50 dark:bg-red-950/30'
+                                            : isPhase
+                                              ? 'bg-slate-50 dark:bg-slate-900/50'
+                                              : index % 2 === 0
+                                                ? 'bg-background'
+                                                : 'bg-muted/10'
+                                      }`}>
                                       <div className="flex items-center gap-2">
                                         {overdue && <AlertTriangle className="h-4 w-4 text-red-500 flex-shrink-0" />}
-                                        <div className={`truncate max-w-[350px] ${isPhase ? 'font-semibold text-slate-700 dark:text-slate-300' : ''}`} title={task.name}>
+                                        <div className={`truncate max-w-[180px] sm:max-w-[350px] ${isPhase ? 'font-semibold text-slate-700 dark:text-slate-300' : ''}`} title={task.name}>
                                           {task.name}
                                         </div>
                                       </div>

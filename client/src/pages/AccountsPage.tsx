@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, FileText, Banknote, TrendingUp, Download, AlertCircle, IndianRupee, Edit, Trash2, MoreVertical, Upload, Eye, ChevronDown, ChevronRight, SendHorizonal, Building2, CreditCard, CheckCircle2, Clock, Archive, Search, X } from "lucide-react";
+import { Plus, FileText, Banknote, TrendingUp, Download, AlertCircle, IndianRupee, Edit, Trash2, MoreVertical, Upload, Eye, ChevronDown, ChevronRight, SendHorizonal, Building2, CreditCard, CheckCircle2, Clock, Archive, Search, X, Smartphone } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -2007,34 +2007,52 @@ export default function AccountsPage() {
         <DialogContent className="max-w-[95vw] sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Request Payment from Client</DialogTitle>
-            <DialogDescription>Send a payment request to the client for a vendor payment. They will receive an email with bank details.</DialogDescription>
+            <DialogDescription>Send a payment request to the client for a vendor payment. They will receive an email with payment details.</DialogDescription>
           </DialogHeader>
           <Form {...paymentRequestForm}>
             <form onSubmit={paymentRequestForm.handleSubmit(d => createPaymentRequestMutation.mutate(d))} className="space-y-4">
               {(() => {
                 const v = vendors.find(x => x.id === paymentRequestVendorId);
                 if (!v) return null;
+                const isGpay = (v as any).paymentMethod === 'gpay';
+                const hasGpayNumber = !!(v as any).gpayNumber;
                 const hasBankDetails = (v as any).bankName || (v as any).accountNumber || (v as any).ifscCode;
-                if (!hasBankDetails) {
+                const hasPaymentDetails = isGpay ? hasGpayNumber : hasBankDetails;
+                if (!hasPaymentDetails) {
                   return (
                     <Alert variant="destructive">
                       <AlertCircle className="h-4 w-4" />
                       <AlertDescription>
-                        <strong>{v.name}</strong> has no bank details on file. The client will not know where to transfer the money.
+                        <strong>{v.name}</strong> has no {isGpay ? "GPay number" : "bank details"} on file. The client will not know where to transfer the money.
                         <br />
-                        <span className="text-sm">Close this dialog and click <strong>"Bank Details"</strong> next to the vendor to add account number, IFSC and bank name first.</span>
+                        <span className="text-sm">Close this dialog and click <strong>"Edit"</strong> next to the vendor to add {isGpay ? "a GPay phone number" : "account number, IFSC and bank name"} first.</span>
                       </AlertDescription>
                     </Alert>
                   );
                 }
                 return (
                   <div className="rounded-md border bg-muted/40 px-3 py-2.5 space-y-1 text-xs">
-                    <p className="font-semibold text-muted-foreground uppercase tracking-wide text-[10px]">Vendor — bank details that will be sent to client</p>
-                    <p className="font-medium text-sm">{v.name}</p>
-                    {(v as any).bankName && <p><span className="text-muted-foreground">Bank:</span> {(v as any).bankName}{(v as any).branch ? ` — ${(v as any).branch}` : ""}</p>}
-                    {(v as any).accountHolderName && <p><span className="text-muted-foreground">Account Holder:</span> {(v as any).accountHolderName}</p>}
-                    {(v as any).accountNumber && <p><span className="text-muted-foreground">Account:</span> {(v as any).accountNumber}</p>}
-                    {(v as any).ifscCode && <p><span className="text-muted-foreground">IFSC:</span> {(v as any).ifscCode}</p>}
+                    {isGpay ? (
+                      <>
+                        <p className="font-semibold text-muted-foreground uppercase tracking-wide text-[10px] flex items-center gap-1">
+                          <Smartphone className="h-3 w-3" /> Vendor — GPay details that will be sent to client
+                        </p>
+                        <p className="font-medium text-sm">{v.name}</p>
+                        <p><span className="text-muted-foreground">GPay number:</span> <span className="font-mono font-medium">{(v as any).gpayNumber}</span></p>
+                        <p className="text-muted-foreground italic">Client will pay via GPay and submit the UPI transaction ID as confirmation.</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-semibold text-muted-foreground uppercase tracking-wide text-[10px] flex items-center gap-1">
+                          <Building2 className="h-3 w-3" /> Vendor — bank details that will be sent to client
+                        </p>
+                        <p className="font-medium text-sm">{v.name}</p>
+                        {(v as any).bankName && <p><span className="text-muted-foreground">Bank:</span> {(v as any).bankName}{(v as any).branch ? ` — ${(v as any).branch}` : ""}</p>}
+                        {(v as any).accountHolderName && <p><span className="text-muted-foreground">Account Holder:</span> {(v as any).accountHolderName}</p>}
+                        {(v as any).accountNumber && <p><span className="text-muted-foreground">Account:</span> {(v as any).accountNumber}</p>}
+                        {(v as any).ifscCode && <p><span className="text-muted-foreground">IFSC:</span> {(v as any).ifscCode}</p>}
+                      </>
+                    )}
                   </div>
                 );
               })()}
