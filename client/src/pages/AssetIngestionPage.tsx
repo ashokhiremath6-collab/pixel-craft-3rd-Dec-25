@@ -910,11 +910,16 @@ export default function AssetIngestionPage() {
               <Button 
                 onClick={() => {
                   setSaveToCatalogueDialogOpen(true);
+                  const baseDesc = (selectedAsset as any).displayName ?? selectedAsset.aiDescription ?? '';
+                  const dims = (selectedAsset as any).physicalDimensions;
+                  const description = dims
+                    ? `${baseDesc}${baseDesc ? '\n' : ''}Dimensions: ${dims}`
+                    : baseDesc;
                   setCatalogueForm({
                     mainCategory: '',
                     subcategory: '',
                     vendorBrand: '',
-                    description: selectedAsset.aiDescription || ''
+                    description
                   });
                 }}
                 data-testid="button-save-to-catalogue"
@@ -1097,7 +1102,7 @@ export default function AssetIngestionPage() {
                   <button
                     className="flex items-center gap-2 text-white px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                     onClick={() => saveToSavedAssetsMutation.mutate({
-                      displayName: asset.originalFileName.replace(/\.[^/.]+$/, ''),
+                      displayName: (asset as any).displayName ?? asset.originalFileName.replace(/\.[^/.]+$/, ''),
                       filePath: asset.processedFilePath!,
                       thumbnailPath: asset.thumbnailPath || undefined,
                       objectAssetId: asset.id,
