@@ -15034,8 +15034,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and } = await import("drizzle-orm");
       const { proposals, clientBriefs } = await import("@shared/schema");
 
+      // Scope to org; clients share the same orgId as the workspace they were invited to
       const [proposal] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
       if (!proposal) return res.status(404).send("Not found");
+      // Clients may only view sent/accepted proposals, not drafts
+      const userRoleRow = await storage.getUserRole(req.user?.id);
+      const role = userRoleRow?.role || "client";
+      if (role === "client" && !["sent", "accepted"].includes(proposal.status)) return res.status(403).send("Forbidden");
 
       let brief: any = null;
       if (proposal.briefId) {
@@ -15043,6 +15048,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         if (b) brief = b;
       }
 
+      const isEmbed = req.query.embed === "1";
       const org = await storage.getOrganisation(orgId);
       const studioName = org?.name ?? "Design Studio";
       const phases = (proposal.phases as any[]) ?? [];
@@ -15169,9 +15175,7 @@ Return your response in the following JSON format only (no markdown, no code blo
 <body>
 <div class="page">
 
-  <div class="toolbar">
-    <button onclick="window.print()">🖨 Print / Save as PDF</button>
-  </div>
+  ${isEmbed ? "" : `<div class="toolbar"><button onclick="window.print()">🖨 Print / Save as PDF</button></div>`}
 
   <!-- Cover -->
   <div class="studio-name">${studioName}</div>

@@ -434,6 +434,38 @@ function BriefSection({ projectId, brief, onSaved }: { projectId: string; brief:
   );
 }
 
+// ── Proposal iframe — renders the branded HTML proposal view ─────────────────
+function ProposalIframe({ proposalId }: { proposalId: string }) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(900);
+
+  function handleLoad() {
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) {
+        const h = doc.documentElement.scrollHeight || doc.body.scrollHeight;
+        if (h > 200) setHeight(h + 32);
+      }
+    } catch {
+      // cross-origin fallback — keep default height
+    }
+  }
+
+  return (
+    <div className="rounded-lg border overflow-hidden bg-white">
+      <iframe
+        ref={iframeRef}
+        src={`/api/proposals/${proposalId}/view?embed=1`}
+        title="Proposal"
+        width="100%"
+        height={height}
+        style={{ border: "none", display: "block" }}
+        onLoad={handleLoad}
+      />
+    </div>
+  );
+}
+
 // ── Proposal Section ──────────────────────────────────────────────────────────
 function ProposalSection({ projectId, proposal, brief, onAccepted }: { projectId: string; proposal: Proposal | null; brief: ClientBrief | null; onAccepted: () => void }) {
   const { toast } = useToast();
@@ -487,7 +519,7 @@ function ProposalSection({ projectId, proposal, brief, onAccepted }: { projectId
   }
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="space-y-4">
       <div>
         <h2 className="text-xl font-semibold">Proposal</h2>
         <p className="text-sm text-muted-foreground mt-1">
@@ -497,193 +529,8 @@ function ProposalSection({ projectId, proposal, brief, onAccepted }: { projectId
         </p>
       </div>
 
-      {/* Header card */}
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div>
-              <CardTitle className="text-lg">{proposal.proposalTitle}</CardTitle>
-              <p className="text-sm text-muted-foreground mt-0.5">{proposal.clientName}</p>
-            </div>
-            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${PROPOSAL_STATUS_COLOR[proposal.status] ?? "bg-muted text-muted-foreground"}`}>
-              {isAccepted ? "Accepted" : proposal.status === "sent" ? "Awaiting your acceptance" : proposal.status}
-            </span>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-0 space-y-2 text-sm">
-          {proposal.validityDays && !isAccepted && (
-            <div className="flex items-center gap-1.5 text-muted-foreground">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span>Valid for {proposal.validityDays} days from issue</span>
-            </div>
-          )}
-          {isAccepted && proposal.acceptedAt && (
-            <div className="flex items-center gap-1.5 text-green-700 dark:text-green-400">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Accepted on {format(new Date(proposal.acceptedAt), "dd MMMM yyyy")}</span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Introduction */}
-      {(proposal as any).notes && (
-        <div>
-          <h3 className="text-sm font-semibold mb-2">Introduction</h3>
-          <p className="text-sm text-muted-foreground whitespace-pre-wrap">{(proposal as any).notes}</p>
-        </div>
-      )}
-
-      {/* Project Understanding — from linked brief */}
-      {brief && (brief.scopeOfWork || brief.stylePreferences || brief.mustHaves || brief.mustAvoids || brief.inspirationNotes) && (
-        <div>
-          <h3 className="text-sm font-semibold mb-3">Project Understanding</h3>
-          {brief.scopeOfWork && (
-            <p className="text-sm text-muted-foreground mb-3 whitespace-pre-wrap">{brief.scopeOfWork}</p>
-          )}
-          {(brief.stylePreferences || brief.mustHaves || brief.mustAvoids || brief.inspirationNotes) && (
-            <div className="rounded-md border overflow-hidden text-sm">
-              {brief.stylePreferences && (
-                <div className="flex border-b last:border-0">
-                  <div className="w-36 shrink-0 px-3 py-2 bg-muted font-medium text-xs">Aesthetic vision</div>
-                  <div className="px-3 py-2 text-muted-foreground italic">{brief.stylePreferences}</div>
-                </div>
-              )}
-              {brief.mustHaves && (
-                <div className="flex border-b last:border-0">
-                  <div className="w-36 shrink-0 px-3 py-2 bg-muted font-medium text-xs">Must-haves</div>
-                  <div className="px-3 py-2 text-muted-foreground">{brief.mustHaves}</div>
-                </div>
-              )}
-              {brief.mustAvoids && (
-                <div className="flex border-b last:border-0">
-                  <div className="w-36 shrink-0 px-3 py-2 bg-muted font-medium text-xs">To avoid</div>
-                  <div className="px-3 py-2 text-muted-foreground italic">{brief.mustAvoids}</div>
-                </div>
-              )}
-              {brief.inspirationNotes && (
-                <div className="flex border-b last:border-0">
-                  <div className="w-36 shrink-0 px-3 py-2 bg-muted font-medium text-xs">References</div>
-                  <div className="px-3 py-2 text-muted-foreground italic">{brief.inspirationNotes}</div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Phases / Scope of Work */}
-      {phases.length > 0 && (
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Scope of Work</h3>
-          {phases.map((phase, i) => (
-            <Card key={phase.id}>
-              <CardContent className="pt-4 pb-4">
-                <div className="flex items-start justify-between gap-2 mb-1">
-                  <div>
-                    <span className="text-xs text-muted-foreground mr-2">Phase {i + 1}</span>
-                    <span className="font-medium">{phase.name}</span>
-                    {phase.timeline && <span className="ml-2 text-xs text-muted-foreground">· {phase.timeline}</span>}
-                  </div>
-                  {feeStructure === "flat_fee" && Number(phase.fee) > 0 && (
-                    <span className="font-semibold text-sm shrink-0">{fmtCurrency(phase.fee, currency)}</span>
-                  )}
-                </div>
-                {phase.description && <p className="text-sm text-muted-foreground mt-1">{phase.description}</p>}
-                {phase.deliverables?.length > 0 && (
-                  <ul className="mt-2 space-y-0.5">
-                    {phase.deliverables.filter(d => d.title).map(d => (
-                      <li key={d.id} className="text-sm flex items-center gap-1.5 text-muted-foreground">
-                        <CheckCircle className="h-3.5 w-3.5 text-primary shrink-0" />{d.title}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {/* Commercial Summary */}
-      <div>
-        <h3 className="text-sm font-semibold mb-3">Commercial Summary</h3>
-        <div className="rounded-md border overflow-hidden text-sm">
-          <div className="grid grid-cols-3 bg-foreground text-background text-xs font-semibold px-3 py-2">
-            <span>Component</span><span className="text-right">Amount</span><span className="text-right">Timing</span>
-          </div>
-          {feeStructure === "percentage" ? (
-            <div className="grid grid-cols-3 px-3 py-2 border-t text-muted-foreground">
-              <span>Design Fee — All Phases</span>
-              <span className="text-right font-medium text-foreground">
-                {percentageRate ? `${percentageRate}% of project cost` : "% of project cost"}
-              </span>
-              <span className="text-right">As per payment schedule</span>
-            </div>
-          ) : feeStructure === "hourly" && hourlyRate ? (
-            <div className="grid grid-cols-3 px-3 py-2 border-t text-muted-foreground">
-              <span>Design Services — Hourly</span>
-              <span className="text-right font-medium text-foreground">{fmtCurrency(hourlyRate, currency)}/hr</span>
-              <span className="text-right">Billed monthly</span>
-            </div>
-          ) : (
-            phases.map((ph, i) => Number(ph.fee) > 0 && (
-              <div key={ph.id} className="grid grid-cols-3 px-3 py-2 border-t text-muted-foreground">
-                <span>Phase {i + 1} — {ph.name}</span>
-                <span className="text-right font-medium text-foreground">{fmtCurrency(ph.fee, currency)}</span>
-                <span className="text-right">{ph.timeline ?? "On completion"}</span>
-              </div>
-            ))
-          )}
-          {feeStructure === "flat_fee" && totalFeeNum > 0 && (
-            <div className="grid grid-cols-3 px-3 py-2 bg-foreground text-background font-semibold">
-              <span>TOTAL DESIGN FEE</span>
-              <span className="text-right text-primary">{fmtCurrency(totalFeeNum, currency)}</span>
-              <span />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Payment schedule */}
-      {proposal.paymentSchedule && (
-        <div>
-          <h3 className="text-sm font-semibold mb-2">Payment Schedule</h3>
-          <ul className="space-y-1">
-            {proposal.paymentSchedule.split("\n").filter(Boolean).map((line, i) => (
-              <li key={i} className="text-sm text-muted-foreground flex gap-2">
-                <span className="text-primary font-bold shrink-0">·</span>{line.trim()}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* Next Steps */}
-      {(proposal as any).nextSteps && (
-        <div>
-          <h3 className="text-sm font-semibold mb-2">Proposed Next Steps</h3>
-          <ol className="space-y-1">
-            {((proposal as any).nextSteps as string).split("\n").filter(Boolean).map((line: string, i: number) => (
-              <li key={i} className="text-sm text-muted-foreground flex gap-2">
-                <span className="text-primary font-semibold shrink-0">{i + 1}.</span>{line.trim()}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-
-      {/* Terms */}
-      {proposal.termsAndConditions && (
-        <div>
-          <h3 className="text-sm font-semibold mb-2">Terms &amp; Conditions</h3>
-          <ol className="space-y-1">
-            {proposal.termsAndConditions.split("\n").filter(Boolean).map((line, i) => (
-              <li key={i} className="text-sm text-muted-foreground">{line.trim()}</li>
-            ))}
-          </ol>
-        </div>
-      )}
+      {/* Branded proposal document in iframe */}
+      <ProposalIframe proposalId={proposal.id} />
 
       {/* Accept button */}
       {!isAccepted && proposal.status === "sent" && (
