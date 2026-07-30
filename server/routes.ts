@@ -8641,7 +8641,7 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/vendors/:vendorId/projects", requireAuth, async (req, res) => {
     try {
       const { vendorId } = req.params;
-      const { projectVendors: pv } = await import("@shared/schema");
+      const { projectVendors: pv, projects: projectsTable } = await import("@shared/schema");
       const { eq: eqPV, inArray: inArr } = await import("drizzle-orm");
       const rows = await db
         .selectDistinct({ projectId: pv.projectId })
@@ -8649,7 +8649,7 @@ If you cannot find any total amount at all, respond with:
         .where(eqPV(pv.vendorId, vendorId));
       if (rows.length === 0) return res.json([]);
       const projectIds = rows.map(r => r.projectId);
-      const projectRows = await db.select().from(projects).where(inArr(projects.id, projectIds));
+      const projectRows = await db.select().from(projectsTable).where(inArr(projectsTable.id, projectIds));
       res.json(projectRows);
     } catch (error) {
       console.error('Error fetching vendor projects:', error);
