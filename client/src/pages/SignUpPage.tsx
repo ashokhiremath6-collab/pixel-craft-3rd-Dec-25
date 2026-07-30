@@ -242,7 +242,7 @@ export default function SignUpPage() {
           <div className="mt-4 text-center">
             <button
               type="button"
-              onClick={() => navigate("/")}
+              onClick={() => navigate("/login")}
               className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-4"
             >
               Already have an account? Sign in
