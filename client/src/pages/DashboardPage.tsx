@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation } from "wouter";
+import { Button } from "@/components/ui/button";
+import { FolderPlus, Users, FileText, ArrowRight } from "lucide-react";
 import Dashboard from '@/components/Dashboard';
 import type { Vendor, Project, VendorCategory, ActivityLog, Task } from "@shared/schema";
 import { differenceInDays, startOfDay } from "date-fns";
@@ -318,6 +320,43 @@ export default function DashboardPage() {
     const pName = projectNameMap[task.projectId] || 'Unknown Project';
     remainingTasksByProject[task.projectId].push({ ...task, projectName: pName });
   });
+
+  const isNewWorkspace = !projectsData && !quotationsData ? false : allProjects.length === 0;
+
+  if (isNewWorkspace) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-6">
+        <div className="max-w-lg w-full text-center space-y-6">
+          <div className="space-y-2">
+            <h1 className="text-2xl font-semibold tracking-tight">Welcome to your workspace 👋</h1>
+            <p className="text-muted-foreground">You're all set. Start by creating your first project — everything else (vendors, schedules, quotes) flows from there.</p>
+          </div>
+          <Button size="lg" className="gap-2" onClick={() => setLocation("/projects")}>
+            <FolderPlus className="h-5 w-5" />
+            Create your first project
+          </Button>
+          <div className="grid grid-cols-3 gap-4 pt-4 border-t text-sm text-muted-foreground">
+            <div className="flex flex-col items-center gap-1.5">
+              <FolderPlus className="h-5 w-5 text-primary/60" />
+              <span>Add a project</span>
+            </div>
+            <div className="flex flex-col items-center gap-1.5">
+              <Users className="h-5 w-5 text-primary/60" />
+              <span>Invite your team</span>
+            </div>
+            <div className="flex flex-col items-center gap-1.5">
+              <FileText className="h-5 w-5 text-primary/60" />
+              <span>Track quotes &amp; costs</span>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Need help? Check the <button className="underline" onClick={() => setLocation("/user-guide")}>User Guide</button>
+            <ArrowRight className="inline h-3 w-3 ml-0.5" />
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
