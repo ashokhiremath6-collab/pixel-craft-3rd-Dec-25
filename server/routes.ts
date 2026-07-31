@@ -9376,6 +9376,8 @@ If you cannot find any total amount at all, respond with:
 
         const userId = (req.user as any).id;
         const userObjectType = req.body.objectType; // Optional: user can pre-select type
+        const userDisplayName = req.body.displayName?.trim() || null;
+        const userPhysicalDimensions = req.body.physicalDimensions?.trim() || null;
         
         // Upload original file to object storage
         const originalPath = await uploadToObjectStorage(
@@ -9394,6 +9396,8 @@ If you cannot find any total amount at all, respond with:
           processingStatus: 'pending', // Stays pending until user triggers processing
           uploadedBy: userId,
           orgId: (req.user as any).orgId ?? null,
+          ...(userDisplayName ? { displayName: userDisplayName } : {}),
+          ...(userPhysicalDimensions ? { physicalDimensions: userPhysicalDimensions } : {}),
         });
 
         // Return immediately - user can trigger processing separately

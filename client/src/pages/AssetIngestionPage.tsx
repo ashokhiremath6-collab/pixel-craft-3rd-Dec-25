@@ -85,6 +85,8 @@ export default function AssetIngestionPage() {
   const [editingPhysicalDimensions, setEditingPhysicalDimensions] = useState<string | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [uploadDisplayName, setUploadDisplayName] = useState<string>("");
+  const [uploadPhysicalDimensions, setUploadPhysicalDimensions] = useState<string>("");
   const [selectedObjectType, setSelectedObjectType] = useState<string>("");
   const [filterType, setFilterType] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -118,6 +120,8 @@ export default function AssetIngestionPage() {
       setUploadDialogOpen(false);
       setUploadFile(null);
       setUploadPreview(null);
+      setUploadDisplayName("");
+      setUploadPhysicalDimensions("");
       setSelectedObjectType("");
       setFilterType('all');
       setFilterStatus('all');
@@ -297,6 +301,12 @@ export default function AssetIngestionPage() {
     formData.append('file', uploadFile);
     if (selectedObjectType) {
       formData.append('objectType', selectedObjectType);
+    }
+    if (uploadDisplayName.trim()) {
+      formData.append('displayName', uploadDisplayName.trim());
+    }
+    if (uploadPhysicalDimensions.trim()) {
+      formData.append('physicalDimensions', uploadPhysicalDimensions.trim());
     }
     uploadMutation.mutate(formData);
   };
@@ -483,7 +493,16 @@ export default function AssetIngestionPage() {
         )}
       </div>
 
-      <Dialog open={uploadDialogOpen} onOpenChange={setUploadDialogOpen}>
+      <Dialog open={uploadDialogOpen} onOpenChange={(open) => {
+        setUploadDialogOpen(open);
+        if (!open) {
+          setUploadFile(null);
+          setUploadPreview(null);
+          setUploadDisplayName("");
+          setUploadPhysicalDimensions("");
+          setSelectedObjectType("");
+        }
+      }}>
         <DialogContent className="max-w-[95vw] sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Upload Photo</DialogTitle>
@@ -523,6 +542,31 @@ export default function AssetIngestionPage() {
                   />
                 </label>
               )}
+            </div>
+
+            <div>
+              <Label htmlFor="uploadDisplayName">Name</Label>
+              <Input
+                id="uploadDisplayName"
+                value={uploadDisplayName}
+                onChange={e => setUploadDisplayName(e.target.value)}
+                placeholder="e.g. Teak Coffee Table"
+                className="mt-1"
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                A friendly name shown instead of the filename
+              </p>
+            </div>
+
+            <div>
+              <Label htmlFor="uploadPhysicalDimensions">Dimensions <span className="text-muted-foreground font-normal">(Optional)</span></Label>
+              <Input
+                id="uploadPhysicalDimensions"
+                value={uploadPhysicalDimensions}
+                onChange={e => setUploadPhysicalDimensions(e.target.value)}
+                placeholder="e.g. 120 × 80 cm"
+                className="mt-1"
+              />
             </div>
 
             <div>
