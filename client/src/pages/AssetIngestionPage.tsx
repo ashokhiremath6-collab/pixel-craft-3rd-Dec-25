@@ -604,13 +604,13 @@ export default function AssetIngestionPage() {
                           if (e.key === "Escape") setEditingDisplayName(null);
                         }}
                       />
-                      <Button size="sm" className="h-8 px-2"
+                      <Button size="sm" className="h-8 px-3"
                         onClick={() => {
                           updateAssetMutation.mutate({ id: selectedAsset.id, displayName: editingDisplayName });
                           setSelectedAsset({ ...selectedAsset, ...(({ displayName: editingDisplayName }) as any) });
                           setEditingDisplayName(null);
                         }}
-                      ><CheckCircle className="w-3.5 h-3.5" /></Button>
+                      >Save</Button>
                       <Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setEditingDisplayName(null)}>
                         <X className="w-3.5 h-3.5" />
                       </Button>
@@ -650,13 +650,13 @@ export default function AssetIngestionPage() {
                           if (e.key === "Escape") setEditingPhysicalDimensions(null);
                         }}
                       />
-                      <Button size="sm" className="h-8 px-2"
+                      <Button size="sm" className="h-8 px-3"
                         onClick={() => {
                           updateAssetMutation.mutate({ id: selectedAsset.id, physicalDimensions: editingPhysicalDimensions });
                           setSelectedAsset({ ...selectedAsset, ...(({ physicalDimensions: editingPhysicalDimensions }) as any) });
                           setEditingPhysicalDimensions(null);
                         }}
-                      ><CheckCircle className="w-3.5 h-3.5" /></Button>
+                      >Save</Button>
                       <Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => setEditingPhysicalDimensions(null)}>
                         <X className="w-3.5 h-3.5" />
                       </Button>
