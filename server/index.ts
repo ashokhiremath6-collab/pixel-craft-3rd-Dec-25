@@ -886,6 +886,20 @@ app.use((req, res, next) => {
     console.warn("[startup] Linen/towel backfill skipped:", err);
   }
 
+  // One-time: raise Adarsh Aluminium's approved quote to match total invoiced (₹30,88,430)
+  // so the invoice-overrun dashboard alert is cleared. The overrun was accepted.
+  try {
+    await db.execute(sql`
+      UPDATE project_vendors
+      SET quotation_value = 3088430.00
+      WHERE id = '9fd8423b-4879-4243-8256-9d565806131f'
+        AND quotation_value < 3088430.00
+    `);
+    console.log("[startup] Adarsh Aluminium quote value updated.");
+  } catch (err) {
+    console.warn("[startup] Adarsh Aluminium quote update skipped:", err);
+  }
+
   const server = await registerRoutes(app);
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
