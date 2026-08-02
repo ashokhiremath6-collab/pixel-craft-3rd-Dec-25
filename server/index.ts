@@ -517,6 +517,13 @@ app.use((req, res, next) => {
     console.error("Failed to add display_name/physical_dimensions to object_assets:", err);
   }
 
+  // Add name column to catalogue_items (migration 0061)
+  try {
+    await db.execute(sql`ALTER TABLE catalogue_items ADD COLUMN IF NOT EXISTS "name" TEXT`);
+  } catch (err) {
+    console.error("Failed to add name to catalogue_items:", err);
+  }
+
   // Create project_chat_reads table — tracks who has opened Chat for each project.
   // Used to enforce "badge clears only after 2+ others have read" rule.
   try {
