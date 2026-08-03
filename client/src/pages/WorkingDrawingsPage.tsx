@@ -1254,9 +1254,9 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
   // ── Grouping ───────────────────────────────────────────────────────────────
 
   const groupedByRoom = useMemo(() => {
-    // Seed every room first so empty rooms always appear
+    // Seed every room first so empty rooms always appear (unless a search is active)
     const roomMap = new Map<string, { label: string; drawings: DrawingRow[] }>(
-      rooms.map((r) => [r.id, { label: r.name, drawings: [] }])
+      searchText ? [] : rooms.map((r) => [r.id, { label: r.name, drawings: [] }])
     );
     const noRoom: DrawingRow[] = [];
     for (const d of allDrawings) {
