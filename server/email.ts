@@ -528,6 +528,8 @@ export async function sendPaymentRequestEmail(opts: {
   vendorName: string;
   amount: number;
   description: string;
+  paymentMethod?: string | null;
+  gpayNumber?: string | null;
   bankName?: string | null;
   accountHolderName?: string | null;
   accountNumber?: string | null;
@@ -538,9 +540,14 @@ export async function sendPaymentRequestEmail(opts: {
   studioName?: string | null;
 }): Promise<void> {
   const amountFormatted = `₹${opts.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const hasBankDetails = opts.bankName || opts.accountNumber || opts.ifscCode;
+  const isGpay = opts.paymentMethod === 'gpay' || opts.paymentMethod === 'upi';
+  const hasBankDetails = !isGpay && (opts.bankName || opts.accountNumber || opts.ifscCode);
 
-  const bankBlock = hasBankDetails ? `
+  const bankBlock = isGpay && opts.gpayNumber ? `
+    <div style="background:#f5f5f7;border-radius:10px;padding:16px 20px;margin:16px 0;">
+      <p style="font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:.5px;margin:0 0 10px;">GPay / UPI</p>
+      <p style="margin:0;font-size:14px;color:#1d1d1f;"><strong>GPay / UPI Number:</strong> ${opts.gpayNumber}</p>
+    </div>` : hasBankDetails ? `
     <div style="background:#f5f5f7;border-radius:10px;padding:16px 20px;margin:16px 0;">
       <p style="font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:.5px;margin:0 0 10px;">Bank Details</p>
       ${opts.accountHolderName ? `<p style="margin:0 0 5px;font-size:14px;color:#1d1d1f;"><strong>Account Holder:</strong> ${opts.accountHolderName}</p>` : ""}
@@ -550,7 +557,9 @@ export async function sendPaymentRequestEmail(opts: {
       ${opts.branch ? `<p style="margin:0;font-size:14px;color:#1d1d1f;"><strong>Branch:</strong> ${opts.branch}</p>` : ""}
     </div>` : "";
 
-  const bankTextBlock = hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
+  const bankTextBlock = isGpay && opts.gpayNumber
+    ? `\nGPay / UPI Number: ${opts.gpayNumber}\n`
+    : hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
 
   const studioLabel = opts.studioName || "Pixelcraft Designs";
   const subject = `Payment request raised — ${amountFormatted} to ${opts.vendorName}`;
@@ -607,6 +616,8 @@ export async function sendPaymentRequestClientEmail(opts: {
   vendorName: string;
   amount: number;
   description: string;
+  paymentMethod?: string | null;
+  gpayNumber?: string | null;
   bankName?: string | null;
   accountHolderName?: string | null;
   accountNumber?: string | null;
@@ -617,9 +628,14 @@ export async function sendPaymentRequestClientEmail(opts: {
   studioName?: string | null;
 }): Promise<void> {
   const amountFormatted = `₹${opts.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const hasBankDetails = opts.bankName || opts.accountNumber || opts.ifscCode;
+  const isGpay = opts.paymentMethod === 'gpay' || opts.paymentMethod === 'upi';
+  const hasBankDetails = !isGpay && (opts.bankName || opts.accountNumber || opts.ifscCode);
 
-  const bankBlock = hasBankDetails ? `
+  const bankBlock = isGpay && opts.gpayNumber ? `
+    <div style="background:#f5f5f7;border-radius:10px;padding:16px 20px;margin:16px 0;">
+      <p style="font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:.5px;margin:0 0 10px;">GPay / UPI</p>
+      <p style="margin:0;font-size:14px;color:#1d1d1f;"><strong>GPay / UPI Number:</strong> ${opts.gpayNumber}</p>
+    </div>` : hasBankDetails ? `
     <div style="background:#f5f5f7;border-radius:10px;padding:16px 20px;margin:16px 0;">
       <p style="font-size:13px;font-weight:600;color:#6e6e73;text-transform:uppercase;letter-spacing:.5px;margin:0 0 10px;">Bank Details</p>
       ${opts.accountHolderName ? `<p style="margin:0 0 5px;font-size:14px;color:#1d1d1f;"><strong>Account Holder:</strong> ${opts.accountHolderName}</p>` : ""}
@@ -629,7 +645,9 @@ export async function sendPaymentRequestClientEmail(opts: {
       ${opts.branch ? `<p style="margin:0;font-size:14px;color:#1d1d1f;"><strong>Branch:</strong> ${opts.branch}</p>` : ""}
     </div>` : "";
 
-  const bankTextBlock = hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
+  const bankTextBlock = isGpay && opts.gpayNumber
+    ? `\nGPay / UPI Number: ${opts.gpayNumber}\n`
+    : hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
 
   const studioLabel = opts.studioName || "Your Designer";
   const subject = `Payment request from ${studioLabel} — ${amountFormatted}`;
