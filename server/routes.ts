@@ -15743,7 +15743,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const { token } = req.params;
       const parsed = parseBody(z.object({
-        clientUtr: z.string().trim().min(1, "UTR / reference is required"),
+        clientUtr: z.string().trim().optional().default(""),
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const { clientUtr } = parsed.data;
@@ -15753,10 +15753,20 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [pr] = await db.select().from(paymentRequests)
         .where(eq(paymentRequests.clientToken, token)).limit(1);
       if (!pr) return res.status(404).json({ error: "Payment request not found" });
-      if (pr.status === "confirmed") return res.status(409).json({ error: "Already confirmed" });
+      if (pr.status === "confirmed" || pr.status === "client_paid") {
+        return res.status(409).json({ error: "Already confirmed" });
+      }
+      if (pr.status !== "pending" && pr.status !== "acknowledged") {
+        return res.status(409).json({ error: "This payment request is no longer active" });
+      }
+      // UTR is optional only for GPay/UPI requests; bank transfers still require it
+      const isGpayRequest = (pr.paymentMethod === "gpay" || pr.paymentMethod === "upi");
+      if (!clientUtr.trim() && !isGpayRequest) {
+        return res.status(400).json({ error: "UTR / reference is required" });
+      }
 
       const [updated] = await db.update(paymentRequests)
-        .set({ status: "client_paid", clientUtr: clientUtr.trim(), clientPaidAt: new Date() })
+        .set({ status: "client_paid", clientUtr: clientUtr.trim() || null, clientPaidAt: new Date() })
         .where(eq(paymentRequests.clientToken, token))
         .returning();
 

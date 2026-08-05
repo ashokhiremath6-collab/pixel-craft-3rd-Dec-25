@@ -62,6 +62,7 @@ export default function PaymentRequestPublicPage() {
     : "";
 
   const alreadyPaid = pr?.status === "client_paid" || pr?.status === "confirmed";
+  const isGpay = pr?.paymentMethod === "gpay" && !!pr?.gpayNumber;
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] flex items-center justify-center p-4">
@@ -131,7 +132,8 @@ export default function PaymentRequestPublicPage() {
                       <p>1. Open <strong>Google Pay</strong> on your phone</p>
                       <p>2. Tap <strong>New payment → Pay phone number</strong></p>
                       <p>3. Enter <strong>{pr.gpayNumber}</strong> and pay <strong>₹{Number(pr.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></p>
-                      <p>4. After payment, copy the <strong>UPI Transaction ID</strong> shown on the success screen and enter it below</p>
+                      <p>4. After payment, take a <strong>screenshot</strong> of the success screen and send it to your designer (WhatsApp works great)</p>
+                      <p>5. Then tap <strong>I've Made the Payment</strong> below</p>
                     </div>
                   </div>
                 )}
@@ -176,16 +178,24 @@ export default function PaymentRequestPublicPage() {
                   </div>
                 ) : (
                   <div className="space-y-3 pt-2 border-t border-[#e5e5ea]">
-                    <p className="text-sm text-[#3d3d3d]">
-                      After transferring the amount, enter your UTR / transaction reference below so your designer can verify the payment.
-                    </p>
+                    {isGpay ? (
+                      <p className="text-sm text-[#3d3d3d]">
+                        After paying, send a screenshot of the payment to your designer, then tap the button below. The transaction ID is optional.
+                      </p>
+                    ) : (
+                      <p className="text-sm text-[#3d3d3d]">
+                        After transferring the amount, enter your UTR / transaction reference below so your designer can verify the payment.
+                      </p>
+                    )}
                     <div className="space-y-1.5">
-                      <Label htmlFor="utr" className="text-sm font-medium">UTR / Transaction Reference</Label>
+                      <Label htmlFor="utr" className="text-sm font-medium">
+                        {isGpay ? "UPI Transaction ID (optional)" : "UTR / Transaction Reference"}
+                      </Label>
                       <Input
                         id="utr"
                         value={utr}
                         onChange={e => setUtr(e.target.value)}
-                        placeholder="e.g. HDFC0123456789"
+                        placeholder={isGpay ? "Optional — skip if you've sent a screenshot" : "e.g. HDFC0123456789"}
                       />
                     </div>
                     {confirmMutation.error && (
@@ -193,7 +203,7 @@ export default function PaymentRequestPublicPage() {
                     )}
                     <Button
                       className="w-full"
-                      disabled={!utr.trim() || confirmMutation.isPending}
+                      disabled={(!isGpay && !utr.trim()) || confirmMutation.isPending}
                       onClick={() => confirmMutation.mutate()}
                     >
                       {confirmMutation.isPending ? "Confirming…" : "I've Made the Payment"}
@@ -209,7 +219,9 @@ export default function PaymentRequestPublicPage() {
               <CheckCircle2 className="h-12 w-12 text-green-500 mx-auto" />
               <p className="text-xl font-semibold text-[#1d1d1f]">Payment confirmed!</p>
               <p className="text-sm text-[#6e6e73]">
-                Your designer has been notified. UTR <strong>{utr}</strong> has been recorded.
+                {utr.trim()
+                  ? <>Your designer has been notified. UTR <strong>{utr}</strong> has been recorded.</>
+                  : <>Your designer has been notified. Please make sure you've sent them the payment screenshot.</>}
               </p>
             </div>
           )}

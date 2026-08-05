@@ -1768,8 +1768,8 @@ export default function AccountsPage() {
             projects={projects}
             confirmedRequestRefs={new Set(
               paymentRequestsList
-                .filter(pr => pr.projectId === selectedProjectId && pr.status === 'confirmed' && pr.clientUtr)
-                .map(pr => pr.clientUtr as string)
+                .filter(pr => pr.projectId === selectedProjectId && pr.status === 'confirmed')
+                .map(pr => pr.clientUtr || `PR-${pr.id.substring(0, 8).toUpperCase()}`)
             )}
           />
         </TabsContent>
