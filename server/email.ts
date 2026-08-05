@@ -600,7 +600,7 @@ export async function sendPaymentRequestEmail(opts: {
               Confirm Payment Made
             </a>
             <p style="color:#6e6e73;font-size:13px;margin:20px 0 0;">
-              This is a record of a payment request created in ${studioLabel}.
+              This is a record of a payment request created in ${studioLabel} on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST.
             </p>
           </div>
         </div>
@@ -687,7 +687,7 @@ export async function sendPaymentRequestClientEmail(opts: {
             View &amp; Confirm Payment
           </a>
           <p style="color:#6e6e73;font-size:13px;margin:20px 0 0;">
-            If you have any questions, please contact your designer directly.
+            Request raised on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST. If you have any questions, please contact your designer directly.
           </p>
         </div>
       </div>
