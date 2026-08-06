@@ -547,6 +547,7 @@ export default function AccountsPage() {
       paymentForm.reset();
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
     },
     onError: (error) => {
       toast({

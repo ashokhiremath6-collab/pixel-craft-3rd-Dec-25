@@ -8721,6 +8721,9 @@ If you cannot find any total amount at all, respond with:
 
       // Resolve orgId: prefer vendor's own orgId so the payment is correctly scoped
       const vendor = await storage.getVendor(vendorId);
+      if (vendor?.orgId && sessionOrgId && vendor.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Vendor not found" });
+      }
       const paymentOrgId = vendor?.orgId || sessionOrgId;
 
       const paymentData = insertVendorPaymentSchema.parse({
@@ -8729,6 +8732,51 @@ If you cannot find any total amount at all, respond with:
         createdBy: userId,
         orgId: paymentOrgId,
       });
+
+      // Resolve a matching open payment request so recording a ledger payment
+      // also closes the request (no separate "Mark as Paid" step needed).
+      let matchedRequest: any = null;
+      try {
+        const { eq, and, inArray } = await import("drizzle-orm");
+        const explicitId = typeof req.body?.paymentRequestId === "string" ? req.body.paymentRequestId : null;
+        if (explicitId) {
+          const [pr] = await db.select().from(paymentRequests)
+            .where(and(
+              eq(paymentRequests.id, explicitId),
+              eq(paymentRequests.vendorId, vendorId),
+              eq(paymentRequests.orgId, paymentOrgId),
+            )).limit(1);
+          if (pr && pr.status !== "confirmed") matchedRequest = pr;
+        } else {
+          // Auto-match: exactly one open request for this vendor with the same amount
+          // (and same project when both sides specify one).
+          const open = await db.select().from(paymentRequests)
+            .where(and(
+              eq(paymentRequests.vendorId, vendorId),
+              eq(paymentRequests.orgId, paymentOrgId),
+              inArray(paymentRequests.status, ["pending", "acknowledged", "client_paid"]),
+            ));
+          const candidates = open.filter(pr =>
+            Number(pr.amount) === Number(paymentData.amount) &&
+            (!paymentData.projectId || !pr.projectId || pr.projectId === paymentData.projectId)
+          );
+          if (candidates.length === 1) matchedRequest = candidates[0];
+        }
+        // Canonicalize the reference so the ledgerAdded EXISTS check always matches:
+        // a linked payment must carry the request's UTR (or PR- fallback) as reference.
+        if (matchedRequest) {
+          const canonicalRef = matchedRequest.clientUtr
+            || paymentData.paymentReference
+            || `PR-${matchedRequest.id.substring(0, 8).toUpperCase()}`;
+          if (paymentData.paymentReference && paymentData.paymentReference !== canonicalRef) {
+            paymentData.notes = [paymentData.notes, `Entered reference: ${paymentData.paymentReference}`]
+              .filter(Boolean).join(" | ");
+          }
+          paymentData.paymentReference = canonicalRef;
+        }
+      } catch (matchErr) {
+        console.error("Vendor payment → payment request match error:", matchErr);
+      }
 
       // Dedup guard: reject if same vendor + same reference already exists
       if (paymentData.paymentReference) {
@@ -8742,7 +8790,42 @@ If you cannot find any total amount at all, respond with:
         }
       }
 
-      const payment = await storage.createVendorPayment(paymentData);
+      // Atomically create the ledger payment and close the matched request:
+      // if the request was concurrently confirmed elsewhere, abort with 409
+      // instead of creating a second ledger entry.
+      const { vendorPayments: vpTable } = await import("@shared/schema");
+      const { eq: eqTx, and: andTx, inArray: inTx } = await import("drizzle-orm");
+      let payment: any;
+      try {
+        payment = await db.transaction(async (tx) => {
+          if (matchedRequest) {
+            const [claimed] = await tx.update(paymentRequests)
+              .set({
+                status: "confirmed",
+                confirmedAt: new Date(),
+                confirmedBy: userId,
+                clientPaidAt: matchedRequest.clientPaidAt || (paymentData.paymentDate ? new Date(paymentData.paymentDate) : new Date()),
+                ...(matchedRequest.clientUtr ? {} : (paymentData.paymentReference ? { clientUtr: paymentData.paymentReference } : {})),
+              })
+              .where(andTx(
+                eqTx(paymentRequests.id, matchedRequest.id),
+                eqTx(paymentRequests.orgId, paymentOrgId),
+                inTx(paymentRequests.status, ["pending", "acknowledged", "client_paid"]),
+              ))
+              .returning();
+            if (!claimed) {
+              throw Object.assign(new Error("PAYMENT_REQUEST_ALREADY_CONFIRMED"), { code: "PR_CONFLICT" });
+            }
+          }
+          const [created] = await tx.insert(vpTable).values(paymentData).returning();
+          return created;
+        });
+      } catch (txErr: any) {
+        if (txErr?.code === "PR_CONFLICT") {
+          return res.status(409).json({ error: "This payment request was already confirmed. Refresh and check the ledger before recording again." });
+        }
+        throw txErr;
+      }
 
       // Log activity
       const user = await storage.getUser(userId);
