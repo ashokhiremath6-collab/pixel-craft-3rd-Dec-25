@@ -1,0 +1,9 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "MyApWhulvTMpA5XGxxfhv"
+uri = "file://docs/PixelCraft_User_Guide.docx"
+type = "word_document"
+title = "PixelCraft Designer — Introduction & User Guide"
+description = "Forwardable Word document: app introduction plus a detailed, section-by-section user guide for potential users."
