@@ -694,6 +694,10 @@ If the instruction specifies real-world dimensions for any item (e.g. "a 120 × 
 3. Preserve the item's exact width-to-height aspect ratio from its stated dimensions (e.g. 120 × 80 cm = 3:2 landscape). NEVER stretch, squash, or distort it to fill an available space.
 4. If the stated size differs from the object it replaces, render the STATED size — do not simply reuse the old object's size.
 5. For wall art: hang it with its centre approximately 145–155 cm from the floor unless the instruction says otherwise.
+6. WALL/ROOM DIMENSIONS GIVEN — DO THE MATHS: If the instruction also states the wall or room dimensions (e.g. "the wall is 8.5 feet high and 20 feet wide"), you MUST compute the item's size as exact fractions of that wall and render those fractions:
+   - Example: a 78" wide painting on a 20 ft (240") wide wall = the painting spans 78/240 ≈ ONE THIRD of the wall's width.
+   - Example: a 55" high painting on an 8.5 ft (102") high wall = the painting spans 55/102 ≈ JUST OVER HALF the floor-to-ceiling height.
+   - State-of-the-art renders get these fractions right. Undersizing the item (e.g. rendering it at 70% of the computed fraction) is WRONG. Render the full computed fraction of the visible wall, adjusted for perspective.
 
 ═══════════════════════════════════════════════════════
 QUALITY STANDARD
