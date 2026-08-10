@@ -3112,6 +3112,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     limits: {
       fileSize: 50 * 1024 * 1024, // 50MB limit for AI renders
       files: 6, // 1 main image + 5 reference photos
+      fieldSize: 30 * 1024 * 1024, // referenceItems JSON can carry base64 image data for saved assets
     },
     fileFilter: (req, file, cb) => {
       const allowedTypes = [
