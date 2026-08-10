@@ -5,5 +5,19 @@ generated = []
 id = "MyApWhulvTMpA5XGxxfhv"
 uri = "file://docs/PixelCraft_User_Guide.docx"
 type = "word_document"
-title = "PixelCraft Designer — Introduction & User Guide"
-description = "Forwardable Word document: app introduction plus a detailed, section-by-section user guide for potential users."
+title = "PixelCraft Designer — Introduction & User Guide (updated)"
+description = "Updated guide with a note on minutes of meetings in the Team Communication section."
+
+[[outputs]]
+id = "DjGi4TinLD4bxBVw1X7Rd"
+uri = "file://docs/PixelCraft_Designer_Introduction.docx"
+type = "word_document"
+title = "PixelCraft Designer — Introduction & User Guide (full colour)"
+description = "Colourful introduction and user guide document, including the minutes-of-meetings note."
+
+[[outputs]]
+id = "lBZQV2mtgMHEbqAuPdT5p"
+uri = "file://docs/PixelCraft_Designer_Introduction.pdf"
+type = "pdf"
+title = "PixelCraft Designer — Introduction & User Guide (full colour)"
+description = "PDF version — opens right in the panel so you can see all the colours, and can be downloaded from there. The Word (.docx) version is also available if you want to edit it."

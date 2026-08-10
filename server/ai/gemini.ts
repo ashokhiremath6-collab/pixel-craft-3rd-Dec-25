@@ -636,6 +636,7 @@ export async function generateInteriorRender(
       referenceInstructions += '- Every wall, floor, ceiling, window, door, and piece of furniture NOT mentioned = leave completely unchanged\n';
       referenceInstructions += '- Maintain consistent lighting and perspective with the rest of the room\n';
       referenceInstructions += '- SCOPE RULE: If uncertain whether something should change, leave it exactly as it is in the input\n';
+      referenceInstructions += '- DIMENSIONS RULE: If real-world dimensions are given for an item (e.g. "120 × 80 cm"), render it at that true size relative to the room. Calibrate scale using known references in the scene: standard door ≈ 200 cm tall, ceiling ≈ 240–300 cm, sofa seat ≈ 45 cm high, dining table ≈ 75 cm high. Preserve the item\'s exact width-to-height aspect ratio — never stretch or squash it to fill a space.\n';
     }
 
     let prompt: string;
@@ -683,6 +684,16 @@ SCOPE LOCK — DO NOT TOUCH ANYTHING ELSE
 - If the instruction targets a specific area or item, all other areas and items are frozen
 
 INTERPRETATION RULE: When the instruction is ambiguous, apply the narrowest reasonable interpretation — do less rather than more.
+
+═══════════════════════════════════════════════════════
+DIMENSIONS & SCALE — WHEN MEASUREMENTS ARE GIVEN
+═══════════════════════════════════════════════════════
+If the instruction specifies real-world dimensions for any item (e.g. "a 120 × 80 cm painting", "a 90 inch wide sofa"), you MUST render it at that true physical size relative to the room:
+1. First calibrate the scene's scale from known real-world references visible in the input: a standard interior door ≈ 200 cm tall × 80–90 cm wide, ceiling height ≈ 240–300 cm, sofa seat height ≈ 45 cm, dining table ≈ 75 cm high, kitchen counter ≈ 90 cm high, wall switch plates ≈ 135 cm from floor.
+2. Then size the item so its stated measurements are proportionally correct against those references, accounting for perspective (items further from camera appear smaller).
+3. Preserve the item's exact width-to-height aspect ratio from its stated dimensions (e.g. 120 × 80 cm = 3:2 landscape). NEVER stretch, squash, or distort it to fill an available space.
+4. If the stated size differs from the object it replaces, render the STATED size — do not simply reuse the old object's size.
+5. For wall art: hang it with its centre approximately 145–155 cm from the floor unless the instruction says otherwise.
 
 ═══════════════════════════════════════════════════════
 QUALITY STANDARD

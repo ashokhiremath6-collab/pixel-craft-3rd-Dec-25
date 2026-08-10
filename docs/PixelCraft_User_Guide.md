@@ -151,6 +151,12 @@ Vendors you invite to quote get their own portal:
 - **Project Chat**: a chat thread per project, with unread indicators — decisions stay attached to the project instead of getting lost in WhatsApp.
 - **Email notifications**: invitations, payment requests, and project updates go out automatically (with unsubscribe control).
 
+### A note on minutes of meetings
+Make PixelCraft the home for your meeting records:
+- After every client or site meeting, post the **minutes of the meeting in the Project Chat** — decisions, action points, and who owns them. They stay timestamped and attached to the project, visible to the whole team.
+- If minutes are prepared as a document (Word/PDF), upload the file to the **Project Brief** section so it sits alongside the client's requirements and reference files.
+- When a meeting changes the schedule, record it where it counts: update the task dates in the **Gantt chart** and log a **deadline extension with the reason** — the minutes explain the decision, the schedule reflects it.
+
 ---
 
 ## 13. Settings & Administration
