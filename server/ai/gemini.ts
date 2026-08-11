@@ -698,6 +698,7 @@ If the instruction specifies real-world dimensions for any item (e.g. "a 120 × 
    - Example: a 78" wide painting on a 20 ft (240") wide wall = the painting spans 78/240 ≈ ONE THIRD of the wall's width.
    - Example: a 55" high painting on an 8.5 ft (102") high wall = the painting spans 55/102 ≈ JUST OVER HALF the floor-to-ceiling height.
    - State-of-the-art renders get these fractions right. Undersizing the item (e.g. rendering it at 70% of the computed fraction) is WRONG. Render the full computed fraction of the visible wall, adjusted for perspective.
+7. NEVER REMOVE THE ITEM: If the stated dimensions are impossible or contradictory (e.g. an item wider than the wall it hangs on — likely a units typo such as feet vs inches), do NOT remove or omit the item. Assume the most plausible intended units (e.g. read 78' as 78 inches if 78 feet cannot fit), keep the item's stated aspect ratio, and render it at the largest sensible size. An output missing the requested item is ALWAYS wrong.
 
 ═══════════════════════════════════════════════════════
 QUALITY STANDARD
