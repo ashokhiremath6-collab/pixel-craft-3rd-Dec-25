@@ -15844,7 +15844,11 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(409).json({ error: "This payment request is no longer active" });
       }
       // UTR is optional only for GPay/UPI requests; bank transfers still require it
-      const isGpayRequest = (pr.paymentMethod === "gpay" || pr.paymentMethod === "upi");
+      // Payment method lives on the vendor record, not the payment request
+      const { vendors } = await import("@shared/schema");
+      const [prVendor] = await db.select({ paymentMethod: vendors.paymentMethod })
+        .from(vendors).where(eq(vendors.id, pr.vendorId)).limit(1);
+      const isGpayRequest = (prVendor?.paymentMethod === "gpay" || prVendor?.paymentMethod === "upi");
       if (!clientUtr.trim() && !isGpayRequest) {
         return res.status(400).json({ error: "UTR / reference is required" });
       }
@@ -16019,6 +16023,8 @@ Return your response in the following JSON format only (no markdown, no code blo
             SELECT 1 FROM vendor_payments vp
             WHERE vp.vendor_id = ${paymentRequests.vendorId}
               AND vp.payment_reference = COALESCE(${paymentRequests.clientUtr}, 'PR-' || UPPER(SUBSTRING(${paymentRequests.id}::text, 1, 8)))
+              AND vp.amount = ${paymentRequests.amount}
+              AND vp.created_at >= ${paymentRequests.requestedAt}
           )`,
         })
         .from(paymentRequests)
