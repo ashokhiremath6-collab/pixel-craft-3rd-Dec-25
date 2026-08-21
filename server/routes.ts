@@ -2529,7 +2529,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!target) {
         // Check for a pending invitation so we can give a clearer message
         const invitations = await storage.getInvitationsByOrg(orgId);
-        const hasPending = invitations.some((inv: any) => inv.email?.toLowerCase() === email.toLowerCase() && inv.status === 'pending');
+        const hasPending = invitations.some((inv: any) =>
+          inv.email?.toLowerCase() === email.toLowerCase() &&
+          !inv.acceptedAt &&
+          new Date(inv.expiresAt) > new Date()
+        );
         if (hasPending) {
           return res.status(404).json({ error: `${email} has been invited but hasn't accepted yet. Ask them to accept the invitation email first, then add them to the project.` });
         }
