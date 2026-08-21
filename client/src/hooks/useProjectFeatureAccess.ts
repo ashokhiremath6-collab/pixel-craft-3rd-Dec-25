@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import type { ProjectFeatureKey } from "@shared/projectFeatures";
-import { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } from "@shared/projectFeatures";
+import { ALL_PROJECT_FEATURES } from "@shared/projectFeatures";
 
 interface FeatureAccessResponse {
   role: string;
@@ -18,11 +18,11 @@ interface FeatureAccessResponse {
  * - `canAccess(key)`   — convenience predicate
  *
  * Admin users always receive full access without hitting the server.
- * If the API fails we fall back to the role-based defaults so the UI
- * degrades gracefully (server authorization remains authoritative).
+ * If the API fails, access fails closed so the UI never implies broader access
+ * than the saved server-side selections.
  *
- * `previewRole` can be passed to apply role-based defaults when an
- * elevated user is previewing the app as a different role.
+ * `previewRole` indicates that the server is applying a selected team member's
+ * exact read-only access context for the current admin session.
  */
 export function useProjectFeatureAccess(previewRole?: string) {
   const { user } = useAuth();
@@ -39,8 +39,9 @@ export function useProjectFeatureAccess(previewRole?: string) {
     isError,
   } = useQuery<FeatureAccessResponse>({
     queryKey: ["/api/project-feature-access/me"],
-    // Only fetch when the user is loaded and not admin (admin always gets everything).
-    enabled: !!user && !isAdmin,
+    // In access preview, the server resolves this endpoint as the selected
+    // team member, so the saved per-project selections remain authoritative.
+    enabled: !!user && (!isAdmin || !!previewRole),
     staleTime: 2 * 60 * 1000, // 2-minute cache
     retry: false,
   });
@@ -54,25 +55,23 @@ export function useProjectFeatureAccess(previewRole?: string) {
     };
   }
 
-  // While loading or on error, fall back to role-based defaults.
-  const fallbackFeatures = defaultProjectFeaturesForRole(effectiveRole);
-
   if (isLoading || !user) {
     return {
       loading: true,
-      allowedFeatures: fallbackFeatures,
+      allowedFeatures: [] as ProjectFeatureKey[],
       projectFeatures: {} as Record<string, ProjectFeatureKey[]>,
-      canAccess: (feature: ProjectFeatureKey) => fallbackFeatures.includes(feature),
+      canAccess: (_feature: ProjectFeatureKey) => false,
     };
   }
 
   if (isError || !data) {
-    // Graceful degradation: use role defaults
+    // Fail closed when access cannot be loaded. Server authorization remains
+    // authoritative, and the UI must not imply broader role-default access.
     return {
       loading: false,
-      allowedFeatures: fallbackFeatures,
+      allowedFeatures: [] as ProjectFeatureKey[],
       projectFeatures: {} as Record<string, ProjectFeatureKey[]>,
-      canAccess: (feature: ProjectFeatureKey) => fallbackFeatures.includes(feature),
+      canAccess: (_feature: ProjectFeatureKey) => false,
     };
   }
 

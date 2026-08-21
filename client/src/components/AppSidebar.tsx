@@ -107,7 +107,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
   const orgId = (user as any)?.orgId as string | undefined;
   const userId = (user as any)?.id as string | undefined;
 
-  // Feature access — uses preview role for graceful degradation during PM preview
+  // Feature access — preview requests are resolved by the server as the selected member.
   const { canAccess } = useProjectFeatureAccess(previewRole);
 
   // Poll unread message count every 60 seconds (server computes from DB read receipts)

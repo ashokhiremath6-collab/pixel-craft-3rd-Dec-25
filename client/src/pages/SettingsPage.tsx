@@ -64,7 +64,7 @@ interface Invitation {
 
 const inviteSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
-  role: z.enum(["admin", "designer", "project_manager", "client", "vendor"]),
+  role: z.enum(["admin", "designer", "project_manager", "client"]),
   linkedVendorId: z.string().optional(),
 });
 type InviteValues = z.infer<typeof inviteSchema>;
@@ -246,6 +246,24 @@ export default function SettingsPage() {
     },
     onError: (error: Error) => {
       toast({ title: "Failed to update feature access", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const startAccessPreviewMutation = useMutation({
+    mutationFn: async (userId: string) => {
+      const response = await apiRequest("POST", "/api/access-preview/start", { userId });
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.clear();
+      window.location.assign("/");
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Could not start access preview",
+        description: error.message || "Failed to preview this team member's access.",
+        variant: "destructive",
+      });
     },
   });
 
@@ -1085,7 +1103,6 @@ export default function SettingsPage() {
                               <SelectItem value="designer">Designer</SelectItem>
                               <SelectItem value="project_manager">Project Manager</SelectItem>
                               <SelectItem value="client">Client</SelectItem>
-                              <SelectItem value="vendor">Vendor</SelectItem>
                             </SelectContent>
                           </Select>
                           <Button
@@ -1115,6 +1132,20 @@ export default function SettingsPage() {
                         >
                           Change Role
                         </Button>
+                      )}
+                      {user.id !== currentUser?.id && !isEditing && (
+                        ['designer', 'project_manager'].includes(user.role ?? '') && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => startAccessPreviewMutation.mutate(user.id)}
+                            disabled={startAccessPreviewMutation.isPending}
+                            title="Preview this person's saved project and feature access"
+                          >
+                            <Eye className="h-3.5 w-3.5 mr-1.5" />
+                            Preview Access
+                          </Button>
+                        )
                       )}
                       {user.id !== currentUser?.id && !isEditing && (
                         <Button
@@ -1222,7 +1253,6 @@ export default function SettingsPage() {
                               <SelectItem value="designer">Designer</SelectItem>
                               <SelectItem value="project_manager">Project Manager</SelectItem>
                               <SelectItem value="client">Client</SelectItem>
-                              <SelectItem value="vendor">Vendor</SelectItem>
                             </SelectContent>
                           </Select>
                           <Button

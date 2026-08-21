@@ -18,7 +18,6 @@ import type { Request, Response, NextFunction } from "express";
 import { storage } from "./storage";
 import {
   ALL_PROJECT_FEATURES,
-  defaultProjectFeaturesForRole,
   type ProjectFeatureKey,
 } from "@shared/projectFeatures";
 
@@ -94,8 +93,8 @@ export async function getEffectiveFeatureContext(req: Request): Promise<Effectiv
       // Explicit row wins — even an empty list explicitly revokes all features.
       projectFeatures.set(project.id, explicitMap.get(project.id)!);
     } else {
-      // No explicit row: use role defaults.
-      projectFeatures.set(project.id, defaultProjectFeaturesForRole(role));
+      // No saved checklist means no project-feature access.
+      projectFeatures.set(project.id, []);
     }
   }
 
@@ -260,8 +259,7 @@ export async function checkFeatureOnAnyProject(
  *
  * Guarantees:
  *  - Admins: role + full feature list + empty projectFeatures (all projects accessible).
- *  - Staff with no assignment rows: role defaults returned as allowedFeatures union;
- *    projectFeatures maps accessible project IDs to defaults.
+ *  - Staff with no saved feature row: no project-feature access is granted.
  *  - Staff with explicit rows: explicit overrides applied; inaccessible rows are dropped.
  *  - Clients / vendors: empty feature lists (no staff features).
  */

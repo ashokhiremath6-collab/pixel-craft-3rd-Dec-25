@@ -26,7 +26,6 @@ const CLIENT_ROLES = [
   { value: "client", label: "Client" },
   { value: "architect", label: "Architect" },
   { value: "manager", label: "Project Manager" },
-  { value: "contractor", label: "Contractor" },
   { value: "family", label: "Family Member" },
   { value: "consultant", label: "Consultant" },
   { value: "other", label: "Other" },
@@ -405,7 +404,7 @@ export default function ClientAccessPage() {
             <div>
               <p className="font-medium">Role-Based Organization</p>
               <p className="text-sm text-muted-foreground">
-                Track who's who on your project - easily identify architects, family members, contractors, and other stakeholders at a glance.
+                Track who's who on your project - easily identify architects, family members, and other stakeholders at a glance.
               </p>
             </div>
           </div>

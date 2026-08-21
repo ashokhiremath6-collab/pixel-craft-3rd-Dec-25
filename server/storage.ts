@@ -917,8 +917,16 @@ export class MemStorage implements IStorage {
 
   // Role-based access helpers (MemStorage - simplified)
   async getProjectsForUser(userId: string, role: string, _orgId?: string | null): Promise<Project[]> {
-    if (role === 'admin' || role === 'designer') {
+    if (role === 'admin') {
       return Array.from(this.projects.values());
+    }
+    if (role === 'designer' || role === 'project_manager') {
+      const assignedProjectIds = new Set(
+        Array.from(this.userProjectAssignments.values())
+          .filter(assignment => assignment.userId === userId)
+          .map(assignment => assignment.projectId)
+      );
+      return Array.from(this.projects.values()).filter(project => assignedProjectIds.has(project.id));
     }
     // For clients, filter by clientEmail matching user's email
     const user = await this.getUser(userId);
@@ -2375,20 +2383,9 @@ export class DBStorage implements IStorage {
       return await orgProjects();
     }
 
-    // Designers: if they have any explicit project assignments, show ONLY those projects.
-    // This allows the admin to scope a designer to specific projects (e.g. Shamrock-only).
-    // If a designer has no assignments at all, fall back to showing all unrestricted projects
-    // (preserves existing behaviour for designers who haven't been assigned to anything yet).
-    if (role === 'designer') {
-      const allProjects = await orgProjects();
-      if (assignedProjectIds.size > 0) {
-        return allProjects.filter(p => assignedProjectIds.has(p.id));
-      }
-      return allProjects.filter(p => !p.isRestricted);
-    }
-    
-    // Project managers can only access assigned projects (restricted or not)
-    if (role === 'project_manager') {
+    // Designers and Project Managers only see projects explicitly assigned
+    // during onboarding or later access configuration.
+    if (role === 'designer' || role === 'project_manager') {
       if (assignedProjectIds.size === 0) return [];
       const orgWhere = orgId
         ? and(eq(projects.orgId, orgId), inArray(projects.id, Array.from(assignedProjectIds)))

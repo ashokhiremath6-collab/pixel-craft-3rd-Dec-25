@@ -177,6 +177,59 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
+  // Exact-access preview: an admin may temporarily view GET responses through
+  // one Designer or Project Manager's saved role, project assignments, and
+  // feature selections. The authenticated admin identity remains intact for
+  // /api/auth/user and the preview control endpoints.
+  app.use(async (req, res, next) => {
+    const sessionState = req.session as Record<string, unknown>;
+    const previewUserId = sessionState.accessPreviewUserId as string | undefined;
+    if (
+      !previewUserId ||
+      !req.user ||
+      req.path === "/api/auth/user" ||
+      req.path.startsWith("/api/access-preview")
+    ) {
+      return next();
+    }
+
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      return res.status(403).json({ error: "Access preview is read-only. Exit preview to make changes." });
+    }
+
+    try {
+      const adminUser = req.user as any;
+      const orgId = adminUser.orgId as string | null;
+      const adminRole = orgId
+        ? await storage.getUserRoleForOrg(adminUser.id, orgId)
+        : await storage.getUserRole(adminUser.id);
+      if (!orgId || adminRole?.role !== "admin" || adminRole.isActive === false) {
+        delete sessionState.accessPreviewUserId;
+        return next();
+      }
+
+      const targetRole = await storage.getUserRoleForOrg(previewUserId, orgId);
+      const targetUser = await storage.getUser(previewUserId);
+      if (
+        !targetUser ||
+        !targetRole ||
+        targetRole.isActive === false ||
+        !["designer", "project_manager"].includes(targetRole.role)
+      ) {
+        delete sessionState.accessPreviewUserId;
+        return res.status(409).json({ error: "The selected access preview is no longer available." });
+      }
+
+      (req as any).accessPreviewAdminId = adminUser.id;
+      req.user = { ...targetUser, orgId } as any;
+      (req as any).orgId = orgId;
+      return next();
+    } catch (error) {
+      console.error("Access preview middleware error:", error);
+      return res.status(500).json({ error: "Failed to apply access preview." });
+    }
+  });
+
   // Impersonation read-only guard — when a super-admin is acting as another user
   // via session.impersonatingUserId, block all mutating HTTP methods except for
   // the dedicated exit endpoint so the impersonated session stays read-only.
@@ -505,24 +558,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Active-workspace role — authorization for file access.
           const role = await getActiveRequestRole(req);
           
-          if (role === 'designer' || role === 'admin') {
-            // Designer or admin can access all files
-          } else if (role === 'client') {
-            // Check if client has access to this project (role-based access)
-            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req as any).orgId ?? (req.user as any).orgId);
-            const hasAccess = accessibleProjects.some(project => project.id === associatedProjectVendor.projectId);
-            
-            if (!hasAccess) {
+          if (role !== 'admin') {
+            const accessibleProjects = await storage.getProjectsForUser(
+              userId,
+              role,
+              (req as any).orgId ?? (req.user as any).orgId
+            );
+            const hasProjectAccess = accessibleProjects.some(
+              project => project.id === associatedProjectVendor.projectId
+            );
+            if (!hasProjectAccess) {
               return res.status(403).json({ error: 'Access denied - insufficient project permissions' });
             }
-          } else {
-            return res.status(403).json({ error: 'Access denied - invalid role' });
+            if (role === 'designer' || role === 'project_manager') {
+              const featureContext = await getEffectiveFeatureContext(req);
+              if (!hasFeatureOnProject(featureContext, associatedProjectVendor.projectId, "comparative_quotes")) {
+                return res.status(403).json({ error: 'Access denied - comparative quotes not enabled for this project' });
+              }
+            } else if (role !== 'client') {
+              return res.status(403).json({ error: 'Access denied - invalid role' });
+            }
           }
         } else {
-          // File not associated with any project - only designer or admin can access
+          // Files without a project association are admin-only.
           // Active-workspace role — authorization for file access.
           const role = await getActiveRequestRole(req);
-          if (role !== 'designer' && role !== 'admin') {
+          if (role !== 'admin') {
             return res.status(403).json({ error: 'Access denied - file not associated with accessible project' });
           }
         }
@@ -619,24 +680,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Active-workspace role — authorization for floor plan access.
           const role = await getActiveRequestRole(req);
           
-          if (role === 'designer' || role === 'admin') {
-            // Designer or admin can access all files
-          } else if (role === 'client') {
-            // Check if client has access to this project
-            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req as any).orgId ?? (req.user as any).orgId);
-            const hasAccess = accessibleProjects.some(project => project.id === associatedFloorPlan.projectId);
-            
-            if (!hasAccess) {
+          if (role !== 'admin') {
+            const accessibleProjects = await storage.getProjectsForUser(
+              userId,
+              role,
+              (req as any).orgId ?? (req.user as any).orgId
+            );
+            const hasProjectAccess = accessibleProjects.some(
+              project => project.id === associatedFloorPlan.projectId
+            );
+            if (!hasProjectAccess) {
               return res.status(403).json({ error: 'Access denied - insufficient project permissions' });
             }
-          } else {
-            return res.status(403).json({ error: 'Access denied - invalid role' });
+            if (role === 'designer' || role === 'project_manager') {
+              const featureContext = await getEffectiveFeatureContext(req);
+              if (!hasFeatureOnProject(featureContext, associatedFloorPlan.projectId, "working_drawings")) {
+                return res.status(403).json({ error: 'Access denied - working drawings not enabled for this project' });
+              }
+            } else if (role !== 'client') {
+              return res.status(403).json({ error: 'Access denied - invalid role' });
+            }
           }
         } else {
-          // File not associated with any project - only designer or admin can access
+          // Files without a project association are admin-only.
           // Active-workspace role — authorization for floor plan access.
           const role = await getActiveRequestRole(req);
-          if (role !== 'designer' && role !== 'admin') {
+          if (role !== 'admin') {
             return res.status(403).json({ error: 'Access denied - floor plan not associated with accessible project' });
           }
         }
@@ -1663,15 +1732,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.error("Failed to send project assignment notification:", emailErr);
       }
 
-      // Return the assignment with feature info; resolve the assigned user's role within
-      // the active workspace org so default features match the workspace being assigned.
+      // Return the assignment with the exact saved feature selection.
       const featurePerm = await storage.getProjectFeaturePermission(userId, projectId);
       const roleRecord = orgId
         ? await storage.getUserRoleForOrg(userId, orgId)
         : await storage.getUserRole(userId);
       const role = roleRecord?.role ?? 'client';
-      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
-      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : (featurePerm?.features ?? defaultProjectFeaturesForRole(role));
+      const { ALL_PROJECT_FEATURES } = await import("@shared/projectFeatures");
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : (featurePerm?.features ?? []);
       res.status(201).json({ ...assignment, features: effectiveFeatures, featuresExplicit: featurePerm != null });
     } catch (error) {
       console.error('Assign user to project error:', error);
@@ -1682,7 +1750,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // PATCH /api/user-project-assignments/:userId/:projectId/features — update features for a specific assignment
   app.patch("/api/user-project-assignments/:userId/:projectId/features", requireAdminOnly, async (req, res) => {
     try {
-      const { isProjectFeatureKey, ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const { isProjectFeatureKey, ALL_PROJECT_FEATURES } = await import("@shared/projectFeatures");
       const { userId, projectId } = req.params;
       const orgId = (req as any).orgId as string | null;
       if (!orgId) {
@@ -1709,7 +1777,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const perm = await storage.setProjectFeaturePermission(userId, projectId, orgId, features);
       const roleRecord = await storage.getUserRoleForOrg(userId, orgId);
       const role = roleRecord?.role ?? 'client';
-      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : (perm.features ?? defaultProjectFeaturesForRole(role));
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : perm.features;
       res.json({ userId, projectId, features: effectiveFeatures, featuresExplicit: true });
     } catch (error: any) {
       console.error('Patch user-project-assignment features error:', error);
@@ -1765,6 +1833,86 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error('Get project feature access error:', error);
       res.status(500).json({ error: "Failed to fetch project feature access" });
     }
+  });
+
+  app.get("/api/access-preview/status", requireAdminOnly, async (req, res) => {
+    try {
+      const sessionState = req.session as Record<string, unknown>;
+      const previewUserId = sessionState.accessPreviewUserId as string | undefined;
+      if (!previewUserId) return res.json({ active: false });
+
+      const orgId = (req as any).orgId as string | null;
+      const targetRole = orgId
+        ? await storage.getUserRoleForOrg(previewUserId, orgId)
+        : undefined;
+      const targetUser = await storage.getUser(previewUserId);
+      if (
+        !orgId ||
+        !targetUser ||
+        !targetRole ||
+        targetRole.isActive === false ||
+        !["designer", "project_manager"].includes(targetRole.role)
+      ) {
+        delete sessionState.accessPreviewUserId;
+        return res.json({ active: false });
+      }
+
+      res.json({
+        active: true,
+        target: {
+          id: targetUser.id,
+          email: targetUser.email,
+          name: [targetUser.firstName, targetUser.lastName].filter(Boolean).join(" ") || targetUser.email,
+          role: targetRole.role,
+        },
+      });
+    } catch (error) {
+      console.error("Get access preview status error:", error);
+      res.status(500).json({ error: "Failed to fetch access preview status." });
+    }
+  });
+
+  app.post("/api/access-preview/start", requireAdminOnly, async (req, res) => {
+    try {
+      const parsed = parseBody(z.object({ userId: z.string().min(1) }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+      const adminUserId = (req.user as any).id as string;
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId || parsed.data.userId === adminUserId) {
+        return res.status(400).json({ error: "Select another active team member to preview." });
+      }
+
+      const targetRole = await storage.getUserRoleForOrg(parsed.data.userId, orgId);
+      const targetUser = await storage.getUser(parsed.data.userId);
+      if (
+        !targetUser ||
+        !targetRole ||
+        targetRole.isActive === false ||
+        !["designer", "project_manager"].includes(targetRole.role)
+      ) {
+        return res.status(404).json({ error: "Designer or Project Manager not found in this workspace." });
+      }
+
+      (req.session as Record<string, unknown>).accessPreviewUserId = targetUser.id;
+      res.json({
+        active: true,
+        target: {
+          id: targetUser.id,
+          email: targetUser.email,
+          name: [targetUser.firstName, targetUser.lastName].filter(Boolean).join(" ") || targetUser.email,
+          role: targetRole.role,
+        },
+      });
+    } catch (error) {
+      console.error("Start access preview error:", error);
+      res.status(500).json({ error: "Failed to start access preview." });
+    }
+  });
+
+  app.post("/api/access-preview/stop", requireAdminOnly, async (req, res) => {
+    delete (req.session as Record<string, unknown>).accessPreviewUserId;
+    res.json({ active: false });
   });
   
   // Vendor Categories Routes (protected)
@@ -2526,7 +2674,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Project member management (for restricted projects)
   app.get("/api/projects/:projectId/members", requireAdmin, async (req, res) => {
     try {
-      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const { ALL_PROJECT_FEATURES } = await import("@shared/projectFeatures");
       const orgId = (req as any).orgId as string | null;
       const { projectId } = req.params;
       // Verify project belongs to this org
@@ -2544,13 +2692,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const u = await storage.getUser(a.userId);
         const roleRecord = await storage.getUserRoleForOrg(a.userId, orgId);
         const role = roleRecord?.role ?? 'client';
-        // Admins always get all features; others get explicit override or role defaults
+        // Admins always get all features; everyone else gets the exact saved checklist.
         let effectiveFeatures: string[];
         if (role === 'admin') {
           effectiveFeatures = [...ALL_PROJECT_FEATURES];
         } else {
           const stored = featureMap.get(a.userId);
-          effectiveFeatures = stored != null ? stored : defaultProjectFeaturesForRole(role);
+          effectiveFeatures = stored != null ? stored : [];
         }
         return {
           userId: a.userId,
@@ -2644,10 +2792,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
               error: `${email} was invited as ${pendingInvitation.role.replace(/_/g, " ")}. Use the same role when saving project access.`,
             });
           }
-          const { defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
           const pendingFeatures = Array.isArray(features)
             ? features
-            : defaultProjectFeaturesForRole(pendingInvitation.role);
+            : [];
           await storage.setPendingProjectInviteAssignment({
             invitationId: pendingInvitation.id,
             projectId,
@@ -2682,10 +2829,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const roleRecord = await storage.getUserRoleForOrg(target.id, orgId);
       const resolvedRole = roleRecord?.role ?? role ?? 'client';
       const featurePerm = await storage.getProjectFeaturePermission(target.id, projectId);
-      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const { ALL_PROJECT_FEATURES } = await import("@shared/projectFeatures");
       const effectiveFeatures = resolvedRole === 'admin'
         ? [...ALL_PROJECT_FEATURES]
-        : (featurePerm?.features ?? defaultProjectFeaturesForRole(resolvedRole));
+        : (featurePerm?.features ?? []);
       res.status(201).json({
         userId: target.id,
         email: target.email,
@@ -2701,7 +2848,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // PATCH /api/projects/:projectId/members/:userId/features — admin updates feature access
   app.patch("/api/projects/:projectId/members/:userId/features", requireAdmin, async (req, res) => {
     try {
-      const { isProjectFeatureKey, ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const { isProjectFeatureKey, ALL_PROJECT_FEATURES } = await import("@shared/projectFeatures");
       const orgId = (req as any).orgId as string | null;
       const { projectId, userId } = req.params;
       // Verify project belongs to this org
@@ -2727,7 +2874,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const perm = await storage.setProjectFeaturePermission(userId, projectId, orgId, features);
       const roleRecord = await storage.getUserRoleForOrg(userId, orgId);
       const role = roleRecord?.role ?? 'client';
-      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : perm.features ?? defaultProjectFeaturesForRole(role);
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : perm.features;
       res.json({ userId, projectId, features: effectiveFeatures, featuresExplicit: true });
     } catch (error: any) {
       console.error('Patch member features error:', error);
@@ -5803,15 +5950,23 @@ If you cannot find any total amount at all, respond with:
         return res.status(400).json({ error: "Invalid quote ID" });
       }
 
-      // Get BOQ items for the quote
-      const boqItems = await storage.getBOQByProjectVendor(quoteId);
-      
       // Get quote details
       const quote = await storage.getProjectVendor(quoteId);
       
       if (!quote) {
         return res.status(404).json({ error: "Quote not found" });
       }
+
+      const orgId = (req as any).orgId as string | null;
+      const project = await storage.getProject(quote.projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Quote not found" });
+      }
+      if (!await checkProjectFeature(req, res, quote.projectId, "comparative_quotes")) return;
+
+      // Load commercial details only after workspace, project assignment, and
+      // saved feature access have all been verified.
+      const boqItems = await storage.getBOQByProjectVendor(quoteId);
 
       res.json({
         quote,
@@ -8425,7 +8580,7 @@ If you cannot find any total amount at all, respond with:
       
       // Authorization check — use the active-workspace role.
       const role = await getActiveRequestRole(req);
-      const isPrivilegedRole = role === 'admin' || role === 'designer';
+      const isPrivilegedRole = role === 'admin';
       
       if (!isPrivilegedRole && schedule.projectId) {
         const assignments = await storage.getUserProjectAssignments(userId);
@@ -8481,8 +8636,8 @@ If you cannot find any total amount at all, respond with:
       // Authorization check - verify user can access this project (active-workspace role).
       const role = await getActiveRequestRole(req);
       
-      // Admin and designer can export any schedule without project assignment check
-      const isPrivilegedRole = role === 'admin' || role === 'designer';
+      // Only admins bypass explicit project assignment.
+      const isPrivilegedRole = role === 'admin';
       
       if (!isPrivilegedRole) {
         // All other users (including undefined roles) must have explicit project assignment
@@ -9336,14 +9491,21 @@ If you cannot find any total amount at all, respond with:
       const userId = (req.user as any).id;
       const role = await getActiveRequestRole(req);
       const invoices = await storage.getVendorInvoices(vendorId);
-      // Admins and designers can see all invoices for any vendor
-      if (role === 'admin' || role === 'designer') {
+      // Only admins can see every invoice for a vendor.
+      if (role === 'admin') {
         return res.json(invoices);
       }
-      // Project managers and clients are filtered to their accessible projects
+      // Other roles are filtered to their explicitly accessible projects.
       const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
       const accessibleIds = new Set(accessibleProjects.map((p: any) => p.id));
-      const filtered = invoices.filter(inv => !inv.projectId || accessibleIds.has(inv.projectId));
+      const featureContext = await getEffectiveFeatureContext(req);
+      const filtered = invoices.filter(inv => {
+        if (!inv.projectId || !accessibleIds.has(inv.projectId)) return false;
+        if (role === 'designer' || role === 'project_manager') {
+          return hasFeatureOnProject(featureContext, inv.projectId, "accounts");
+        }
+        return role === 'client';
+      });
       res.json(filtered);
     } catch (error) {
       console.error('Error fetching vendor invoices:', error);

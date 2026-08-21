@@ -68,6 +68,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { BILLING_VISIBLE_ROLES } from "@shared/schema";
 import { FeatureAccessGate } from "@/components/FeatureAccessGate";
+import { AccessDenied } from "@/components/AccessDenied";
 
 const TRIAL_BANNER_DISMISS_KEY = "trial_expiry_banner_dismissed_until";
 const TRIAL_WARNING_DAYS = 3;
@@ -169,7 +170,11 @@ function Router({ previewRole }: { previewRole?: string }) {
       {/* Non-feature-gated routes — governed by existing role rules */}
       <Route path="/client-access" component={ClientAccessPage} />
       <Route path="/user-guide" component={UserGuidePage} />
-      <Route path="/settings" component={SettingsPage} />
+      <Route path="/settings" component={() => (
+        previewRole === "project_manager"
+          ? <AccessDenied message="Project Managers do not have access to workspace Settings." />
+          : <SettingsPage />
+      )} />
       <Route path="/account" component={AccountPage} />
       <Route path="/superadmin" component={SuperAdminPage} />
       <Route component={NotFound} />
@@ -184,7 +189,25 @@ interface BillingStatus {
   hasStripeCustomer: boolean;
 }
 
-function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPreview, previewRole }: { onPreviewClientPortal: () => void; onPreviewAsPM: () => void; onExitPMPreview: () => void; previewRole?: string }) {
+interface AccessPreviewStatus {
+  active: boolean;
+  target?: {
+    id: string;
+    email: string;
+    name: string;
+    role: "designer" | "project_manager";
+  };
+}
+
+function AuthenticatedApp({
+  onPreviewClientPortal,
+  onExitAccessPreview,
+  accessPreview,
+}: {
+  onPreviewClientPortal: () => void;
+  onExitAccessPreview: () => void;
+  accessPreview?: AccessPreviewStatus;
+}) {
   const { logout, user } = useAuth();
   const [, navigate] = useLocation();
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -204,13 +227,13 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
     "--sidebar-width-icon": "3rem",
   };
 
+  const previewRole = accessPreview?.active ? accessPreview.target?.role : undefined;
   const effectiveRole = previewRole || user?.role || '';
-  const canPreviewPortal = ELEVATED_ROLES.includes(user?.role || '');
-  const canPreviewAsPM = (user?.role === 'admin' || user?.role === 'designer') && !previewRole;
+  const canPreviewPortal = ELEVATED_ROLES.includes(user?.role || '') && !previewRole;
   const isProjectManager = effectiveRole === 'project_manager';
 
   const isAdmin = effectiveRole === 'admin';
-  const canSeeBilling = (BILLING_VISIBLE_ROLES as readonly string[]).includes(user?.role || '');
+  const canSeeBilling = !previewRole && (BILLING_VISIBLE_ROLES as readonly string[]).includes(user?.role || '');
   const { data: billingStatus } = useQuery<BillingStatus>({
     queryKey: ["/api/billing/status"],
     enabled: canSeeBilling && !!user?.orgId,
@@ -321,7 +344,7 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
               </div>
             </div>
             <div className="flex items-center gap-1 sm:gap-3 shrink-0">
-              {user && isProjectManager && (
+              {user && isProjectManager && !previewRole && (
                 <button
                   onClick={() => navigate("/account")}
                   className="flex items-center gap-2 rounded-md px-2 py-1 hover-elevate active-elevate-2 transition-colors"
@@ -348,17 +371,17 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
                 <div className="flex items-center gap-2">
                   <Badge
                     variant={
-                      user.role === 'admin' ? 'destructive' :
-                      user.role === 'designer' ? 'default' :
+                      effectiveRole === 'admin' ? 'destructive' :
+                      effectiveRole === 'designer' ? 'default' :
                       'secondary'
                     }
                     className="capitalize flex items-center gap-1 px-1.5 sm:px-2 py-0.5 sm:py-1 text-xs"
                     data-testid="badge-user-role"
                   >
-                    {user.role === 'admin' && <Crown className="h-3 w-3" />}
-                    {user.role === 'designer' && <Shield className="h-3 w-3" />}
-                    {user.role === 'client' && <User className="h-3 w-3" />}
-                    <span className="hidden sm:inline">{user.role}</span>
+                    {effectiveRole === 'admin' && <Crown className="h-3 w-3" />}
+                    {effectiveRole === 'designer' && <Shield className="h-3 w-3" />}
+                    {effectiveRole === 'client' && <User className="h-3 w-3" />}
+                    <span className="hidden sm:inline">{effectiveRole}</span>
                   </Badge>
                 </div>
               )}
@@ -371,17 +394,6 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
                   data-testid="button-preview-client-portal"
                 >
                   <Eye className="h-4 w-4" />
-                </Button>
-              )}
-              {canPreviewAsPM && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={onPreviewAsPM}
-                  title="Preview as Project Manager"
-                  data-testid="button-preview-pm"
-                >
-                  <Briefcase className="h-4 w-4" />
                 </Button>
               )}
               <Button
@@ -406,14 +418,18 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
               <ThemeToggle />
             </div>
           </header>
-          {/* PM preview banner */}
-          {previewRole === 'project_manager' && (
+          {/* Exact team-member access preview banner */}
+          {previewRole && accessPreview?.target && (
             <div className="flex items-center justify-between gap-3 px-4 py-2 text-sm shrink-0 bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-300 border-b border-blue-200 dark:border-blue-800">
               <div className="flex items-center gap-2">
                 <Briefcase className="h-4 w-4 shrink-0" />
-                <span>Previewing as <strong>Project Manager</strong> — this is what a project manager sees.</span>
+                <span>
+                  Previewing <strong>{accessPreview.target.name}</strong> as{" "}
+                  <strong>{accessPreview.target.role === "project_manager" ? "Project Manager" : "Designer"}</strong>.
+                  This preview is read-only and uses their saved project access.
+                </span>
               </div>
-              <Button size="sm" variant="outline" onClick={onExitPMPreview}>
+              <Button size="sm" variant="outline" onClick={onExitAccessPreview}>
                 Exit preview
               </Button>
             </div>
@@ -531,7 +547,11 @@ function AppContent() {
   const { isAuthenticated, isLoading, user } = useAuth();
   const [location] = useLocation();
   const [previewingPortal, setPreviewingPortal] = useState(false);
-  const [previewingAsPM, setPreviewingAsPM] = useState(false);
+  const { data: accessPreview, isLoading: accessPreviewLoading } = useQuery<AccessPreviewStatus>({
+    queryKey: ["/api/access-preview/status"],
+    enabled: isAuthenticated && user?.role === "admin",
+    retry: false,
+  });
 
   // Public routes — always accessible regardless of auth state
   if (location === "/forgot-password") return <ForgotPasswordPage />;
@@ -542,7 +562,7 @@ function AppContent() {
   if (location.startsWith("/pay/")) return <PaymentRequestPublicPage />;
   if (location.startsWith("/org/")) return <OrgEntryPage />;
 
-  if (isLoading) {
+  if (isLoading || (user?.role === "admin" && accessPreviewLoading)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
@@ -590,9 +610,12 @@ function AppContent() {
       <>
         <AuthenticatedApp
           onPreviewClientPortal={() => setPreviewingPortal(true)}
-          onPreviewAsPM={() => setPreviewingAsPM(true)}
-          onExitPMPreview={() => setPreviewingAsPM(false)}
-          previewRole={previewingAsPM ? 'project_manager' : undefined}
+          onExitAccessPreview={async () => {
+            await apiRequest("POST", "/api/access-preview/stop");
+            queryClient.clear();
+            window.location.assign("/");
+          }}
+          accessPreview={accessPreview}
         />
         {showOnboarding && (
           <OnboardingWizard orgId={user.orgId!} />

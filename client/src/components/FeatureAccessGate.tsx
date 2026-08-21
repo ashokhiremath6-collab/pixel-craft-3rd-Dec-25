@@ -9,8 +9,8 @@ interface FeatureAccessGateProps {
   /** Content to render when access is granted. */
   children: ReactNode;
   /**
-   * Optional preview role — used by PM-preview mode to apply role defaults
-   * instead of the real API response.
+   * Optional preview role — the server applies the selected member's exact
+   * saved access context while preview mode is active.
    */
   previewRole?: string;
 }

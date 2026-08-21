@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  PROJECT_FEATURE_GROUPS,
   ALL_PROJECT_FEATURES,
+  PROJECT_FEATURE_GROUPS,
   defaultProjectFeaturesForRole,
   type ProjectFeatureKey,
 } from "@shared/projectFeatures";
