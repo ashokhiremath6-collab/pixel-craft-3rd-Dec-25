@@ -37,6 +37,36 @@ function contentTypeToFileType(ct: string): FileType {
   return "pdf";
 }
 
+function isDocxFile(fileName?: string, fileUrl?: string) {
+  return /\.docx(?:$|[?#])/.test((fileName || fileUrl || "").toLowerCase());
+}
+
+function wordPreviewDocument(content: string) {
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #f5f5f4; color: #1c1917; font-family: Arial, Helvetica, sans-serif; }
+      main { max-width: 900px; min-height: 100%; margin: 0 auto; padding: 48px 56px; background: #fff; }
+      h1, h2, h3, h4, h5, h6 { margin: 1.2em 0 0.55em; line-height: 1.25; }
+      h1 { font-size: 2em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; }
+      p, li { font-size: 15px; line-height: 1.65; }
+      p { margin: 0 0 0.85em; }
+      ul, ol { padding-left: 1.5rem; margin: 0 0 1rem; }
+      table { width: 100%; margin: 1rem 0; border-collapse: collapse; font-size: 14px; }
+      td, th { padding: 8px; border: 1px solid #d6d3d1; text-align: left; vertical-align: top; }
+      th { background: #f5f5f4; font-weight: 600; }
+      img { max-width: 100%; height: auto; }
+      a { color: #1d4ed8; }
+    </style>
+  </head>
+  <body><main>${content}</main></body>
+</html>`;
+}
+
 export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100 }: FileViewerModalProps) {
   const [zoom, setZoom] = useState(defaultZoom);
   const [fitWidth, setFitWidth] = useState(true);
@@ -48,6 +78,9 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
   const [sheetHtml, setSheetHtml] = useState<string | null>(null);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [sheetError, setSheetError] = useState(false);
+  const [wordHtml, setWordHtml] = useState<string | null>(null);
+  const [wordLoading, setWordLoading] = useState(false);
+  const [wordError, setWordError] = useState(false);
   const prevBlobUrl = useRef<string | null>(null);
   const [viewportW, setViewportW] = useState(() => window.innerWidth);
   const [viewportH, setViewportH] = useState(() => window.innerHeight);
@@ -69,6 +102,8 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
     setBlobError(false);
     setSheetHtml(null);
     setSheetError(false);
+    setWordHtml(null);
+    setWordError(false);
     revokePrev();
 
     const guessed = guessTypeFromName(fileName, fileUrl);
@@ -138,6 +173,45 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
     })();
   }, [isOpen, fileUrl, fileType]);
 
+  // Convert modern Word documents to HTML in the browser. The preview is
+  // rendered in a sandboxed iframe below so uploaded document content cannot
+  // access the app.
+  useEffect(() => {
+    if (!isOpen || !fileUrl || fileType !== "word" || !isDocxFile(fileName, fileUrl)) return;
+
+    let cancelled = false;
+    setWordHtml(null);
+    setWordLoading(true);
+    setWordError(false);
+
+    (async () => {
+      try {
+        const mammothModule = await import("mammoth");
+        const mammoth = mammothModule as unknown as {
+          default?: { convertToHtml: (input: { arrayBuffer: ArrayBuffer }) => Promise<{ value: string }> };
+          convertToHtml?: (input: { arrayBuffer: ArrayBuffer }) => Promise<{ value: string }>;
+        };
+        const converter = mammoth.default || mammoth;
+        if (!converter.convertToHtml) throw new Error("Word converter unavailable");
+
+        const res = await fetch(fileUrl);
+        if (!res.ok) throw new Error("fetch failed");
+        const result = await converter.convertToHtml({ arrayBuffer: await res.arrayBuffer() });
+        if (!cancelled) {
+          setWordHtml(result.value);
+          setWordLoading(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setWordError(true);
+          setWordLoading(false);
+        }
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [isOpen, fileUrl, fileName, fileType]);
+
   // Text content fetch
   useEffect(() => {
     if (fileType === "text" && isOpen && fileUrl) {
@@ -191,7 +265,7 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
   const handleZoomOut = () => { setFitWidth(false); setZoom(z => Math.max(z - 25, 25)); };
   const handleResetZoom = () => { setFitWidth(true); setZoom(defaultZoom); };
 
-  const canZoom = fileType === "pdf" || fileType === "image" || fileType === "word";
+  const canZoom = fileType === "pdf" || fileType === "image";
   const isCad = fileType === "cad-dxf" || fileType === "cad-dwg";
 
   // A4 at 96 dpi = 794px. When narrower, scale iframe down so full width is visible.
@@ -365,20 +439,50 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
       );
     }
     if (fileType === "word") {
+      if (!isDocxFile(fileName, fileUrl)) {
+        return (
+          <div className="flex flex-col items-center justify-center h-full gap-4 p-8">
+            <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-2">
+              <Download className="w-8 h-8 text-primary" />
+            </div>
+            <div className="text-center">
+              <p className="font-medium mb-1">{fileName}</p>
+              <p className="text-sm text-muted-foreground">Older .doc files need to be downloaded to open.</p>
+            </div>
+            <Button onClick={handleDownload} data-testid="button-download-office">
+              <Download className="w-4 h-4 mr-2" />
+              Download File
+            </Button>
+          </div>
+        );
+      }
+      if (wordLoading) {
+        return (
+          <div className="flex flex-col items-center justify-center h-full gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">Loading Word document…</p>
+          </div>
+        );
+      }
+      if (wordError || wordHtml === null) {
+        return (
+          <div className="flex flex-col items-center justify-center h-full gap-4 p-8">
+            <p className="text-sm text-muted-foreground">Could not display this Word document inline.</p>
+            <Button onClick={handleDownload} data-testid="button-download-office">
+              <Download className="w-4 h-4 mr-2" />
+              Download File
+            </Button>
+          </div>
+        );
+      }
       return (
-        <div className="flex flex-col items-center justify-center h-full gap-4 p-8">
-          <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-2">
-            <Download className="w-8 h-8 text-primary" />
-          </div>
-          <div className="text-center">
-            <p className="font-medium mb-1">{fileName}</p>
-            <p className="text-sm text-muted-foreground">Word documents cannot be previewed inline.</p>
-          </div>
-          <Button onClick={handleDownload} data-testid="button-download-office">
-            <Download className="w-4 h-4 mr-2" />
-            Download File
-          </Button>
-        </div>
+        <iframe
+          srcDoc={wordPreviewDocument(wordHtml)}
+          sandbox=""
+          className="w-full h-full border-0"
+          title={fileName || "Word document viewer"}
+          data-testid="file-viewer-word"
+        />
       );
     }
     return (
