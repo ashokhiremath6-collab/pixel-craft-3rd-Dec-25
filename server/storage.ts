@@ -264,7 +264,7 @@ export interface IStorage {
   addProjectClient(client: InsertProjectClient): Promise<ProjectClient>;
   removeProjectClient(id: string): Promise<boolean>;
   getManagerProjectsByEmail(email: string): Promise<ProjectClient[]>;
-  getProjectsByClientEmail(clientEmail: string): Promise<Project[]>;
+  getProjectsByClientEmail(clientEmail: string, orgId?: string | null): Promise<Project[]>;
   
   // Project Vendors
   getAllProjectVendors(): Promise<ProjectVendor[]>;
@@ -1095,10 +1095,12 @@ export class MemStorage implements IStorage {
     return []; // Not implemented in MemStorage - using DBStorage
   }
 
-  async getProjectsByClientEmail(clientEmail: string): Promise<Project[]> {
+  async getProjectsByClientEmail(clientEmail: string, orgId?: string | null): Promise<Project[]> {
     // Not fully implemented in MemStorage - using DBStorage
     // Fallback to old method for compatibility
-    return Array.from(this.projects.values()).filter(p => p.clientEmail === clientEmail);
+    return Array.from(this.projects.values()).filter(
+      p => p.clientEmail === clientEmail && (!orgId || p.orgId === orgId),
+    );
   }
 
   // Project Vendors
@@ -2121,18 +2123,22 @@ export class DBStorage implements IStorage {
     );
   }
 
-  async getProjectsByClientEmail(clientEmail: string): Promise<Project[]> {
+  async getProjectsByClientEmail(clientEmail: string, orgId?: string | null): Promise<Project[]> {
     // Get all project IDs that this client has access to
     const clientProjects = await db.select({ projectId: projectClients.projectId })
       .from(projectClients)
-      .where(eq(projectClients.clientEmail, clientEmail));
+      .where(orgId
+        ? and(eq(projectClients.clientEmail, clientEmail), eq(projectClients.orgId, orgId))
+        : eq(projectClients.clientEmail, clientEmail));
     
     if (clientProjects.length === 0) {
       return [];
     }
     
     const projectIds = clientProjects.map(p => p.projectId);
-    return await db.select().from(projects).where(inArray(projects.id, projectIds));
+    return await db.select().from(projects).where(orgId
+      ? and(inArray(projects.id, projectIds), eq(projects.orgId, orgId))
+      : inArray(projects.id, projectIds));
   }
 
   // Role-based access helper methods
@@ -2202,15 +2208,20 @@ export class DBStorage implements IStorage {
     if (!user?.email) return [];
     
     // Get projects from both old clientEmail field and new projectClients table
-    const clientEmailProjects = await db.select().from(projects).where(eq(projects.clientEmail, user.email));
-    const projectClientProjects = await this.getProjectsByClientEmail(user.email);
+    const clientEmailProjects = await db.select().from(projects).where(effectiveOrgId
+      ? and(eq(projects.clientEmail, user.email), eq(projects.orgId, effectiveOrgId))
+      : eq(projects.clientEmail, user.email));
+    const projectClientProjects = await this.getProjectsByClientEmail(user.email, effectiveOrgId);
     
     // Combine and deduplicate
     const projectIds = new Set([
       ...clientEmailProjects.map(p => p.id),
       ...projectClientProjects.map(p => p.id)
     ]);
-    return await db.select().from(projects).where(inArray(projects.id, Array.from(projectIds)));
+    if (projectIds.size === 0) return [];
+    return await db.select().from(projects).where(effectiveOrgId
+      ? and(inArray(projects.id, Array.from(projectIds)), eq(projects.orgId, effectiveOrgId))
+      : inArray(projects.id, Array.from(projectIds)));
   }
 
   async getProjectVendorsForUser(userId: string, role: string, projectId?: string, orgId?: string | null): Promise<ProjectVendor[]> {
@@ -4088,6 +4099,11 @@ export class DBStorage implements IStorage {
           SELECT COALESCE(mm.file_size, 0)
           FROM meeting_minutes mm
           WHERE mm.project_id IN (${orgProjectIds})
+          UNION ALL
+          -- Project progress report attachments scoped directly to the org
+          SELECT COALESCE(pra.file_size, 0)
+          FROM progress_report_attachments pra
+          WHERE pra.org_id = ${orgId}
           UNION ALL
           -- Quote files: project_vendors → projects
           SELECT COALESCE(qf.file_size, 0)

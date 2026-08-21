@@ -80,10 +80,19 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { differenceInHours } from "date-fns";
 import { format, parseISO, formatDistanceToNow } from "date-fns";
-import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room } from "@shared/schema";
+import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room, ProgressReport } from "@shared/schema";
 import { formatCurrencyCompact } from "@/lib/currencyUtils";
 
 type PortalDrawing = Drawing & { latestRevision: DrawingRevision | null; room: Room | null };
+type PortalProgressReport = ProgressReport & {
+  attachments: Array<{
+    id: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: string;
+    downloadUrl: string;
+  }>;
+};
 
 interface PortalData {
   project: Project;
@@ -93,6 +102,7 @@ interface PortalData {
   specifications: Specification[];
   meetingMinutes: MeetingMinutes[];
   tasks: Task[];
+  progressReports: PortalProgressReport[];
   orgName?: string;
 }
 
@@ -110,6 +120,7 @@ const PROJECT_TABS = [
   { id: "moodboards", label: "Moodboards", icon: Image },
   { id: "drawings", label: "Working Drawings", icon: PenTool },
   { id: "minutes", label: "Meeting Minutes", icon: Calendar },
+  { id: "progress-reports", label: "Progress Reports", icon: ClipboardList },
   { id: "chat", label: "Chat", icon: SendHorizonal },
 ];
 
@@ -1089,6 +1100,7 @@ function OverviewSection({ project, data, vendorAlerts = [] }: { project?: Proje
     { label: "Working Drawings", value: data?.workingDrawings.length ?? 0, icon: PenTool },
     { label: "Specifications", value: data?.specifications.length ?? 0, icon: BookOpen },
     { label: "Meeting Minutes", value: data?.meetingMinutes.length ?? 0, icon: Calendar },
+    { label: "Progress Reports", value: data?.progressReports.length ?? 0, icon: ClipboardList },
     { label: "Schedule Tasks", value: totalTasks, icon: Clock },
   ];
 
@@ -2016,6 +2028,93 @@ function MinutesSection({ items }: { items: MeetingMinutes[] }) {
   );
 }
 
+function ProgressReportsSection({ items }: { items: PortalProgressReport[] }) {
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        icon={ClipboardList}
+        title="No progress reports shared yet"
+        description="Progress reports will appear here when your project manager publishes an update."
+      />
+    );
+  }
+
+  const statusLabel: Record<string, string> = {
+    on_track: "On track",
+    at_risk: "At risk",
+    delayed: "Delayed",
+    completed: "Completed",
+  };
+  const statusClass: Record<string, string> = {
+    on_track: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    at_risk: "bg-amber-50 text-amber-700 border-amber-200",
+    delayed: "bg-red-50 text-red-700 border-red-200",
+    completed: "bg-blue-50 text-blue-700 border-blue-200",
+  };
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div>
+        <h2 className="text-xl font-semibold">Progress Reports</h2>
+        <p className="text-sm text-muted-foreground mt-1">Published updates from your project team.</p>
+      </div>
+      {items.map(report => (
+        <Card key={report.id}>
+          <CardContent className="pt-5 pb-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold">{report.title}</h3>
+                  <Badge variant="outline" className={statusClass[report.overallStatus] || ""}>
+                    {statusLabel[report.overallStatus] || report.overallStatus}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">{formatDate(report.reportDate)}</p>
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Progress summary</p>
+              <p className="text-sm whitespace-pre-wrap">{report.summary}</p>
+            </div>
+            {(report.challenges || report.nextSteps) && (
+              <div className="grid sm:grid-cols-2 gap-3">
+                {report.challenges && (
+                  <div className="rounded-lg border bg-muted/30 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Challenges / delays</p>
+                    <p className="text-sm whitespace-pre-wrap">{report.challenges}</p>
+                  </div>
+                )}
+                {report.nextSteps && (
+                  <div className="rounded-lg border bg-muted/30 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Next steps</p>
+                    <p className="text-sm whitespace-pre-wrap">{report.nextSteps}</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {report.attachments.length > 0 && (
+              <div className="border-t pt-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Attachments</p>
+                <div className="flex flex-wrap gap-2">
+                  {report.attachments.map(file => (
+                    <a key={file.id} href={file.downloadUrl} target="_blank" rel="noreferrer">
+                      <Button variant="outline" size="sm">
+                        <FileText className="h-4 w-4 mr-2" />
+                        <span className="max-w-52 truncate">{file.fileName}</span>
+                        <Download className="h-3.5 w-3.5 ml-2" />
+                      </Button>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 // ── PROJECT COST ──────────────────────────────────────────────────────────────
 interface CostQuotation {
   id: string;
@@ -2529,6 +2628,9 @@ export default function ClientPortalApp({
                 )}
                 {isUnlocked && activeTab === "minutes" && (
                   <MinutesSection items={portalData?.meetingMinutes || []} />
+                )}
+                {isUnlocked && activeTab === "progress-reports" && (
+                  <ProgressReportsSection items={portalData?.progressReports || []} />
                 )}
                 {isUnlocked && activeTab === "chat" && effectiveProjectId && (
                   <ChatSection projectId={effectiveProjectId} />

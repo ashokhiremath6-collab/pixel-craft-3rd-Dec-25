@@ -1,5 +1,5 @@
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import express from "express";
 import { createServer, type Server } from "http";
 import session from "express-session";
@@ -18,7 +18,7 @@ import mammoth from "mammoth";
 import libre from "libreoffice-convert";
 import { randomUUID } from "crypto";
 import bcrypt from "bcrypt";
-import { sql, and, eq, inArray, gt, ne } from "drizzle-orm";
+import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import { setupAuth, isAuthenticated, requireAuth, requireAdmin, requireAdminOnly, requireProjectManagerOrAdmin, requireSuperAdmin, isSuperAdminUser } from "./localAuth";
@@ -56,6 +56,10 @@ import {
   paymentRequests,
   insertPaymentRequestSchema,
   vendorInvoices,
+  progressReports,
+  progressReportAttachments,
+  userRoles,
+  users,
 } from "@shared/schema";
 import { z } from "zod";
 import { parseBody } from "./lib/parseBody";
@@ -366,6 +370,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
     
     return objectPath;
+  }
+
+  async function deleteUploadedObjects(objectPaths: string[], throwOnFailure = false): Promise<void> {
+    if (objectPaths.length === 0) return;
+    const objectStorageService = new ObjectStorageService();
+    const results = await Promise.allSettled(
+      Array.from(new Set(objectPaths)).map(async (objectPath) => {
+        try {
+          const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
+          await objectFile.delete({ ignoreNotFound: true });
+        } catch (error) {
+          if (error instanceof ObjectNotFoundError) return;
+          throw error;
+        }
+      }),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") {
+        console.error("Failed to clean up uploaded object:", result.reason);
+      }
+    }
+    const failedCount = results.filter(result => result.status === "rejected").length;
+    if (throwOnFailure && failedCount > 0) {
+      throw new Error(`Failed to delete ${failedCount} progress report attachment${failedCount === 1 ? "" : "s"}`);
+    }
   }
 
   // Secure file download endpoints (replace static serving with authenticated handlers)
@@ -11132,6 +11161,537 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
+  // ─── Project Progress Reports ─────────────────────────────────────────────
+  const MAX_PROGRESS_REPORT_FILES = 10;
+  const progressReportMimeByExtension: Record<string, string> = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+  };
+
+  function hasProgressReportFileSignature(file: Express.Multer.File): boolean {
+    const buffer = file.buffer;
+    const extension = path.extname(file.originalname).toLowerCase();
+    const expectedMime = progressReportMimeByExtension[extension];
+    if (!expectedMime || file.mimetype !== expectedMime) return false;
+
+    if (extension === ".pdf") return buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+    if (extension === ".jpg" || extension === ".jpeg") {
+      return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    }
+    if (extension === ".png") {
+      return buffer.length >= 8
+        && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    }
+    if (extension === ".webp") {
+      return buffer.length >= 12
+        && buffer.subarray(0, 4).toString("ascii") === "RIFF"
+        && buffer.subarray(8, 12).toString("ascii") === "WEBP";
+    }
+
+    const isLegacyOffice = buffer.length >= 8
+      && buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+    if (extension === ".doc" || extension === ".xls") return isLegacyOffice;
+
+    const isZip = buffer.length >= 4
+      && buffer[0] === 0x50
+      && buffer[1] === 0x4b
+      && (
+        (buffer[2] === 0x03 && buffer[3] === 0x04)
+        || (buffer[2] === 0x05 && buffer[3] === 0x06)
+        || (buffer[2] === 0x07 && buffer[3] === 0x08)
+      );
+    if (!isZip) return false;
+    const archiveIndex = buffer.toString("latin1");
+    if (!archiveIndex.includes("[Content_Types].xml")) return false;
+    if (extension === ".docx") return archiveIndex.includes("word/");
+    if (extension === ".xlsx") return archiveIndex.includes("xl/");
+    return false;
+  }
+
+  const progressReportUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 25 * 1024 * 1024,
+      files: MAX_PROGRESS_REPORT_FILES,
+    },
+    fileFilter: (_req, file, cb) => {
+      const allowed = new Set([
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+      ]);
+      if (allowed.has(file.mimetype)) cb(null, true);
+      else cb(new Error("Only PDF, Word, Excel, JPG, PNG, and WebP files are supported"));
+    },
+  });
+  const handleProgressReportUpload = (req: any, res: any, next: any) => {
+    progressReportUpload.array("files", MAX_PROGRESS_REPORT_FILES)(req, res, (error: any) => {
+      if (error) return res.status(400).json({ error: error.message || "Attachment upload failed" });
+      const uploadedFiles = (req.files || []) as Express.Multer.File[];
+      if (uploadedFiles.some(file => !hasProgressReportFileSignature(file))) {
+        return res.status(400).json({
+          error: "One or more attachments do not match an allowed PDF, Word, Excel, JPG, PNG, or WebP file type",
+        });
+      }
+      next();
+    });
+  };
+
+  const progressReportBodySchema = z.object({
+    projectId: z.string().min(1, "Project is required"),
+    reportDate: z.string().min(1, "Report date is required"),
+    title: z.string().trim().min(1, "Title is required").max(200),
+    overallStatus: z.enum(["on_track", "at_risk", "delayed", "completed"]),
+    summary: z.string().trim().min(1, "Progress summary is required").max(10000),
+    challenges: z.string().trim().max(10000).optional().default(""),
+    nextSteps: z.string().trim().max(10000).optional().default(""),
+    shareWithClient: z.union([z.literal("true"), z.literal("false"), z.boolean()]).transform(v => v === true || v === "true"),
+  });
+
+  async function getProgressReportAccess(req: any) {
+    const userId = req.user?.id;
+    const orgId = req.orgId ?? null;
+    const [roleRow] = userId && orgId
+      ? await db.select({ role: userRoles.role }).from(userRoles).where(and(
+          eq(userRoles.userId, userId),
+          eq(userRoles.orgId, orgId),
+          eq(userRoles.isActive, true),
+        )).limit(1)
+      : [];
+    const role = roleRow?.role?.toLowerCase() || "client";
+    const projects = userId ? await storage.getProjectsForUser(userId, role, orgId) : [];
+    return { userId, orgId, role, projects, projectIds: projects.map((p: any) => p.id) };
+  }
+
+  async function loadProgressReportRows(reportIds: string[]) {
+    if (reportIds.length === 0) return new Map<string, any[]>();
+    const files = await db.select().from(progressReportAttachments)
+      .where(inArray(progressReportAttachments.reportId, reportIds))
+      .orderBy(progressReportAttachments.uploadedAt);
+    const byReport = new Map<string, any[]>();
+    for (const file of files) {
+      const list = byReport.get(file.reportId) || [];
+      list.push({
+        id: file.id,
+        reportId: file.reportId,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        fileSize: file.fileSize,
+        uploadedAt: file.uploadedAt,
+        downloadUrl: `/api/progress-reports/attachments/${file.id}/download`,
+      });
+      byReport.set(file.reportId, list);
+    }
+    return byReport;
+  }
+
+  async function finalizePendingProgressReportDeletion(reportId: string, orgId: string): Promise<boolean> {
+    const [pendingReport] = await db.select({ id: progressReports.id })
+      .from(progressReports)
+      .where(and(
+        eq(progressReports.id, reportId),
+        eq(progressReports.orgId, orgId),
+        eq(progressReports.deletionPending, true),
+      ))
+      .limit(1);
+    if (!pendingReport) return true;
+
+    try {
+      const attachments = await db.select({ filePath: progressReportAttachments.filePath })
+        .from(progressReportAttachments)
+        .where(and(
+          eq(progressReportAttachments.reportId, reportId),
+          eq(progressReportAttachments.orgId, orgId),
+        ));
+      await deleteUploadedObjects(attachments.map(attachment => attachment.filePath), true);
+      await db.delete(progressReports).where(and(
+        eq(progressReports.id, reportId),
+        eq(progressReports.orgId, orgId),
+        eq(progressReports.deletionPending, true),
+      ));
+      return true;
+    } catch (error) {
+      console.error(`Progress report deletion cleanup pending for ${reportId}:`, error);
+      return false;
+    }
+  }
+
+  let progressReportCleanupRunning = false;
+  async function processPendingProgressReportDeletions(): Promise<void> {
+    if (progressReportCleanupRunning) return;
+    progressReportCleanupRunning = true;
+    try {
+      const pendingReports = await db.select({
+        id: progressReports.id,
+        orgId: progressReports.orgId,
+      }).from(progressReports)
+        .where(eq(progressReports.deletionPending, true))
+        .limit(25);
+      for (const report of pendingReports) {
+        await finalizePendingProgressReportDeletion(report.id, report.orgId);
+      }
+    } catch (error) {
+      console.error("Failed to process pending progress report deletions:", error);
+    } finally {
+      progressReportCleanupRunning = false;
+    }
+  }
+
+  void processPendingProgressReportDeletions();
+  const progressReportCleanupTimer = setInterval(() => {
+    void processPendingProgressReportDeletions();
+  }, 5 * 60 * 1000);
+  progressReportCleanupTimer.unref();
+
+  app.get("/api/progress-reports", requireAuth, async (req: any, res) => {
+    try {
+      const access = await getProgressReportAccess(req);
+      if (!["admin", "designer", "project_manager"].includes(access.role)) {
+        return res.status(403).json({ error: "Staff access required" });
+      }
+      if (!access.orgId || access.projectIds.length === 0) return res.json([]);
+
+      const requestedProjectId = typeof req.query.projectId === "string" ? req.query.projectId : null;
+      if (requestedProjectId && !access.projectIds.includes(requestedProjectId)) {
+        return res.status(403).json({ error: "Access denied to this project" });
+      }
+
+      const where = and(
+        eq(progressReports.orgId, access.orgId),
+        eq(progressReports.deletionPending, false),
+        requestedProjectId
+          ? eq(progressReports.projectId, requestedProjectId)
+          : inArray(progressReports.projectId, access.projectIds),
+      );
+      const rows = await db.select({
+        id: progressReports.id,
+        projectId: progressReports.projectId,
+        orgId: progressReports.orgId,
+        reportDate: progressReports.reportDate,
+        title: progressReports.title,
+        overallStatus: progressReports.overallStatus,
+        summary: progressReports.summary,
+        challenges: progressReports.challenges,
+        nextSteps: progressReports.nextSteps,
+        shareWithClient: progressReports.shareWithClient,
+        createdBy: progressReports.createdBy,
+        createdAt: progressReports.createdAt,
+        updatedAt: progressReports.updatedAt,
+        authorFirstName: users.firstName,
+        authorLastName: users.lastName,
+        authorEmail: users.email,
+      }).from(progressReports)
+        .leftJoin(users, eq(users.id, progressReports.createdBy))
+        .where(where)
+        .orderBy(desc(progressReports.reportDate), desc(progressReports.createdAt));
+
+      const attachments = await loadProgressReportRows(rows.map(r => r.id));
+      res.json(rows.map(row => ({
+        ...row,
+        authorName: [row.authorFirstName, row.authorLastName].filter(Boolean).join(" ") || row.authorEmail || "Team member",
+        attachments: attachments.get(row.id) || [],
+      })));
+    } catch (error) {
+      console.error("Error fetching progress reports:", error);
+      res.status(500).json({ error: "Failed to fetch progress reports" });
+    }
+  });
+
+  app.post("/api/progress-reports", requireAuth, handleProgressReportUpload, async (req: any, res) => {
+    const uploadedObjectPaths: string[] = [];
+    let uploadsCommitted = false;
+    try {
+      const access = await getProgressReportAccess(req);
+      if (!["admin", "project_manager"].includes(access.role)) {
+        return res.status(403).json({ error: "Only admins and project managers can create progress reports" });
+      }
+      const parsed = progressReportBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid report" });
+      if (!access.orgId || !access.projectIds.includes(parsed.data.projectId)) {
+        return res.status(403).json({ error: "Access denied to this project" });
+      }
+
+      const uploadedFiles = req.files as Express.Multer.File[] | undefined;
+      if (uploadedFiles?.length) {
+        const incomingBytes = uploadedFiles.reduce((total, file) => total + file.size, 0);
+        await checkOrgLimit(access.orgId, "storageGb", incomingBytes);
+      }
+
+      const stagedAttachments: Array<{ file: Express.Multer.File; filePath: string }> = [];
+      if (uploadedFiles?.length) {
+        for (const file of uploadedFiles) {
+          const filePath = await uploadToObjectStorage(
+            file.buffer,
+            file.originalname,
+            access.userId,
+            file.mimetype,
+            undefined,
+          );
+          uploadedObjectPaths.push(filePath);
+          stagedAttachments.push({ file, filePath });
+        }
+      }
+
+      const report = await db.transaction(async (tx) => {
+        const [createdReport] = await tx.insert(progressReports).values({
+          projectId: parsed.data.projectId,
+          orgId: access.orgId,
+          reportDate: parsed.data.reportDate,
+          title: parsed.data.title,
+          overallStatus: parsed.data.overallStatus,
+          summary: parsed.data.summary,
+          challenges: parsed.data.challenges || null,
+          nextSteps: parsed.data.nextSteps || null,
+          shareWithClient: parsed.data.shareWithClient,
+          createdBy: access.userId,
+        }).returning();
+
+        if (stagedAttachments.length) {
+          await tx.insert(progressReportAttachments).values(stagedAttachments.map(({ file, filePath }) => ({
+            reportId: createdReport.id,
+            orgId: access.orgId,
+            fileName: file.originalname,
+            filePath,
+            mimeType: file.mimetype || "application/octet-stream",
+            fileSize: String(file.size),
+          })));
+        }
+        return createdReport;
+      });
+      uploadsCommitted = true;
+      res.status(201).json(report);
+    } catch (error: any) {
+      if (!uploadsCommitted) await deleteUploadedObjects(uploadedObjectPaths);
+      if (handleLimitError(res, error)) return;
+      if (error instanceof multer.MulterError) return res.status(400).json({ error: error.message });
+      console.error("Error creating progress report:", error);
+      res.status(500).json({ error: "Failed to create progress report" });
+    }
+  });
+
+  app.put("/api/progress-reports/:id", requireAuth, handleProgressReportUpload, async (req: any, res) => {
+    const uploadedObjectPaths: string[] = [];
+    let uploadsCommitted = false;
+    try {
+      const access = await getProgressReportAccess(req);
+      if (!["admin", "project_manager"].includes(access.role)) {
+        return res.status(403).json({ error: "Only admins and project managers can update progress reports" });
+      }
+      const [existing] = await db.select().from(progressReports)
+        .where(and(
+          eq(progressReports.id, req.params.id),
+          eq(progressReports.orgId, access.orgId),
+          eq(progressReports.deletionPending, false),
+        ))
+        .limit(1);
+      if (!existing || !access.projectIds.includes(existing.projectId)) {
+        return res.status(404).json({ error: "Progress report not found" });
+      }
+      const parsed = progressReportBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid report" });
+      if (!access.projectIds.includes(parsed.data.projectId)) {
+        return res.status(403).json({ error: "Access denied to this project" });
+      }
+
+      const reportUpdates = {
+        projectId: parsed.data.projectId,
+        reportDate: parsed.data.reportDate,
+        title: parsed.data.title,
+        overallStatus: parsed.data.overallStatus,
+        summary: parsed.data.summary,
+        challenges: parsed.data.challenges || null,
+        nextSteps: parsed.data.nextSteps || null,
+        shareWithClient: parsed.data.shareWithClient,
+        updatedAt: new Date(),
+      };
+
+      const uploadedFiles = req.files as Express.Multer.File[] | undefined;
+      let updated: any;
+      if (uploadedFiles?.length) {
+        const incomingBytes = uploadedFiles.reduce((total, file) => total + file.size, 0);
+        await checkOrgLimit(access.orgId, "storageGb", incomingBytes);
+        updated = await db.transaction(async (tx) => {
+          const lockedReport = await tx.execute(sql`
+            SELECT id
+            FROM progress_reports
+            WHERE id = ${existing.id}
+              AND org_id = ${access.orgId}
+              AND deletion_pending = FALSE
+            FOR UPDATE
+          `);
+          if (lockedReport.rows.length === 0) {
+            const unavailableError: any = new Error("Progress report not found");
+            unavailableError.progressReportUnavailable = true;
+            throw unavailableError;
+          }
+
+          const existingFiles = await tx.select({ id: progressReportAttachments.id })
+            .from(progressReportAttachments)
+            .where(and(
+              eq(progressReportAttachments.reportId, existing.id),
+              eq(progressReportAttachments.orgId, access.orgId),
+            ));
+          if (existingFiles.length + uploadedFiles.length > MAX_PROGRESS_REPORT_FILES) {
+            const limitError: any = new Error(
+              `A progress report can have up to ${MAX_PROGRESS_REPORT_FILES} attachments`,
+            );
+            limitError.progressReportAttachmentLimit = true;
+            throw limitError;
+          }
+
+          const [updatedReport] = await tx.update(progressReports)
+            .set(reportUpdates)
+            .where(and(
+              eq(progressReports.id, existing.id),
+              eq(progressReports.orgId, access.orgId),
+              eq(progressReports.deletionPending, false),
+            ))
+            .returning();
+
+          for (const file of uploadedFiles) {
+            const filePath = await uploadToObjectStorage(
+              file.buffer,
+              file.originalname,
+              access.userId,
+              file.mimetype,
+              undefined,
+            );
+            uploadedObjectPaths.push(filePath);
+            await tx.insert(progressReportAttachments).values({
+              reportId: existing.id,
+              orgId: access.orgId,
+              fileName: file.originalname,
+              filePath,
+              mimeType: file.mimetype || "application/octet-stream",
+              fileSize: String(file.size),
+            });
+          }
+          return updatedReport;
+        });
+        uploadsCommitted = true;
+      } else {
+        [updated] = await db.update(progressReports)
+          .set(reportUpdates)
+          .where(and(
+            eq(progressReports.id, existing.id),
+            eq(progressReports.orgId, access.orgId),
+            eq(progressReports.deletionPending, false),
+          ))
+          .returning();
+      }
+
+      res.json(updated);
+    } catch (error: any) {
+      if (!uploadsCommitted) await deleteUploadedObjects(uploadedObjectPaths);
+      if (error?.progressReportUnavailable) {
+        return res.status(404).json({ error: error.message });
+      }
+      if (error?.progressReportAttachmentLimit) {
+        return res.status(400).json({ error: error.message });
+      }
+      if (handleLimitError(res, error)) return;
+      if (error instanceof multer.MulterError) return res.status(400).json({ error: error.message });
+      console.error("Error updating progress report:", error);
+      res.status(500).json({ error: "Failed to update progress report" });
+    }
+  });
+
+  app.delete("/api/progress-reports/:id", requireAuth, async (req: any, res) => {
+    try {
+      const access = await getProgressReportAccess(req);
+      if (!["admin", "project_manager"].includes(access.role)) {
+        return res.status(403).json({ error: "Only admins and project managers can delete progress reports" });
+      }
+      const [existing] = await db.select().from(progressReports)
+        .where(and(
+          eq(progressReports.id, req.params.id),
+          eq(progressReports.orgId, access.orgId),
+          eq(progressReports.deletionPending, false),
+        ))
+        .limit(1);
+      if (!existing || !access.projectIds.includes(existing.projectId)) {
+        return res.status(404).json({ error: "Progress report not found" });
+      }
+      await db.transaction(async (tx) => {
+        const lockedReport = await tx.execute(sql`
+          SELECT id
+          FROM progress_reports
+          WHERE id = ${existing.id}
+            AND org_id = ${access.orgId}
+            AND deletion_pending = FALSE
+          FOR UPDATE
+        `);
+        if (lockedReport.rows.length === 0) {
+          const unavailableError: any = new Error("Progress report not found");
+          unavailableError.progressReportUnavailable = true;
+          throw unavailableError;
+        }
+        await tx.update(progressReports)
+          .set({ deletionPending: true, updatedAt: new Date() })
+          .where(and(
+            eq(progressReports.id, existing.id),
+            eq(progressReports.orgId, access.orgId),
+            eq(progressReports.deletionPending, false),
+          ));
+      });
+      const cleanupComplete = await finalizePendingProgressReportDeletion(existing.id, access.orgId);
+      res.status(cleanupComplete ? 200 : 202).json({
+        success: true,
+        pendingCleanup: !cleanupComplete,
+      });
+    } catch (error: any) {
+      if (error?.progressReportUnavailable) {
+        return res.status(404).json({ error: error.message });
+      }
+      console.error("Error deleting progress report:", error);
+      res.status(500).json({ error: "Failed to delete progress report" });
+    }
+  });
+
+  app.get("/api/progress-reports/attachments/:id/download", requireAuth, async (req: any, res) => {
+    try {
+      const access = await getProgressReportAccess(req);
+      const [row] = await db.select({
+        attachment: progressReportAttachments,
+        report: progressReports,
+      }).from(progressReportAttachments)
+        .innerJoin(progressReports, eq(progressReports.id, progressReportAttachments.reportId))
+        .where(and(
+          eq(progressReportAttachments.id, req.params.id),
+          eq(progressReportAttachments.orgId, access.orgId),
+          eq(progressReports.deletionPending, false),
+        )).limit(1);
+      if (!row || !access.projectIds.includes(row.report.projectId)) {
+        return res.status(404).json({ error: "Attachment not found" });
+      }
+      const isInternalStaff = ["admin", "designer", "project_manager"].includes(access.role);
+      if (!isInternalStaff && !row.report.shareWithClient) {
+        return res.status(403).json({ error: "This report has not been shared with the client" });
+      }
+      const objectStorageService = new ObjectStorageService();
+      const objectFile = await objectStorageService.getObjectEntityFile(row.attachment.filePath);
+      res.setHeader("Content-Disposition", `attachment; filename="${row.attachment.fileName.replace(/"/g, "")}"`);
+      res.setHeader("Content-Type", row.attachment.mimeType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      objectStorageService.downloadObject(objectFile, res);
+    } catch (error) {
+      console.error("Error downloading progress report attachment:", error);
+      res.status(500).json({ error: "Failed to download attachment" });
+    }
+  });
+
   // ===== Meeting Action Items Routes =====
   
   // Get action items for a meeting
@@ -12342,11 +12902,8 @@ Return your response in the following JSON format only (no markdown, no code blo
   // Returns all projects the logged-in user has access to
   app.get("/api/client-portal/projects", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
-      const userProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
-      res.json(userProjects);
+      const access = await getProgressReportAccess(req);
+      res.json(access.projects);
     } catch (error) {
       console.error('Error fetching client portal projects:', error);
       res.status(500).json({ error: "Failed to fetch projects" });
@@ -12356,25 +12913,29 @@ Return your response in the following JSON format only (no markdown, no code blo
   // Returns full portal data for a single project (with access verification)
   app.get("/api/client-portal/:projectId/summary", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
       const { projectId } = req.params;
 
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
-      const project = accessibleProjects.find(p => p.id === projectId);
+      const access = await getProgressReportAccess(req);
+      const project = access.projects.find(p => p.id === projectId);
       if (!project) {
         return res.status(403).json({ error: "Access denied to this project" });
       }
 
-      const [renders, moodboardItems, workingDrawings, specs, minutes, tasks] = await Promise.all([
+      const [renders, moodboardItems, workingDrawings, specs, minutes, tasks, sharedProgressReports] = await Promise.all([
         storage.getMoodboardsByProject(projectId, 'render'),
         storage.getMoodboardsByProject(projectId, 'moodboard'),
         storage.getDrawingsForProject(null, projectId, undefined, 'working'),
-        storage.getAllSpecifications((req.user as any).orgId ?? null),
+        storage.getAllSpecifications(access.orgId),
         storage.getMeetingMinutesByProject(projectId),
         storage.getTasksByProject(projectId),
+        db.select().from(progressReports).where(and(
+          eq(progressReports.projectId, projectId),
+          eq(progressReports.orgId, project.orgId!),
+          eq(progressReports.shareWithClient, true),
+          eq(progressReports.deletionPending, false),
+        )).orderBy(desc(progressReports.reportDate), desc(progressReports.createdAt)),
       ]);
+      const sharedReportFiles = await loadProgressReportRows(sharedProgressReports.map(report => report.id));
 
       let orgName: string | undefined;
       if (project.orgId) {
@@ -12393,6 +12954,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         specifications: specs,
         meetingMinutes: minutes,
         tasks,
+        progressReports: sharedProgressReports.map(report => ({
+          ...report,
+          attachments: sharedReportFiles.get(report.id) || [],
+        })),
         orgName,
       });
     } catch (error) {

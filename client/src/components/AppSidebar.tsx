@@ -56,6 +56,7 @@ const mainItems: NavigationItem[] = [
   { title: "Specifications", url: "/specifications", icon: FileText },
   { title: "Accessories Checklist", url: "/accessories-checklist", icon: PackageCheck },
   { title: "Meeting Minutes", url: "/meeting-minutes", icon: Calendar },
+  { title: "Progress Reports", url: "/progress-reports", icon: ClipboardList },
 ];
 
 // Reduced nav for project managers — only what pertains to their role
@@ -64,6 +65,7 @@ const projectManagerMainItems: NavigationItem[] = [
   { title: "Project scheduling", url: "/gantt-chart", icon: GanttChart },
   { title: "Working Drawings", url: "/working-drawings", icon: PenTool },
   { title: "SOPs", url: "/sops", icon: BookOpen },
+  { title: "Progress Reports", url: "/progress-reports", icon: ClipboardList },
 ];
 
 const settingsItems: NavigationItem[] = [

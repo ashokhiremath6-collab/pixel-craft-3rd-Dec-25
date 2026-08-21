@@ -858,6 +858,52 @@ export const insertMeetingActionItemSchema = createInsertSchema(meetingActionIte
 export type InsertMeetingActionItem = z.infer<typeof insertMeetingActionItemSchema>;
 export type MeetingActionItem = typeof meetingActionItems.$inferSelect;
 
+// Project progress reports uploaded by project managers
+export const progressReports = pgTable("progress_reports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  orgId: varchar("org_id").notNull(),
+  reportDate: date("report_date").notNull(),
+  title: text("title").notNull(),
+  overallStatus: text("overall_status").notNull().default("on_track"), // on_track | at_risk | delayed | completed
+  summary: text("summary").notNull(),
+  challenges: text("challenges"),
+  nextSteps: text("next_steps"),
+  shareWithClient: boolean("share_with_client").notNull().default(false),
+  deletionPending: boolean("deletion_pending").notNull().default(false),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+  updatedAt: timestamp("updated_at").notNull().default(sql`now()`),
+}, (table) => [
+  index("progress_reports_project_idx").on(table.projectId),
+  index("progress_reports_org_idx").on(table.orgId),
+  index("progress_reports_date_idx").on(table.reportDate),
+]);
+
+export const progressReportAttachments = pgTable("progress_report_attachments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  reportId: varchar("report_id").notNull().references(() => progressReports.id, { onDelete: "cascade" }),
+  orgId: varchar("org_id").notNull(),
+  fileName: text("file_name").notNull(),
+  filePath: text("file_path").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: decimal("file_size").notNull(),
+  uploadedAt: timestamp("uploaded_at").notNull().default(sql`now()`),
+}, (table) => [
+  index("progress_report_attachments_report_idx").on(table.reportId),
+  index("progress_report_attachments_org_idx").on(table.orgId),
+]);
+
+export const insertProgressReportSchema = createInsertSchema(progressReports).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertProgressReport = z.infer<typeof insertProgressReportSchema>;
+export type ProgressReport = typeof progressReports.$inferSelect;
+export type ProgressReportAttachment = typeof progressReportAttachments.$inferSelect;
+
 // Session storage table for Replit Auth
 export const sessions = pgTable(
   "sessions",

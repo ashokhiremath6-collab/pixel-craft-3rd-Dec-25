@@ -524,6 +524,51 @@ app.use((req, res, next) => {
     console.error("Failed to add name to catalogue_items:", err);
   }
 
+  // Create progress-report tables. The production migration runner can skip
+  // migrations after 0038, so keep this idempotent startup safeguard in sync
+  // with migration 0062.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS progress_reports (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        project_id VARCHAR NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        org_id VARCHAR NOT NULL,
+        report_date DATE NOT NULL,
+        title TEXT NOT NULL,
+        overall_status TEXT NOT NULL DEFAULT 'on_track',
+        summary TEXT NOT NULL,
+        challenges TEXT,
+        next_steps TEXT,
+        share_with_client BOOLEAN NOT NULL DEFAULT FALSE,
+        deletion_pending BOOLEAN NOT NULL DEFAULT FALSE,
+        created_by VARCHAR NOT NULL REFERENCES users(id),
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`ALTER TABLE progress_reports ADD COLUMN IF NOT EXISTS deletion_pending BOOLEAN NOT NULL DEFAULT FALSE`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_reports_project_idx ON progress_reports(project_id)`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_reports_org_idx ON progress_reports(org_id)`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_reports_date_idx ON progress_reports(report_date)`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_reports_deletion_pending_idx ON progress_reports(deletion_pending)`);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS progress_report_attachments (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        report_id VARCHAR NOT NULL REFERENCES progress_reports(id) ON DELETE CASCADE,
+        org_id VARCHAR NOT NULL,
+        file_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        file_size NUMERIC NOT NULL,
+        uploaded_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_report_attachments_report_idx ON progress_report_attachments(report_id)`);
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_report_attachments_org_idx ON progress_report_attachments(org_id)`);
+  } catch (err) {
+    console.error("Failed to create progress report tables:", err);
+  }
+
   // Create project_chat_reads table — tracks who has opened Chat for each project.
   // Used to enforce "badge clears only after 2+ others have read" rule.
   try {

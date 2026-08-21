@@ -35,6 +35,7 @@ import SpecificationsPage from "@/pages/SpecificationsPage";
 import SOPsPage from "@/pages/SOPsPage";
 import ProjectChatPage from "@/pages/ProjectChatPage";
 import MeetingMinutesPage from "@/pages/MeetingMinutesPage";
+import ProgressReportsPage from "@/pages/ProgressReportsPage";
 import WorksOrdersPage from "@/pages/WorksOrdersPage";
 import ClientPortalApp from "@/pages/ClientPortalApp";
 import VendorPortalApp from "@/pages/VendorPortalApp";
@@ -92,6 +93,7 @@ function Router() {
       <Route path="/catalogue" component={CataloguePage} />
       <Route path="/specifications" component={SpecificationsPage} />
       <Route path="/meeting-minutes" component={MeetingMinutesPage} />
+      <Route path="/progress-reports" component={ProgressReportsPage} />
       <Route path="/works-orders" component={WorksOrdersPage} />
       <Route path="/moodboards" component={MoodboardsPage} />
       <Route path="/working-drawings" component={WorkingDrawingsPage} />
