@@ -2410,10 +2410,23 @@ export default function ClientPortalApp({
             <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
               <LayoutDashboard className="h-7 w-7 text-muted-foreground" />
             </div>
-            <h2 className="text-lg font-semibold mb-2">No Projects Assigned</h2>
+            <h2 className="text-lg font-semibold mb-2">No projects assigned</h2>
             <p className="text-sm text-muted-foreground">
-              You don't have any projects assigned yet. Please contact your designer to get access.
+              {previewMode
+                ? "This is how the client portal looks before a project is assigned."
+                : "Your client account is signed in, but no projects have been assigned yet. Please contact your studio."}
             </p>
+            {!previewMode && user && (
+              <div className="mt-5 rounded-lg border bg-card px-4 py-3 text-left">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Signed in as</p>
+                <p className="mt-1 text-sm font-medium">{[user.firstName, user.lastName].filter(Boolean).join(" ") || "Client"}</p>
+                <p className="text-xs text-muted-foreground">{user.email}</p>
+                <Button variant="outline" className="mt-4 w-full" onClick={() => logout()}>
+                  <LogOut className="mr-2 h-4 w-4" />Sign out
+                </Button>
+              </div>
+            )}
+            {previewMode && <Button variant="outline" className="mt-5" onClick={onExitPreview}><ArrowLeft className="mr-2 h-4 w-4" />Exit preview</Button>}
           </div>
         </div>
       </SidebarProvider>

@@ -286,10 +286,14 @@ export interface IStorage {
   
   // Project Clients
   getProjectClients(projectId: string): Promise<ProjectClient[]>;
+  getProjectClientsForOrg(orgId: string): Promise<ProjectClient[]>;
   addProjectClient(client: InsertProjectClient): Promise<ProjectClient>;
   removeProjectClient(id: string): Promise<boolean>;
   getManagerProjectsByEmail(email: string): Promise<ProjectClient[]>;
   getProjectsByClientEmail(clientEmail: string, orgId?: string | null): Promise<Project[]>;
+  replaceClientProjectAccess(email: string, orgId: string, projectIds: string[]): Promise<ProjectClient[]>;
+  deleteProjectClientsByEmailAndOrg(email: string, orgId: string): Promise<void>;
+  replacePendingProjectInviteAssignments(invitationId: string, projectIds: string[], orgId: string, assignedBy: string): Promise<PendingProjectInviteAssignment[]>;
   
   // Project Vendors
   getAllProjectVendors(): Promise<ProjectVendor[]>;
@@ -1176,6 +1180,10 @@ export class MemStorage implements IStorage {
     return []; // Not implemented in MemStorage - using DBStorage
   }
 
+  async getProjectClientsForOrg(orgId: string): Promise<ProjectClient[]> {
+    return []; // Not implemented in MemStorage - using DBStorage
+  }
+
   async addProjectClient(client: InsertProjectClient): Promise<ProjectClient> {
     throw new Error("Not implemented in MemStorage - using DBStorage");
   }
@@ -1194,6 +1202,18 @@ export class MemStorage implements IStorage {
     return Array.from(this.projects.values()).filter(
       p => p.clientEmail === clientEmail && (!orgId || p.orgId === orgId),
     );
+  }
+
+  async replaceClientProjectAccess(_email: string, _orgId: string, _projectIds: string[]): Promise<ProjectClient[]> {
+    return []; // Not implemented in MemStorage - using DBStorage
+  }
+
+  async deleteProjectClientsByEmailAndOrg(_email: string, _orgId: string): Promise<void> {
+    // Not implemented in MemStorage - using DBStorage
+  }
+
+  async replacePendingProjectInviteAssignments(_invitationId: string, _projectIds: string[], _orgId: string, _assignedBy: string): Promise<PendingProjectInviteAssignment[]> {
+    return []; // Not implemented in MemStorage - using DBStorage
   }
 
   // Project Vendors
@@ -2334,8 +2354,15 @@ export class DBStorage implements IStorage {
     return await db.select().from(projectClients).where(eq(projectClients.projectId, projectId));
   }
 
+  async getProjectClientsForOrg(orgId: string): Promise<ProjectClient[]> {
+    return await db.select().from(projectClients).where(eq(projectClients.orgId, orgId));
+  }
+
   async addProjectClient(client: InsertProjectClient): Promise<ProjectClient> {
-    const result = await db.insert(projectClients).values(client).returning();
+    const result = await db.insert(projectClients).values({
+      ...client,
+      clientEmail: client.clientEmail.toLowerCase().trim(),
+    }).returning();
     return result[0];
   }
 
@@ -2353,13 +2380,68 @@ export class DBStorage implements IStorage {
     );
   }
 
+  async replaceClientProjectAccess(email: string, orgId: string, projectIds: string[]): Promise<ProjectClient[]> {
+    const normalizedEmail = email.toLowerCase().trim();
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    return await db.transaction(async (tx) => {
+      // Delete existing rows for this email+org
+      await tx.delete(projectClients).where(
+        and(
+          sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`,
+          eq(projectClients.orgId, orgId),
+        )
+      );
+      if (uniqueProjectIds.length === 0) return [];
+      // Insert new rows
+      const rows = uniqueProjectIds.map(projectId => ({
+        projectId,
+        clientEmail: normalizedEmail,
+        orgId,
+        clientName: null as string | null,
+        role: null as string | null,
+      }));
+      const result = await tx.insert(projectClients).values(rows).returning();
+      return result;
+    });
+  }
+
+  async deleteProjectClientsByEmailAndOrg(email: string, orgId: string): Promise<void> {
+    const normalizedEmail = email.toLowerCase().trim();
+    await db.delete(projectClients).where(
+      and(
+        sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`,
+        eq(projectClients.orgId, orgId),
+      )
+    );
+  }
+
+  async replacePendingProjectInviteAssignments(invitationId: string, projectIds: string[], orgId: string, assignedBy: string): Promise<PendingProjectInviteAssignment[]> {
+    const uniqueProjectIds = Array.from(new Set(projectIds));
+    return await db.transaction(async (tx) => {
+      // Delete all existing pending assignments for this invitation
+      await tx.delete(pendingProjectInviteAssignments)
+        .where(eq(pendingProjectInviteAssignments.invitationId, invitationId));
+      if (uniqueProjectIds.length === 0) return [];
+      const rows = uniqueProjectIds.map(projectId => ({
+        invitationId,
+        projectId,
+        orgId,
+        features: [] as string[],
+        assignedBy,
+      }));
+      const result = await tx.insert(pendingProjectInviteAssignments).values(rows).returning();
+      return result;
+    });
+  }
+
   async getProjectsByClientEmail(clientEmail: string, orgId?: string | null): Promise<Project[]> {
+    const normalizedEmail = clientEmail.toLowerCase().trim();
     // Get all project IDs that this client has access to
     const clientProjects = await db.select({ projectId: projectClients.projectId })
       .from(projectClients)
       .where(orgId
-        ? and(eq(projectClients.clientEmail, clientEmail), eq(projectClients.orgId, orgId))
-        : eq(projectClients.clientEmail, clientEmail));
+        ? and(sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`, eq(projectClients.orgId, orgId))
+        : sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`);
     
     if (clientProjects.length === 0) {
       return [];
@@ -2376,11 +2458,12 @@ export class DBStorage implements IStorage {
   private async getUserAccessibleProjects(userId: string): Promise<string[]> {
     const user = await this.getUser(userId);
     if (!user?.email) return [];
+    const normalizedEmail = user.email.toLowerCase().trim();
     
     // Get projects where user's email is in the project_clients table
     const userProjects = await db.select({ projectId: projectClients.projectId })
       .from(projectClients)
-      .where(eq(projectClients.clientEmail, user.email));
+      .where(sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`);
     
     return userProjects.map(p => p.projectId);
   }
@@ -2422,25 +2505,12 @@ export class DBStorage implements IStorage {
       return await db.select().from(projects).where(orgWhere);
     }
     
-    // Clients can only access projects where they're the client
-    // user was already fetched above for orgId; reuse it
+    if (role !== 'client') return [];
+
+    // Client portal authorization is controlled exclusively by project_clients.
+    // projects.clientEmail is contact metadata and must not restore revoked access.
     if (!user?.email) return [];
-    
-    // Get projects from both old clientEmail field and new projectClients table
-    const clientEmailProjects = await db.select().from(projects).where(effectiveOrgId
-      ? and(eq(projects.clientEmail, user.email), eq(projects.orgId, effectiveOrgId))
-      : eq(projects.clientEmail, user.email));
-    const projectClientProjects = await this.getProjectsByClientEmail(user.email, effectiveOrgId);
-    
-    // Combine and deduplicate
-    const projectIds = new Set([
-      ...clientEmailProjects.map(p => p.id),
-      ...projectClientProjects.map(p => p.id)
-    ]);
-    if (projectIds.size === 0) return [];
-    return await db.select().from(projects).where(effectiveOrgId
-      ? and(inArray(projects.id, Array.from(projectIds)), eq(projects.orgId, effectiveOrgId))
-      : inArray(projects.id, Array.from(projectIds)));
+    return await this.getProjectsByClientEmail(user.email, effectiveOrgId);
   }
 
   async getProjectVendorsForUser(userId: string, role: string, projectId?: string, orgId?: string | null): Promise<ProjectVendor[]> {

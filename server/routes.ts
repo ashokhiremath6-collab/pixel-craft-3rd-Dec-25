@@ -79,6 +79,7 @@ import {
   vendorInvoices,
   progressReports,
   progressReportAttachments,
+  projectClients,
   userRoles,
   users,
 } from "@shared/schema";
@@ -117,6 +118,24 @@ async function getActiveRoleRecord(req: any): Promise<any | undefined> {
 async function getActiveRequestRole(req: any): Promise<string> {
   const roleRecord = await getActiveRoleRecord(req);
   return roleRecord?.role?.toLowerCase() ?? "client";
+}
+
+async function clientHasProjectAccess(
+  userEmail: string | null | undefined,
+  projectId: string,
+  orgId: string | null | undefined,
+): Promise<boolean> {
+  const normalizedEmail = userEmail?.toLowerCase().trim();
+  if (!normalizedEmail || !orgId) return false;
+  const [access] = await db.select({ id: projectClients.id })
+    .from(projectClients)
+    .where(and(
+      eq(projectClients.projectId, projectId),
+      eq(projectClients.orgId, orgId),
+      sql`lower(${projectClients.clientEmail}) = ${normalizedEmail}`,
+    ))
+    .limit(1);
+  return Boolean(access);
 }
 
 // Strips sensitive credential fields before sending user data to the client
@@ -1024,7 +1043,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!workspaceRole) {
         return res.status(404).json({ error: "User is not an active member of this workspace." });
       }
+      const previousRole = workspaceRole.role;
       await storage.updateUserRoleForOrg(userId, orgId, role);
+
+      // If the user was previously a client and is now being changed to a non-client role,
+      // revoke their project_clients access for this org.
+      if (previousRole === 'client' && role !== 'client' && user.email) {
+        const normalizedEmail = user.email.toLowerCase().trim();
+        await storage.deleteProjectClientsByEmailAndOrg(normalizedEmail, orgId);
+      }
       
       res.json({ message: "Role updated successfully" });
     } catch (error) {
@@ -1077,6 +1104,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const targetRole = await storage.getUserRoleForOrg(userId, orgId);
       if (!targetRole) {
         return res.status(404).json({ error: "User is not an active member of this workspace." });
+      }
+      // Revoke project_clients access for client users being removed from the org
+      if (targetRole.role === 'client') {
+        const targetUser = await storage.getUser(userId);
+        if (targetUser?.email) {
+          const normalizedEmail = targetUser.email.toLowerCase().trim();
+          await storage.deleteProjectClientsByEmailAndOrg(normalizedEmail, orgId);
+        }
       }
       await storage.removeUserFromOrg(userId, orgId);
       res.json({ success: true });
@@ -1361,11 +1396,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const orgId = (req as any).orgId as string | null;
       if (!orgId) return res.json([]);
       const invites = await storage.getInvitationsByOrg(orgId);
+      const requestRole = await getActiveRequestRole(req);
+      const visibleInvites = requestRole === "admin"
+        ? invites
+        : invites.filter(invite => invite.role !== "client");
       const domains = process.env.REPLIT_DOMAINS;
       const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
-      const invitesWithUrl = invites.map(inv => ({
-        ...inv,
-        inviteUrl: `${baseUrl}/invite/${inv.token}`,
+      const invitesWithUrl = await Promise.all(visibleInvites.map(async (inv) => {
+        const pendingAssignments = await storage.getPendingProjectInviteAssignments(inv.id);
+        const projectIds = pendingAssignments.map(a => a.projectId);
+        return {
+          ...inv,
+          inviteUrl: `${baseUrl}/invite/${inv.token}`,
+          projectIds,
+        };
       }));
       res.json(invitesWithUrl);
     } catch (err) {
@@ -1387,9 +1431,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         inviteMessage: z.string().optional(),
         rfqDocumentPath: z.string().optional(),
         rfqDocumentName: z.string().optional(),
+        // Optional client-invite fields
+        projectIds: z.array(z.string()).optional(),
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-      const { email, role, linkedVendorId, inviteMessage, rfqDocumentPath, rfqDocumentName } = parsed.data;
+      const { email, role, linkedVendorId, inviteMessage, rfqDocumentPath, rfqDocumentName, projectIds } = parsed.data;
 
       const callerUser = await storage.getUser((req.user as any).id);
       const orgId = (req as any).orgId as string | null;
@@ -1401,6 +1447,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!org) return res.status(404).json({ error: "Organisation not found" });
 
       const normalizedEmail = email.toLowerCase().trim();
+
+      if (role === 'client' && await getActiveRequestRole(req) !== 'admin') {
+        return res.status(403).json({ error: "Only workspace admins can invite clients." });
+      }
+
+      const clientProjectIds = role === 'client'
+        ? Array.from(new Set(projectIds ?? []))
+        : [];
+      if (role === 'client' && clientProjectIds.length === 0) {
+        return res.status(400).json({ error: "Select at least one project before inviting a client." });
+      }
+
+      // Validate projectIds for client role
+      if (role === 'client') {
+        for (const pid of clientProjectIds) {
+          const proj = await storage.getProject(pid);
+          if (!proj || proj.orgId !== orgId) {
+            return res.status(400).json({ error: `Project ${pid} does not belong to this organisation.` });
+          }
+        }
+      }
 
       // Check if already a member — vendors are allowed to receive new RFQs even if already in the org
       const existingUser = await storage.getUserByEmail(normalizedEmail);
@@ -1444,6 +1511,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...(rfqDocumentName ? { rfqDocumentName } : {}),
       });
 
+      // Persist pending project selections for client invitations
+      if (role === 'client') {
+        await storage.replacePendingProjectInviteAssignments(
+          invitation.id,
+          clientProjectIds,
+          orgId,
+          callerUser.id,
+        );
+      }
+
       const domains = process.env.REPLIT_DOMAINS;
       const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
       const inviterName = [callerUser.firstName, callerUser.lastName].filter(Boolean).join(" ") || callerUser.email || "A team member";
@@ -1461,7 +1538,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const inviteUrl = `${baseUrl}/invite/${token}`;
-      res.status(201).json({ ...invitation, inviteUrl, emailSent });
+      const pendingProjectIds = role === 'client' ? clientProjectIds : [];
+      res.status(201).json({ ...invitation, inviteUrl, emailSent, projectIds: pendingProjectIds });
     } catch (err: any) {
       if (err.limitExceeded) return res.status(403).json({ error: err.message, limitExceeded: true, current: err.current, limit: err.limit, resource: err.resource });
       console.error("Send invitation error:", err);
@@ -1479,6 +1557,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const orgInvites = await storage.getInvitationsByOrg(orgId);
       const invite = orgInvites.find((i) => i.id === req.params.id);
       if (!invite) return res.status(404).json({ error: "Invitation not found." });
+      if (invite.role === "client" && await getActiveRequestRole(req) !== "admin") {
+        return res.status(403).json({ error: "Only workspace admins can revoke client invitations." });
+      }
 
       await storage.revokeInvitation(req.params.id);
       res.json({ success: true });
@@ -1499,6 +1580,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const invites = await storage.getInvitationsByOrg(orgId);
       const invite = invites.find((i) => i.id === req.params.id);
       if (!invite) return res.status(404).json({ error: "Invitation not found" });
+      if (invite.role === "client" && await getActiveRequestRole(req) !== "admin") {
+        return res.status(403).json({ error: "Only workspace admins can resend client invitations." });
+      }
 
       const newToken = randomUUID();
       const newExpiry = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
@@ -1519,6 +1603,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (err) {
       console.error("Resend invitation error:", err);
       res.status(500).json({ error: "Failed to resend invitation" });
+    }
+  });
+
+  // PUT /api/invitations/:invitationId/client-projects — replace pending project selections for a client invitation
+  app.put("/api/invitations/:invitationId/client-projects", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+
+      const parsed = parseBody(z.object({
+        projectIds: z.array(z.string()).min(1, "Assign at least one project to the pending client invitation."),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { projectIds } = parsed.data;
+
+      // Verify the invitation belongs to this org and is a pending client invitation
+      const orgInvites = await storage.getInvitationsByOrg(orgId);
+      const invite = orgInvites.find(i => i.id === req.params.invitationId);
+      if (!invite) return res.status(404).json({ error: "Invitation not found." });
+      if (invite.acceptedAt) return res.status(400).json({ error: "Invitation has already been accepted." });
+      if (invite.role !== 'client') return res.status(400).json({ error: "Project selections are only valid for client invitations." });
+
+      // Validate each projectId belongs to this org
+      for (const pid of projectIds) {
+        const proj = await storage.getProject(pid);
+        if (!proj || proj.orgId !== orgId) {
+          return res.status(400).json({ error: `Project ${pid} does not belong to this organisation.` });
+        }
+      }
+
+      const callerUser = await storage.getUser((req.user as any).id);
+      const pending = await storage.replacePendingProjectInviteAssignments(
+        invite.id,
+        projectIds,
+        orgId,
+        callerUser?.id ?? (req.user as any).id,
+      );
+
+      res.json({ projectIds: pending.map(p => p.projectId) });
+    } catch (err) {
+      console.error("Update client-projects error:", err);
+      res.status(500).json({ error: "Failed to update project selections" });
     }
   });
 
@@ -1548,25 +1674,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  const applyPendingInvitationProjectAccess = async (invitationId: string, userId: string) => {
+  const applyPendingInvitationProjectAccess = async (invitationId: string, userId: string, role?: string) => {
     const pendingAssignments = await storage.getPendingProjectInviteAssignments(invitationId);
     for (const pending of pendingAssignments) {
       const project = await storage.getProject(pending.projectId);
       if (!project || project.orgId !== pending.orgId) {
         throw new Error("Pending project assignment is no longer valid");
       }
-      await storage.assignUserToProject({
-        userId,
-        projectId: pending.projectId,
-        assignedBy: pending.assignedBy,
-        orgId: pending.orgId,
-      });
-      await storage.setProjectFeaturePermission(
-        userId,
-        pending.projectId,
-        pending.orgId,
-        pending.features,
+    }
+
+    if (role === 'client' && pendingAssignments.length > 0) {
+      const user = await storage.getUser(userId);
+      if (!user?.email) {
+        throw new Error("Client account has no email address");
+      }
+      const pendingOrgId = pendingAssignments[0].orgId;
+      if (pendingAssignments.some(pending => pending.orgId !== pendingOrgId)) {
+        throw new Error("Pending client projects span multiple workspaces");
+      }
+      await storage.replaceClientProjectAccess(
+        user.email,
+        pendingOrgId,
+        pendingAssignments.map(pending => pending.projectId),
       );
+    } else {
+      for (const pending of pendingAssignments) {
+        // Staff roles (designer, project_manager) use user_project_assignments
+        await storage.assignUserToProject({
+          userId,
+          projectId: pending.projectId,
+          assignedBy: pending.assignedBy,
+          orgId: pending.orgId,
+        });
+        await storage.setProjectFeaturePermission(
+          userId,
+          pending.projectId,
+          pending.orgId,
+          pending.features,
+        );
+      }
     }
     if (pendingAssignments.length > 0) {
       await storage.deletePendingProjectInviteAssignments(invitationId);
@@ -1604,7 +1750,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             await storage.setUserRoleLinkedVendor(existing.id, invite.linkedVendorId);
           }
         }
-        await applyPendingInvitationProjectAccess(invite.id, existing.id);
+        await applyPendingInvitationProjectAccess(invite.id, existing.id, invite.role);
         await storage.acceptInvitation(req.params.token);
 
         // Notify the inviter (if non-admin and opted in) that their invitation was accepted
@@ -1661,7 +1807,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         linkedVendorId: invite.linkedVendorId ?? null,
         orgId: invite.orgId,
       });
-      await applyPendingInvitationProjectAccess(invite.id, newUser.id);
+      await applyPendingInvitationProjectAccess(invite.id, newUser.id, invite.role);
       await storage.acceptInvitation(req.params.token);
 
       // Notify the inviter (if non-admin and opted in) that their invitation was accepted
@@ -2389,43 +2535,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Stamp orgId so the project is org-scoped for usage counting
       const project = await storage.createProject({ ...parsed, orgId: user.orgId ?? null });
 
-      // Auto-populate project_clients when clientEmail is set on a new project so
-      // clients can access the portal without the admin needing to use the separate
-      // Client Access Management page.
-      if (project.clientEmail?.trim()) {
-        try {
-          await storage.addProjectClient({
-            projectId: project.id,
-            clientEmail: project.clientEmail.trim().toLowerCase(),
-            clientName: project.clientName || null,
-            role: 'client',
-            orgId: user.orgId ?? null,
-          });
-        } catch (dupErr: any) {
-          // Ignore duplicate-key errors — the record already exists
-          if (!dupErr?.message?.includes('unique') && !dupErr?.code?.includes('23505')) throw dupErr;
-        }
-      }
-
       res.status(201).json(project);
     } catch (error: any) {
       if (error.limitExceeded) return res.status(403).json({ error: error.message, limitExceeded: true, current: error.current, limit: error.limit, resource: error.resource });
       res.status(400).json({ error: "Invalid project data" });
     }
   });
-
-  // Helper: whenever clientEmail is set on a project, ensure a matching row exists in
-  // project_clients so clients can access the portal via the standard access-control path.
-  async function syncProjectClientEmail(projectId: string, clientEmail: string | null | undefined, clientName: string | null | undefined, orgId: string | null | undefined) {
-    const email = clientEmail?.trim().toLowerCase();
-    if (!email) return;
-    try {
-      await storage.addProjectClient({ projectId, clientEmail: email, clientName: clientName ?? null, role: 'client', orgId: orgId ?? null });
-    } catch (dupErr: any) {
-      // Ignore duplicate-key violations — the row already exists
-      if (!dupErr?.message?.includes('unique') && !dupErr?.code?.includes('23505')) throw dupErr;
-    }
-  }
 
   app.put("/api/projects/:id", requireAuth, async (req, res) => {
     try {
@@ -2445,8 +2560,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!project) {
           return res.status(404).json({ error: "Project not found" });
         }
-        // Sync clientEmail → project_clients so clients can access the portal
-        await syncProjectClientEmail(project.id, project.clientEmail, project.clientName, project.orgId);
         // Notify assigned non-admin users who have projectUpdates enabled
         try {
           const assignments = await storage.getUsersAssignedToProject(project.id);
@@ -2525,8 +2638,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!project) {
           return res.status(404).json({ error: "Project not found" });
         }
-        // Sync clientEmail → project_clients so clients can access the portal
-        await syncProjectClientEmail(project.id, project.clientEmail, project.clientName, project.orgId);
         // Notify assigned non-admin users who have projectUpdates enabled
         try {
           const assignments = await storage.getUsersAssignedToProject(project.id);
@@ -2897,9 +3008,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/projects/:projectId/clients", requireAdmin, async (req, res) => {
+  app.get("/api/projects/:projectId/clients", requireAdminOnly, async (req, res) => {
     try {
-      const clients = await storage.getProjectClients(req.params.projectId);
+      const orgId = (req as any).orgId as string | null;
+      const { projectId } = req.params;
+      // Harden: ensure project belongs to this org
+      const project = await storage.getProject(projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const clients = await storage.getProjectClients(projectId);
       res.json(clients);
     } catch (error) {
       console.error('Get project clients error:', error);
@@ -2907,13 +3025,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/projects/:projectId/clients", requireAdmin, async (req, res) => {
+  app.post("/api/projects/:projectId/clients", requireAdminOnly, async (req, res) => {
     try {
+      const orgId = (req as any).orgId as string | null;
+      const { projectId } = req.params;
+      // Harden: ensure project belongs to this org
+      const project = await storage.getProject(projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
       const { insertProjectClientSchema } = await import("@shared/schema");
       const parsed = insertProjectClientSchema.parse({
         ...req.body,
-        projectId: req.params.projectId,
-        orgId: (req.user as any).orgId ?? null,
+        projectId,
+        orgId,
       });
       const client = await storage.addProjectClient(parsed);
       res.status(201).json(client);
@@ -2923,8 +3048,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/project-clients/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/project-clients/:id", requireAdminOnly, async (req, res) => {
     try {
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+      // Harden: verify this project-client record belongs to the active org
+      const allOrgClients = await storage.getProjectClientsForOrg(orgId);
+      const target = allOrgClients.find(c => c.id === req.params.id);
+      if (!target) {
+        return res.status(404).json({ error: "Project client not found" });
+      }
       const deleted = await storage.removeProjectClient(req.params.id);
       if (!deleted) {
         return res.status(404).json({ error: "Project client not found" });
@@ -2932,6 +3065,64 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to remove project client" });
+    }
+  });
+
+  // GET /api/client-project-access — list all client project access rows for the active org
+  app.get("/api/client-project-access", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+      const rows = await storage.getProjectClientsForOrg(orgId);
+      res.json({ clients: rows });
+    } catch (err) {
+      console.error("Get client-project-access error:", err);
+      res.status(500).json({ error: "Failed to fetch client project access" });
+    }
+  });
+
+  // PUT /api/client-project-access/:userId — replace accepted client's project_clients for the active org
+  app.put("/api/client-project-access/:userId", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+
+      const parsed = parseBody(z.object({
+        projectIds: z.array(z.string()),
+      }), req.body);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      const { projectIds } = parsed.data;
+
+      const { userId } = req.params;
+
+      // Validate target user membership in this org
+      const targetUser = await storage.getUser(userId);
+      if (!targetUser) return res.status(404).json({ error: "User not found." });
+      if (!targetUser.email) return res.status(400).json({ error: "Target user has no email address." });
+
+      const workspaceRole = await storage.getUserRoleForOrg(userId, orgId);
+      if (!workspaceRole || !workspaceRole.isActive) {
+        return res.status(404).json({ error: "User is not an active member of this workspace." });
+      }
+      if (workspaceRole.role !== 'client') {
+        return res.status(400).json({ error: "Project access management via this endpoint is only for users with the client role." });
+      }
+
+      // Validate each project belongs to this org
+      for (const pid of projectIds) {
+        const proj = await storage.getProject(pid);
+        if (!proj || proj.orgId !== orgId) {
+          return res.status(400).json({ error: `Project ${pid} does not belong to this organisation.` });
+        }
+      }
+
+      const normalizedEmail = targetUser.email.toLowerCase().trim();
+      await storage.replaceClientProjectAccess(normalizedEmail, orgId, projectIds);
+
+      res.json({ projectIds });
+    } catch (err) {
+      console.error("Put client-project-access error:", err);
+      res.status(500).json({ error: "Failed to update client project access" });
     }
   });
 
@@ -18329,16 +18520,16 @@ Return your response in the following JSON format only (no markdown, no code blo
         const [proj] = await db.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, orgId))).limit(1);
         if (!proj) return res.status(403).json({ error: "Access denied" });
       } else {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         // Client: must be mapped to this project via projectClients AND project must be in same org
         const [proj] = await db.select().from(projects).where(and(eq(projects.id, projectId), eq(projects.orgId, orgId))).limit(1);
         if (!proj) return res.status(403).json({ error: "Access denied" });
         // projectClients uses clientEmail (no userId column) — match by user email
         const userEmail = (req.user as any)?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       const rows = await db
@@ -18388,14 +18579,14 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (existing.orgId !== orgId) return res.status(403).json({ error: "Access denied" });
 
       if (!isStaff) {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         // Client: verify project access via projectClients
         if (!existing.projectId) return res.status(403).json({ error: "Access denied" });
         const userEmail = (req.user as any)?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, existing.projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, existing.projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       // Only pending → acknowledged
@@ -18433,14 +18624,14 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (existing.orgId !== orgId) return res.status(403).json({ error: "Access denied" });
 
       if (!isStaff) {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         // Client: verify project access via projectClients (clientEmail match)
         if (!existing.projectId) return res.status(403).json({ error: "Access denied" });
         const userEmail = (req.user as any)?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, existing.projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, existing.projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       // Enforce state machine: pending OR acknowledged -> client_paid is valid
@@ -18695,12 +18886,12 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!proj) return res.status(403).json({ error: "Access denied" });
 
       if (!isStaff) {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         const userEmail = req.user?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       const { or, isNull } = await import("drizzle-orm");
@@ -18734,12 +18925,12 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!proj) return res.status(403).json({ error: "Access denied" });
 
       if (!isStaff) {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         const userEmail = req.user?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       const { or: orVL, isNull: isNullVL } = await import("drizzle-orm");
@@ -18775,12 +18966,12 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!proj) return res.status(403).json({ error: "Access denied" });
 
       if (!isStaff) {
+        if (role !== "client") return res.status(403).json({ error: "Access denied" });
         const userEmail = req.user?.email;
         if (!userEmail) return res.status(403).json({ error: "Access denied" });
-        const hasAccess = await db.select().from(projectClients)
-          .where(and(eq(projectClients.projectId, projectId), eq(projectClients.clientEmail, userEmail)))
-          .limit(1);
-        if (hasAccess.length === 0) return res.status(403).json({ error: "Access denied" });
+        if (!await clientHasProjectAccess(userEmail, projectId, orgId)) {
+          return res.status(403).json({ error: "Access denied" });
+        }
       }
 
       const rows = await db.select({

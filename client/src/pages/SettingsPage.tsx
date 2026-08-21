@@ -60,6 +60,16 @@ interface Invitation {
   expiresAt: string;
   createdAt: string;
   inviteUrl?: string;
+  projectIds?: string[];
+}
+
+interface ProjectClient {
+  id: string;
+  projectId: string;
+  clientEmail: string;
+  clientName: string | null;
+  role: string | null;
+  orgId: string | null;
 }
 
 const inviteSchema = z.object({
@@ -77,6 +87,15 @@ export default function SettingsPage() {
   const [selectedRole, setSelectedRole] = useState<string>("");
   const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
   const [showUserLimitDialog, setShowUserLimitDialog] = useState(false);
+  const [inviteProjectIds, setInviteProjectIds] = useState<string[]>([]);
+  const [accessEditor, setAccessEditor] = useState<{
+    targetType: "member" | "invitation";
+    targetId: string;
+    label: string;
+    projectIds: string[];
+  } | null>(null);
+  const [accessDraft, setAccessDraft] = useState<string[]>([]);
+  const [confirmAccessSave, setConfirmAccessSave] = useState(false);
 
   const inviteForm = useForm<InviteValues>({
     resolver: zodResolver(inviteSchema),
@@ -103,6 +122,17 @@ export default function SettingsPage() {
   const { data: invitations, isLoading: invitationsLoading } = useQuery<Invitation[]>({
     queryKey: ["/api/invitations"],
     enabled: isAdmin && !!currentUser?.orgId,
+  });
+
+  const { data: clientAccess = [], isLoading: clientAccessLoading } = useQuery<ProjectClient[]>({
+    queryKey: ["/api/client-project-access"],
+    enabled: isAdmin,
+    queryFn: async () => {
+      const res = await fetch("/api/client-project-access", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load client project access");
+      const body = await res.json();
+      return body.clients ?? [];
+    },
   });
 
   const { data: billingStatus } = useQuery<BillingStatus>({
@@ -336,13 +366,17 @@ export default function SettingsPage() {
 
   const sendInviteMutation = useMutation({
     mutationFn: async (values: InviteValues) => {
-      const res = await apiRequest("POST", "/api/invitations", values);
+      const res = await apiRequest("POST", "/api/invitations", {
+        ...values,
+        ...(values.role === "client" ? { projectIds: inviteProjectIds } : {}),
+      });
       return res.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/invitations"] });
       queryClient.invalidateQueries({ queryKey: ["/api/billing/usage"] });
       inviteForm.reset();
+      setInviteProjectIds([]);
       if (!data.emailSent && data.inviteUrl) {
         toast({
           title: "Invitation created — email not sent",
@@ -357,6 +391,32 @@ export default function SettingsPage() {
     onError: (error: Error) => {
       toast({ title: "Failed to send invitation", description: error.message, variant: "destructive" });
     },
+  });
+
+  const saveClientAccessMutation = useMutation({
+    mutationFn: async ({ userId, projectIds }: { userId: string; projectIds: string[] }) => {
+      const res = await apiRequest("PUT", `/api/client-project-access/${userId}`, { projectIds });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/client-project-access"] });
+      setAccessEditor(null);
+      toast({ title: "Project access updated" });
+    },
+    onError: (error: Error) => toast({ title: "Could not update project access", description: error.message, variant: "destructive" }),
+  });
+
+  const saveInvitationAccessMutation = useMutation({
+    mutationFn: async ({ invitationId, projectIds }: { invitationId: string; projectIds: string[] }) => {
+      const res = await apiRequest("PUT", `/api/invitations/${invitationId}/client-projects`, { projectIds });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/invitations"] });
+      setAccessEditor(null);
+      toast({ title: "Invitation access updated" });
+    },
+    onError: (error: Error) => toast({ title: "Could not update invitation access", description: error.message, variant: "destructive" }),
   });
 
   const linkVendorMutation = useMutation({
@@ -404,6 +464,29 @@ export default function SettingsPage() {
       return;
     }
     updateRoleMutation.mutate({ userId, role: selectedRole });
+  };
+
+  const openAccessEditor = (
+    targetType: "member" | "invitation",
+    targetId: string,
+    label: string,
+    projectIds: string[],
+  ) => {
+    setAccessEditor({ targetType, targetId, label, projectIds });
+    setAccessDraft(projectIds);
+    setConfirmAccessSave(false);
+  };
+
+  const toggleAccessProject = (projectId: string) => {
+    setAccessDraft(current => current.includes(projectId) ? current.filter(id => id !== projectId) : [...current, projectId]);
+  };
+
+  const getClientProjectIds = (email: string | null) => {
+    const normalizedEmail = email?.toLowerCase().trim();
+    if (!normalizedEmail) return [];
+    return clientAccess
+      .filter(item => item.clientEmail.toLowerCase().trim() === normalizedEmail)
+      .map(item => item.projectId);
   };
 
   const getRoleBadgeVariant = (role: string | null) => {
@@ -870,7 +953,13 @@ export default function SettingsPage() {
           <CardContent className="space-y-6">
             <Form {...inviteForm}>
               <form
-                onSubmit={inviteForm.handleSubmit((v) => sendInviteMutation.mutate(v))}
+                onSubmit={inviteForm.handleSubmit((v) => {
+                  if (v.role === "client" && inviteProjectIds.length === 0) {
+                    toast({ title: "Assign at least one project", description: "Clients need project access before they can sign in.", variant: "destructive" });
+                    return;
+                  }
+                  sendInviteMutation.mutate(v);
+                })}
                 className="flex flex-col sm:flex-row gap-3"
               >
                 <FormField
@@ -890,7 +979,13 @@ export default function SettingsPage() {
                   name="role"
                   render={({ field }) => (
                     <FormItem className="w-full sm:w-48">
-                      <Select onValueChange={field.onChange} value={field.value}>
+                      <Select
+                        onValueChange={(value) => {
+                          field.onChange(value);
+                          if (value !== "client") setInviteProjectIds([]);
+                        }}
+                        value={field.value}
+                      >
                         <FormControl>
                           <SelectTrigger>
                             <SelectValue placeholder="Select role" />
@@ -930,6 +1025,19 @@ export default function SettingsPage() {
                     )}
                   />
                 )}
+                {inviteForm.watch("role") === "client" && (
+                  <div className="w-full sm:w-72 rounded-md border bg-muted/20 p-3 space-y-2">
+                    <p className="text-xs font-medium">Projects this client can view</p>
+                    {projectsLoading ? <p className="text-xs text-muted-foreground">Loading projects…</p> :
+                      projects?.length ? projects.map(project => (
+                        <label key={project.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                          <Checkbox checked={inviteProjectIds.includes(project.id)} onCheckedChange={() => setInviteProjectIds(ids => ids.includes(project.id) ? ids.filter(id => id !== project.id) : [...ids, project.id])} />
+                          <span className="truncate">{project.projectName}</span>
+                        </label>
+                      )) : <p className="text-xs text-muted-foreground">Create a project first.</p>}
+                    {inviteProjectIds.length === 0 && <p className="text-xs text-destructive">Select at least one project</p>}
+                  </div>
+                )}
                 <Button type="submit" disabled={sendInviteMutation.isPending}>
                   {sendInviteMutation.isPending ? "Sending…" : (
                     <><Mail className="h-4 w-4 mr-2" />Send invite</>
@@ -961,6 +1069,11 @@ export default function SettingsPage() {
                             {expired && (
                               <span className="text-xs text-destructive flex items-center gap-1">
                                 <Clock className="h-3 w-3" />Expired
+                              </span>
+                            )}
+                            {inv.role === "client" && (
+                              <span className="text-xs text-muted-foreground truncate max-w-[260px]">
+                                {(inv.projectIds ?? []).map(id => projects?.find(p => p.id === id)?.projectName ?? "Unknown project").join(", ") || "No projects assigned"}
                               </span>
                             )}
                           </div>
@@ -999,6 +1112,20 @@ export default function SettingsPage() {
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
+                        {inv.role === "client" && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <button type="button" className="rounded-md border p-2 text-muted-foreground hover:text-foreground" aria-label={`Manage project access for ${inv.email}`}>
+                                <MoreHorizontal className="h-4 w-4" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onSelect={() => openAccessEditor("invitation", inv.id, inv.email, inv.projectIds ?? [])}>
+                                <Settings2 className="h-4 w-4 mr-2" />Manage project access
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </div>
                     </div>
                   );
@@ -1056,6 +1183,16 @@ export default function SettingsPage() {
                       <p className="text-sm text-muted-foreground truncate" data-testid={`text-user-email-${user.id}`}>
                         {user.email}
                       </p>
+                      {user.role === "client" && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {clientAccessLoading ? "Loading project access…" : (() => {
+                            const names = getClientProjectIds(user.email)
+                              .map(projectId => projects?.find(project => project.id === projectId)?.projectName)
+                              .filter(Boolean) as string[];
+                            return names.length ? `${names.length} project${names.length === 1 ? "" : "s"}: ${names.join(", ")}` : "No projects assigned";
+                          })()}
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground mt-1">
                         User ID: <code className="text-xs">{user.id}</code>
                       </p>
@@ -1146,6 +1283,22 @@ export default function SettingsPage() {
                             Preview Access
                           </Button>
                         )
+                      )}
+                      {user.role === "client" && !isEditing && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button type="button" className="rounded-md border p-2 text-muted-foreground hover:text-foreground" aria-label={`Manage project access for ${user.email}`}>
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => {
+                              openAccessEditor("member", user.id, user.email ?? "Client", getClientProjectIds(user.email));
+                            }}>
+                              <Settings2 className="h-4 w-4 mr-2" />Manage project access
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       )}
                       {user.id !== currentUser?.id && !isEditing && (
                         <Button
@@ -1553,6 +1706,74 @@ export default function SettingsPage() {
           >
             {removeUserMutation.isPending ? "Removing…" : "Remove user"}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={!!accessEditor} onOpenChange={(open) => { if (!open) setAccessEditor(null); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Manage project access</DialogTitle>
+          <DialogDescription>
+            Choose which projects {accessEditor?.label ?? "this client"} can view. Changes apply to this client only.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 py-2 max-h-72 overflow-y-auto">
+          {projects?.length ? projects.map(project => (
+            <label key={project.id} className="flex items-center gap-3 rounded-md border p-3 cursor-pointer hover:bg-muted/40">
+              <Checkbox checked={accessDraft.includes(project.id)} onCheckedChange={() => toggleAccessProject(project.id)} />
+              <span className="text-sm">{project.projectName}</span>
+            </label>
+          )) : <p className="text-sm text-muted-foreground">No projects available.</p>}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => setAccessEditor(null)}>Cancel</Button>
+          <Button onClick={() => {
+            if (!accessEditor) return;
+            if (accessEditor.targetType === "invitation" && accessDraft.length === 0) {
+              toast({
+                title: "Assign at least one project",
+                description: "A pending Client invitation must include project access.",
+                variant: "destructive",
+              });
+              return;
+            }
+            const removed = accessEditor.projectIds.some(id => !accessDraft.includes(id));
+            if (removed) {
+              setConfirmAccessSave(true);
+              return;
+            }
+            if (accessEditor.targetType === "invitation") {
+              saveInvitationAccessMutation.mutate({ invitationId: accessEditor.targetId, projectIds: accessDraft });
+            } else {
+              saveClientAccessMutation.mutate({ userId: accessEditor.targetId, projectIds: accessDraft });
+            }
+          }} disabled={saveClientAccessMutation.isPending || saveInvitationAccessMutation.isPending}>
+            Save access
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={confirmAccessSave} onOpenChange={setConfirmAccessSave}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove project access?</DialogTitle>
+          <DialogDescription>
+            Removing access means this client will no longer be able to view one or more projects. Continue?
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => setConfirmAccessSave(false)}>Keep access</Button>
+          <Button variant="destructive" onClick={() => {
+            if (!accessEditor) return;
+            if (accessEditor.targetType === "invitation") {
+              saveInvitationAccessMutation.mutate({ invitationId: accessEditor.targetId, projectIds: accessDraft });
+            } else {
+              saveClientAccessMutation.mutate({ userId: accessEditor.targetId, projectIds: accessDraft });
+            }
+            setConfirmAccessSave(false);
+          }}>Remove and save</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

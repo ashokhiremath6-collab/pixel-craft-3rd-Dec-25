@@ -21,7 +21,7 @@ const step1Schema = z.object({
 
 const inviteSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
-  role: z.enum(["admin", "designer", "project_manager", "client"]),
+  role: z.enum(["admin", "designer", "project_manager"]),
 });
 
 type Step1Values = z.infer<typeof step1Schema>;
@@ -219,7 +219,6 @@ export default function OnboardingWizard({ orgId }: OnboardingWizardProps) {
                               <SelectItem value="admin">Admin — full access</SelectItem>
                               <SelectItem value="designer">Designer — manage content</SelectItem>
                               <SelectItem value="project_manager">Project Manager — assigned projects</SelectItem>
-                              <SelectItem value="client">Client — read-only portal</SelectItem>
                             </SelectContent>
                           </Select>
                           <FormMessage />
