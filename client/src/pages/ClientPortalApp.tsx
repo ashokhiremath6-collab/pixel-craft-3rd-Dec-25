@@ -44,6 +44,7 @@ import {
   Clock,
   BookOpen,
   Download,
+  Eye,
   Sparkles,
   CheckCircle2,
   CheckCircle,
@@ -78,6 +79,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FileViewerModal } from "@/components/FileViewerModal";
 import { differenceInHours } from "date-fns";
 import { format, parseISO, formatDistanceToNow } from "date-fns";
 import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room, ProgressReport } from "@shared/schema";
@@ -2029,6 +2031,8 @@ function MinutesSection({ items }: { items: MeetingMinutes[] }) {
 }
 
 function ProgressReportsSection({ items }: { items: PortalProgressReport[] }) {
+  const [viewerAttachment, setViewerAttachment] = useState<PortalProgressReport["attachments"][number] | null>(null);
+
   if (items.length === 0) {
     return (
       <EmptyState
@@ -2053,65 +2057,72 @@ function ProgressReportsSection({ items }: { items: PortalProgressReport[] }) {
   };
 
   return (
-    <div className="space-y-4 max-w-3xl">
-      <div>
-        <h2 className="text-xl font-semibold">Progress Reports</h2>
-        <p className="text-sm text-muted-foreground mt-1">Published updates from your project team.</p>
-      </div>
-      {items.map(report => (
-        <Card key={report.id}>
-          <CardContent className="pt-5 pb-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-semibold">{report.title}</h3>
-                  <Badge variant="outline" className={statusClass[report.overallStatus] || ""}>
-                    {statusLabel[report.overallStatus] || report.overallStatus}
-                  </Badge>
+    <>
+      <div className="space-y-4 max-w-3xl">
+        <div>
+          <h2 className="text-xl font-semibold">Progress Reports</h2>
+          <p className="text-sm text-muted-foreground mt-1">Published updates from your project team.</p>
+        </div>
+        {items.map(report => (
+          <Card key={report.id}>
+            <CardContent className="pt-5 pb-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold">{report.title}</h3>
+                    <Badge variant="outline" className={statusClass[report.overallStatus] || ""}>
+                      {statusLabel[report.overallStatus] || report.overallStatus}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">{formatDate(report.reportDate)}</p>
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">{formatDate(report.reportDate)}</p>
               </div>
-            </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Progress summary</p>
-              <p className="text-sm whitespace-pre-wrap">{report.summary}</p>
-            </div>
-            {(report.challenges || report.nextSteps) && (
-              <div className="grid sm:grid-cols-2 gap-3">
-                {report.challenges && (
-                  <div className="rounded-lg border bg-muted/30 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Challenges / delays</p>
-                    <p className="text-sm whitespace-pre-wrap">{report.challenges}</p>
-                  </div>
-                )}
-                {report.nextSteps && (
-                  <div className="rounded-lg border bg-muted/30 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Next steps</p>
-                    <p className="text-sm whitespace-pre-wrap">{report.nextSteps}</p>
-                  </div>
-                )}
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Progress summary</p>
+                <p className="text-sm whitespace-pre-wrap">{report.summary}</p>
               </div>
-            )}
-            {report.attachments.length > 0 && (
-              <div className="border-t pt-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Attachments</p>
-                <div className="flex flex-wrap gap-2">
-                  {report.attachments.map(file => (
-                    <a key={file.id} href={file.downloadUrl} target="_blank" rel="noreferrer">
-                      <Button variant="outline" size="sm">
+              {(report.challenges || report.nextSteps) && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {report.challenges && (
+                    <div className="rounded-lg border bg-muted/30 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Challenges / delays</p>
+                      <p className="text-sm whitespace-pre-wrap">{report.challenges}</p>
+                    </div>
+                  )}
+                  {report.nextSteps && (
+                    <div className="rounded-lg border bg-muted/30 p-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Next steps</p>
+                      <p className="text-sm whitespace-pre-wrap">{report.nextSteps}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              {report.attachments.length > 0 && (
+                <div className="border-t pt-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Attachments</p>
+                  <div className="flex flex-wrap gap-2">
+                    {report.attachments.map(file => (
+                      <Button key={file.id} variant="outline" size="sm" onClick={() => setViewerAttachment(file)}>
                         <FileText className="h-4 w-4 mr-2" />
                         <span className="max-w-52 truncate">{file.fileName}</span>
-                        <Download className="h-3.5 w-3.5 ml-2" />
+                        <Eye className="h-3.5 w-3.5 ml-2" />
                       </Button>
-                    </a>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      ))}
-    </div>
+              )}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <FileViewerModal
+        isOpen={!!viewerAttachment}
+        onClose={() => setViewerAttachment(null)}
+        fileUrl={viewerAttachment?.downloadUrl || ""}
+        fileName={viewerAttachment?.fileName}
+        subtitle="Progress report attachment"
+      />
+    </>
   );
 }
 

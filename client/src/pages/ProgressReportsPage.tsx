@@ -4,7 +4,7 @@ import { format, parseISO } from "date-fns";
 import {
   CalendarDays,
   ClipboardList,
-  Download,
+  Eye,
   FileText,
   Loader2,
   MoreVertical,
@@ -19,6 +19,7 @@ import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { FileViewerModal } from "@/components/FileViewerModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -113,6 +114,7 @@ export default function ProgressReportsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ProgressReport | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [viewerAttachment, setViewerAttachment] = useState<ReportAttachment | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [files, setFiles] = useState<File[]>([]);
 
@@ -347,18 +349,17 @@ export default function ProgressReportsPage() {
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Attachments</h3>
                     <div className="flex flex-wrap gap-2">
                       {report.attachments.map(file => (
-                        <a
+                        <button
+                          type="button"
                           key={file.id}
-                          href={file.downloadUrl}
-                          target="_blank"
-                          rel="noreferrer"
+                          onClick={() => setViewerAttachment(file)}
                           className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"
                         >
                           <FileText className="h-4 w-4 text-primary" />
                           <span className="max-w-56 truncate">{file.fileName}</span>
                           <span className="text-xs text-muted-foreground">{readableBytes(file.fileSize)}</span>
-                          <Download className="h-3.5 w-3.5 text-muted-foreground" />
-                        </a>
+                          <Eye className="h-3.5 w-3.5 text-muted-foreground" />
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -480,6 +481,13 @@ export default function ProgressReportsPage() {
         onClose={() => setDeletingId(null)}
         onConfirm={() => deletingId && deleteMutation.mutate(deletingId)}
         isDeleting={deleteMutation.isPending}
+      />
+      <FileViewerModal
+        isOpen={!!viewerAttachment}
+        onClose={() => setViewerAttachment(null)}
+        fileUrl={viewerAttachment?.downloadUrl || ""}
+        fileName={viewerAttachment?.fileName}
+        subtitle="Progress report attachment"
       />
     </div>
   );

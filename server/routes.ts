@@ -11682,7 +11682,9 @@ If you cannot find any total amount at all, respond with:
       }
       const objectStorageService = new ObjectStorageService();
       const objectFile = await objectStorageService.getObjectEntityFile(row.attachment.filePath);
-      res.setHeader("Content-Disposition", `attachment; filename="${row.attachment.fileName.replace(/"/g, "")}"`);
+      const previewableMimeTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+      const disposition = previewableMimeTypes.has(row.attachment.mimeType) ? "inline" : "attachment";
+      res.setHeader("Content-Disposition", `${disposition}; filename="${row.attachment.fileName.replace(/"/g, "")}"`);
       res.setHeader("Content-Type", row.attachment.mimeType);
       res.setHeader("X-Content-Type-Options", "nosniff");
       objectStorageService.downloadObject(objectFile, res);
