@@ -204,6 +204,8 @@ export interface IStorage {
   createInvitation(inv: InsertInvitation): Promise<Invitation>;
   getInvitationByToken(token: string): Promise<Invitation | undefined>;
   getInvitationsByOrg(orgId: string): Promise<Invitation[]>;
+  getPendingInvitationsByEmailAndInviter(email: string, invitedBy: string): Promise<Invitation[]>;
+  updateInvitationOrg(id: string, orgId: string): Promise<Invitation | undefined>;
   revokeInvitation(id: string): Promise<boolean>;
   acceptInvitation(token: string): Promise<Invitation | undefined>;
   updateInvitationToken(id: string, token: string, expiresAt: Date): Promise<Invitation | undefined>;
@@ -1642,6 +1644,8 @@ export class MemStorage implements IStorage {
   }
   async getInvitationByToken(token: string): Promise<Invitation | undefined> { return undefined; }
   async getInvitationsByOrg(orgId: string): Promise<Invitation[]> { return []; }
+  async getPendingInvitationsByEmailAndInviter(_email: string, _invitedBy: string): Promise<Invitation[]> { return []; }
+  async updateInvitationOrg(_id: string, _orgId: string): Promise<Invitation | undefined> { return undefined; }
   async revokeInvitation(id: string): Promise<boolean> { return false; }
   async acceptInvitation(token: string): Promise<Invitation | undefined> { return undefined; }
   async updateInvitationToken(id: string, token: string, expiresAt: Date): Promise<Invitation | undefined> { return undefined; }
@@ -1844,7 +1848,11 @@ export class DBStorage implements IStorage {
       .values(assignment)
       .onConflictDoUpdate({
         target: [userProjectAssignments.userId, userProjectAssignments.projectId],
-        set: { assignedAt: sql`CURRENT_TIMESTAMP` } // Update timestamp to show last assignment
+        set: {
+          assignedAt: sql`CURRENT_TIMESTAMP`,
+          assignedBy: assignment.assignedBy,
+          orgId: assignment.orgId,
+        }
       })
       .returning();
     
@@ -4083,6 +4091,25 @@ export class DBStorage implements IStorage {
     return await db.select().from(invitations)
       .where(eq(invitations.orgId, orgId))
       .orderBy(desc(invitations.createdAt));
+  }
+
+  async getPendingInvitationsByEmailAndInviter(email: string, invitedBy: string): Promise<Invitation[]> {
+    return await db.select().from(invitations)
+      .where(and(
+        eq(invitations.email, email.toLowerCase().trim()),
+        eq(invitations.invitedBy, invitedBy),
+        isNull(invitations.acceptedAt),
+        gt(invitations.expiresAt, new Date()),
+      ))
+      .orderBy(desc(invitations.createdAt));
+  }
+
+  async updateInvitationOrg(id: string, orgId: string): Promise<Invitation | undefined> {
+    const [updated] = await db.update(invitations)
+      .set({ orgId })
+      .where(eq(invitations.id, id))
+      .returning();
+    return updated;
   }
 
   async revokeInvitation(id: string): Promise<boolean> {

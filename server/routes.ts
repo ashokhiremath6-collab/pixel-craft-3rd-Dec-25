@@ -1191,9 +1191,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // GET /api/invitations — list pending invitations for caller's org (admin + designer)
   app.get("/api/invitations", requireAdmin, async (req, res) => {
     try {
-      const user = await storage.getUser((req.user as any).id);
-      if (!user?.orgId) return res.json([]);
-      const invites = await storage.getInvitationsByOrg(user.orgId);
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.json([]);
+      const invites = await storage.getInvitationsByOrg(orgId);
       const domains = process.env.REPLIT_DOMAINS;
       const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
       const invitesWithUrl = invites.map(inv => ({
@@ -1225,23 +1225,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { email, role, linkedVendorId, inviteMessage, rfqDocumentPath, rfqDocumentName } = parsed.data;
 
       const callerUser = await storage.getUser((req.user as any).id);
-      if (!callerUser?.orgId) {
+      const orgId = (req as any).orgId as string | null;
+      if (!callerUser || !orgId) {
         return res.status(400).json({ error: "Your account is not associated with an organisation. Please sign up via the new workspace flow." });
       }
 
-      const org = await storage.getOrganisation(callerUser.orgId);
+      const org = await storage.getOrganisation(orgId);
       if (!org) return res.status(404).json({ error: "Organisation not found" });
 
       const normalizedEmail = email.toLowerCase().trim();
 
       // Check if already a member — vendors are allowed to receive new RFQs even if already in the org
       const existingUser = await storage.getUserByEmail(normalizedEmail);
-      if (existingUser?.orgId === callerUser.orgId && role !== 'vendor') {
+      const existingWorkspaceRole = existingUser
+        ? await storage.getUserRoleForOrg(existingUser.id, orgId)
+        : undefined;
+      if (existingWorkspaceRole && role !== 'vendor') {
         return res.status(409).json({ error: "This person is already a member of your workspace." });
       }
 
       // Check for existing pending invite
-      const existingInvites = await storage.getInvitationsByOrg(callerUser.orgId);
+      const existingInvites = await storage.getInvitationsByOrg(orgId);
       const existingPending = existingInvites.find(
         (i) => i.email.toLowerCase() === normalizedEmail && !i.acceptedAt && i.expiresAt > new Date()
       );
@@ -1261,7 +1265,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
 
       const invitation = await storage.createInvitation({
-        orgId: callerUser.orgId,
+        orgId,
         email: normalizedEmail,
         role,
         token,
@@ -1301,11 +1305,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // DELETE /api/invitations/:id — revoke an invitation
   app.delete("/api/invitations/:id", requireAdmin, async (req, res) => {
     try {
-      const callerUser = await storage.getUser((req.user as any).id);
-      if (!callerUser?.orgId) return res.status(403).json({ error: "No organisation found." });
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No organisation found." });
 
       // Ensure the invite belongs to the caller's org before revoking
-      const orgInvites = await storage.getInvitationsByOrg(callerUser.orgId);
+      const orgInvites = await storage.getInvitationsByOrg(orgId);
       const invite = orgInvites.find((i) => i.id === req.params.id);
       if (!invite) return res.status(404).json({ error: "Invitation not found." });
 
@@ -1321,10 +1325,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/invitations/:id/resend", requireAdmin, async (req, res) => {
     try {
       const callerUser = await storage.getUser((req.user as any).id);
-      if (!callerUser?.orgId) return res.status(400).json({ error: "No organisation found" });
+      const orgId = (req as any).orgId as string | null;
+      if (!callerUser || !orgId) return res.status(400).json({ error: "No organisation found" });
 
-      const org = await storage.getOrganisation(callerUser.orgId);
-      const invites = await storage.getInvitationsByOrg(callerUser.orgId);
+      const org = await storage.getOrganisation(orgId);
+      const invites = await storage.getInvitationsByOrg(orgId);
       const invite = invites.find((i) => i.id === req.params.id);
       if (!invite) return res.status(404).json({ error: "Invitation not found" });
 
@@ -1715,7 +1720,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const project = await storage.getProject(projectId);
       const assignments = await storage.getUserProjectAssignments(userId);
       if (!orgId || !project || project.orgId !== orgId ||
-          !assignments.some(assignment => assignment.projectId === projectId && assignment.orgId === orgId)) {
+          !assignments.some(assignment => assignment.projectId === projectId)) {
         return res.status(404).json({ error: "Project assignment not found" });
       }
       
@@ -2565,16 +2570,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(", ")}` });
         }
       }
+      const normalizedEmail = email.toLowerCase().trim();
       const allUsers = await storage.getUsersByOrg(orgId);
-      const target = allUsers.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
+      const target = allUsers.find((u: any) => u.email?.toLowerCase() === normalizedEmail);
       if (!target) {
         // Save access against a pending invitation and apply it automatically on acceptance.
         const invitations = await storage.getInvitationsByOrg(orgId);
-        const pendingInvitation = invitations.find((inv: any) =>
-          inv.email?.toLowerCase() === email.toLowerCase() &&
+        let pendingInvitation = invitations.find((inv: any) =>
+          inv.email?.toLowerCase() === normalizedEmail &&
           !inv.acceptedAt &&
           new Date(inv.expiresAt) > new Date()
         );
+        if (!pendingInvitation) {
+          const callerUser = await storage.getUser(adminUser.id);
+          const legacyCandidates = await storage.getPendingInvitationsByEmailAndInviter(
+            normalizedEmail,
+            adminUser.id,
+          );
+          const legacyInvite = legacyCandidates.length === 1 ? legacyCandidates[0] : undefined;
+          if (
+            legacyInvite &&
+            legacyInvite.orgId !== orgId &&
+            legacyInvite.orgId === callerUser?.orgId &&
+            (!role || legacyInvite.role === role)
+          ) {
+            pendingInvitation = await storage.updateInvitationOrg(legacyInvite.id, orgId);
+          }
+        }
         if (pendingInvitation) {
           if (role && pendingInvitation.role !== role) {
             return res.status(409).json({
@@ -2678,7 +2700,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const project = await storage.getProject(req.params.projectId);
       const assignments = await storage.getUsersAssignedToProject(req.params.projectId);
       if (!orgId || !project || project.orgId !== orgId ||
-          !assignments.some(assignment => assignment.userId === req.params.userId && assignment.orgId === orgId)) {
+          !assignments.some(assignment => assignment.userId === req.params.userId)) {
         return res.status(404).json({ error: "Project member not found" });
       }
       await storage.removeUserFromProject(req.params.userId, req.params.projectId);
