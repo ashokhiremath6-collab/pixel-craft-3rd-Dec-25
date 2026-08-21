@@ -84,6 +84,7 @@ import { differenceInHours } from "date-fns";
 import { format, parseISO, formatDistanceToNow } from "date-fns";
 import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room, ProgressReport } from "@shared/schema";
 import { formatCurrencyCompact } from "@/lib/currencyUtils";
+import { resolveClientPortalProjectId } from "@/lib/clientPortalSelection";
 
 type PortalDrawing = Drawing & { latestRevision: DrawingRevision | null; room: Room | null };
 type PortalProgressReport = ProgressReport & {
@@ -2307,7 +2308,27 @@ export default function ClientPortalApp({
     staleTime: 5 * 60 * 1000,
   });
 
-  const effectiveProjectId = selectedProjectId || projects[0]?.id || "";
+  const effectiveProjectId = resolveClientPortalProjectId(
+    selectedProjectId,
+    projects.map(project => project.id),
+  );
+
+  // A project remembered from another workspace or an older access grant must
+  // never be queried in the current portal. Replace it with the first project
+  // the client can currently access.
+  useEffect(() => {
+    if (projectsLoading || !selectedProjectId || selectedProjectId === effectiveProjectId) return;
+
+    setSelectedProjectId(effectiveProjectId);
+    setActiveTab("brief");
+    if (previewMode) {
+      if (effectiveProjectId) {
+        localStorage.setItem("_portal_preview_project", effectiveProjectId);
+      } else {
+        localStorage.removeItem("_portal_preview_project");
+      }
+    }
+  }, [effectiveProjectId, previewMode, projectsLoading, selectedProjectId]);
 
   const { data: portalData, isLoading: dataLoading } = useQuery<PortalData>({
     queryKey: ["/api/client-portal", effectiveProjectId, "summary"],
@@ -2379,6 +2400,21 @@ export default function ClientPortalApp({
 
   const visibleTabs = isUnlocked ? ALL_TABS : ONBOARDING_TABS;
   const activeTabMeta = ALL_TABS.find(t => t.id === activeTab) ?? ALL_TABS[0];
+  const initializedProjectIdRef = useRef("");
+  const hasExplicitTabRef = useRef(
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("tab"),
+  );
+
+  // Existing projects that are already unlocked should open on the normal
+  // Overview instead of looking like they are still waiting at onboarding.
+  useEffect(() => {
+    if (bapLoading || !effectiveProjectId || initializedProjectIdRef.current === effectiveProjectId) return;
+
+    initializedProjectIdRef.current = effectiveProjectId;
+    if (isUnlocked && !hasExplicitTabRef.current && ONBOARDING_TABS.some(tab => tab.id === activeTab)) {
+      setActiveTab("overview");
+    }
+  }, [activeTab, bapLoading, effectiveProjectId, isUnlocked]);
 
   // Redirect to "brief" if current tab is not accessible in locked state
   useEffect(() => {

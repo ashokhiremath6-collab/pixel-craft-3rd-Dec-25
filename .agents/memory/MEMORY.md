@@ -22,3 +22,4 @@
 - [Vitest DOM coverage configuration](vitest-oxc-jsx.md) — this Vitest/Vite setup needs OXC automatic JSX and first-party test globs for browser-style tests.
 - [Client access authority](client-access-authority.md) — project_clients is the only Client portal authorization source; project contact emails must never grant or restore access.
 - [Legacy client portal unlock](legacy-client-portal-unlock.md) — projects without an in-app proposal are treated as past proposal stage and receive the normal Client portal.
+- [Client portal saved project IDs](client-portal-saved-project-ids.md) — revalidate persisted preview selections against current access or stale IDs make valid clients appear locked.
