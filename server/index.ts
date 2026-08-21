@@ -524,6 +524,32 @@ app.use((req, res, next) => {
     console.error("Failed to add name to catalogue_items:", err);
   }
 
+  // Create user_project_feature_permissions table (migration 0063).
+  // Same idempotent startup safeguard pattern used for all migrations after 0038.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS user_project_feature_permissions (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id VARCHAR NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        org_id VARCHAR NOT NULL,
+        features JSONB,
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS unique_user_project_feature_perm
+        ON user_project_feature_permissions (user_id, project_id)
+    `);
+    await db.execute(sql`
+      CREATE INDEX IF NOT EXISTS upfp_org_id_idx
+        ON user_project_feature_permissions (org_id)
+    `);
+    console.log("[startup] user_project_feature_permissions table ensured.");
+  } catch (err) {
+    console.error("Failed to create user_project_feature_permissions table:", err);
+  }
+
   // Create progress-report tables. The production migration runner can skip
   // migrations after 0038, so keep this idempotent startup safeguard in sync
   // with migration 0062.

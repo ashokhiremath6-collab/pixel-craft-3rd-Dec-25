@@ -1019,6 +1019,24 @@ export const userProjectAssignments = pgTable("user_project_assignments", {
   uniqueUserProject: uniqueIndex("unique_user_project").on(table.userId, table.projectId),
 }));
 
+// User Project Feature Permissions — per-assignment feature access list
+// One row per (userId, projectId, orgId). features is a JSON array of ProjectFeatureKey strings.
+// NULL features means "use role defaults" — safe for existing assignments pre-migration.
+export const userProjectFeaturePermissions = pgTable("user_project_feature_permissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  projectId: varchar("project_id").notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  orgId: varchar("org_id").notNull(),
+  features: jsonb("features").$type<string[]>(), // null = role defaults; explicit array = override
+  updatedAt: timestamp("updated_at").notNull().default(sql`now()`),
+}, (table) => ({
+  uniqueUserProjectPermission: uniqueIndex("unique_user_project_feature_perm").on(table.userId, table.projectId),
+  orgIdx: index("upfp_org_id_idx").on(table.orgId),
+}));
+
+export type UserProjectFeaturePermission = typeof userProjectFeaturePermissions.$inferSelect;
+export type InsertUserProjectFeaturePermission = typeof userProjectFeaturePermissions.$inferInsert;
+
 // Designer Email Allowlist - predefined emails that should have designer role
 export const designerAllowlist = pgTable("designer_allowlist", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

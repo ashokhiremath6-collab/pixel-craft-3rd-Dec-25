@@ -67,46 +67,107 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/useAuth";
 import { BILLING_VISIBLE_ROLES } from "@shared/schema";
+import { FeatureAccessGate } from "@/components/FeatureAccessGate";
 
 const TRIAL_BANNER_DISMISS_KEY = "trial_expiry_banner_dismissed_until";
 const TRIAL_WARNING_DAYS = 3;
 
 const ELEVATED_ROLES = ['admin', 'designer', 'project_manager'];
 
-function Router() {
+function Router({ previewRole }: { previewRole?: string }) {
   return (
     <Switch>
-      <Route path="/" component={DashboardPage} />
-      <Route path="/projects" component={ProjectsPage} />
-      <Route path="/project-cost" component={ProjectCostPage} />
-      <Route path="/gantt-chart" component={GanttChartPage} />
-      <Route path="/gantt" component={GanttChartPage} />
-      <Route path="/schedule" component={GanttChartPage} />
+      {/* Project feature routes — wrapped with FeatureAccessGate */}
+      <Route path="/" component={() => (
+        <FeatureAccessGate feature="dashboard" previewRole={previewRole}><DashboardPage /></FeatureAccessGate>
+      )} />
+      <Route path="/projects" component={() => (
+        <FeatureAccessGate feature="projects" previewRole={previewRole}><ProjectsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/project-cost" component={() => (
+        <FeatureAccessGate feature="project_cost" previewRole={previewRole}><ProjectCostPage /></FeatureAccessGate>
+      )} />
+      <Route path="/gantt-chart" component={() => (
+        <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
+      )} />
+      <Route path="/gantt" component={() => (
+        <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
+      )} />
+      <Route path="/schedule" component={() => (
+        <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
+      )} />
       <Route path="/floor-plans" component={() => { window.location.replace('/working-drawings'); return null; }} />
-      <Route path="/vendors" component={VendorsPage} />
-      <Route path="/quotes" component={QuotesPage} />
-      <Route path="/unit-rates" component={UnitRatesPage} />
-      <Route path="/templates" component={TemplatesPage} />
-      <Route path="/templates/:id" component={TemplateViewPage} />
-      <Route path="/import" component={ImportPage} />
-      <Route path="/accounts" component={AccountsPage} />
-      <Route path="/catalogue" component={CataloguePage} />
-      <Route path="/specifications" component={SpecificationsPage} />
-      <Route path="/meeting-minutes" component={MeetingMinutesPage} />
-      <Route path="/progress-reports" component={ProgressReportsPage} />
-      <Route path="/works-orders" component={WorksOrdersPage} />
-      <Route path="/moodboards" component={MoodboardsPage} />
-      <Route path="/working-drawings" component={WorkingDrawingsPage} />
-      <Route path="/concept-drawings" component={ConceptDrawingsPage} />
-      <Route path="/renders" component={RendersPage} />
-      <Route path="/ai-renders" component={AIRendersPage} />
-      <Route path="/asset-ingestion" component={AssetIngestionPage} />
-      <Route path="/ai-assistant" component={AIAssistantPage} />
+      <Route path="/vendors" component={() => (
+        <FeatureAccessGate feature="vendors" previewRole={previewRole}><VendorsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/quotes" component={() => (
+        <FeatureAccessGate feature="comparative_quotes" previewRole={previewRole}><QuotesPage /></FeatureAccessGate>
+      )} />
+      <Route path="/unit-rates" component={() => (
+        <FeatureAccessGate feature="unit_rate_quotes" previewRole={previewRole}><UnitRatesPage /></FeatureAccessGate>
+      )} />
+      <Route path="/templates" component={() => (
+        <FeatureAccessGate feature="quote_templates" previewRole={previewRole}><TemplatesPage /></FeatureAccessGate>
+      )} />
+      <Route path="/templates/:id" component={() => (
+        <FeatureAccessGate feature="quote_templates" previewRole={previewRole}><TemplateViewPage /></FeatureAccessGate>
+      )} />
+      <Route path="/import" component={() => (
+        <FeatureAccessGate feature="import_quotes" previewRole={previewRole}><ImportPage /></FeatureAccessGate>
+      )} />
+      <Route path="/accounts" component={() => (
+        <FeatureAccessGate feature="accounts" previewRole={previewRole}><AccountsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/catalogue" component={() => (
+        <FeatureAccessGate feature="catalogues" previewRole={previewRole}><CataloguePage /></FeatureAccessGate>
+      )} />
+      <Route path="/specifications" component={() => (
+        <FeatureAccessGate feature="specifications" previewRole={previewRole}><SpecificationsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/meeting-minutes" component={() => (
+        <FeatureAccessGate feature="meeting_minutes" previewRole={previewRole}><MeetingMinutesPage /></FeatureAccessGate>
+      )} />
+      <Route path="/progress-reports" component={() => (
+        <FeatureAccessGate feature="progress_reports" previewRole={previewRole}><ProgressReportsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/works-orders" component={() => (
+        <FeatureAccessGate feature="works_orders" previewRole={previewRole}><WorksOrdersPage /></FeatureAccessGate>
+      )} />
+      <Route path="/moodboards" component={() => (
+        <FeatureAccessGate feature="moodboards" previewRole={previewRole}><MoodboardsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/working-drawings" component={() => (
+        <FeatureAccessGate feature="working_drawings" previewRole={previewRole}><WorkingDrawingsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/concept-drawings" component={() => (
+        <FeatureAccessGate feature="concept_drawings" previewRole={previewRole}><ConceptDrawingsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/renders" component={() => (
+        <FeatureAccessGate feature="renders" previewRole={previewRole}><RendersPage /></FeatureAccessGate>
+      )} />
+      <Route path="/ai-renders" component={() => (
+        <FeatureAccessGate feature="ai_renders" previewRole={previewRole}><AIRendersPage /></FeatureAccessGate>
+      )} />
+      <Route path="/asset-ingestion" component={() => (
+        <FeatureAccessGate feature="asset_ingestion" previewRole={previewRole}><AssetIngestionPage /></FeatureAccessGate>
+      )} />
+      <Route path="/ai-assistant" component={() => (
+        <FeatureAccessGate feature="design_intelligence" previewRole={previewRole}><AIAssistantPage /></FeatureAccessGate>
+      )} />
+      <Route path="/project-brief" component={() => (
+        <FeatureAccessGate feature="project_brief" previewRole={previewRole}><ProjectBriefPage /></FeatureAccessGate>
+      )} />
+      <Route path="/sops" component={() => (
+        <FeatureAccessGate feature="sops" previewRole={previewRole}><SOPsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/chat" component={() => (
+        <FeatureAccessGate feature="chat" previewRole={previewRole}><ProjectChatPage /></FeatureAccessGate>
+      )} />
+      <Route path="/accessories-checklist" component={() => (
+        <FeatureAccessGate feature="accessories_checklist" previewRole={previewRole}><AccessoriesChecklistPage /></FeatureAccessGate>
+      )} />
+      {/* Non-feature-gated routes — governed by existing role rules */}
       <Route path="/client-access" component={ClientAccessPage} />
-      <Route path="/project-brief" component={ProjectBriefPage} />
-      <Route path="/sops" component={SOPsPage} />
-      <Route path="/chat" component={ProjectChatPage} />
-      <Route path="/accessories-checklist" component={AccessoriesChecklistPage} />
       <Route path="/user-guide" component={UserGuidePage} />
       <Route path="/settings" component={SettingsPage} />
       <Route path="/account" component={AccountPage} />
@@ -458,7 +519,7 @@ function AuthenticatedApp({ onPreviewClientPortal, onPreviewAsPM, onExitPMPrevie
             </div>
           )}
           <main className="flex-1 overflow-auto p-4 sm:p-6 bg-background min-w-0">
-            <Router />
+            <Router previewRole={previewRole} />
           </main>
         </div>
       </div>

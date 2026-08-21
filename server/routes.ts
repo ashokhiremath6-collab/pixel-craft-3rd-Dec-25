@@ -1,6 +1,15 @@
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
 import type { Express, Response } from "express";
 import express from "express";
+import {
+  requireFeatureOnProject,
+  requireFeatureOnAnyProject,
+  checkProjectFeature,
+  checkFeatureOnAnyProject,
+  buildMeResponse,
+  getEffectiveFeatureContext,
+  hasFeatureOnProject,
+} from "./projectFeatureAccess";
 import { createServer, type Server } from "http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
@@ -76,6 +85,24 @@ declare module 'express-session' {
 
 // requireProjectAccess is an alias for requireProjectManagerOrAdmin (works orders, meeting minutes)
 const requireProjectAccess = requireProjectManagerOrAdmin;
+
+// Returns the caller's role record scoped to the ACTIVE workspace (req.orgId), so that
+// role and linkedVendorId reflect the workspace the user is currently operating in —
+// never the user's home-org role. Falls back to the (org-agnostic) role only when no
+// active org is resolvable. Used for portal isolation checks.
+async function getActiveRoleRecord(req: any): Promise<any | undefined> {
+  const userId = req.user?.id as string | undefined;
+  if (!userId) return undefined;
+  const orgId = req.orgId ?? req.user?.orgId ?? null;
+  return orgId
+    ? await storage.getUserRoleForOrg(userId, orgId)
+    : await storage.getUserRole(userId);
+}
+
+async function getActiveRequestRole(req: any): Promise<string> {
+  const roleRecord = await getActiveRoleRecord(req);
+  return roleRecord?.role?.toLowerCase() ?? "client";
+}
 
 // Strips sensitive credential fields before sending user data to the client
 function sanitizeUser(user: Record<string, any>) {
@@ -475,16 +502,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (associatedProjectVendor) {
           // Check if user has access to this project
           const userId = (req.user as any).id;
-          const userRole = await storage.getUserRole(userId);
-          
-          // If no role found, treat as 'client' (users without designer/admin role)
-          const role = userRole?.role || 'client';
+          // Active-workspace role — authorization for file access.
+          const role = await getActiveRequestRole(req);
           
           if (role === 'designer' || role === 'admin') {
             // Designer or admin can access all files
           } else if (role === 'client') {
             // Check if client has access to this project (role-based access)
-            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req as any).orgId ?? (req.user as any).orgId);
             const hasAccess = accessibleProjects.some(project => project.id === associatedProjectVendor.projectId);
             
             if (!hasAccess) {
@@ -495,9 +520,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         } else {
           // File not associated with any project - only designer or admin can access
-          const userId = (req.user as any).id;
-          const userRole = await storage.getUserRole(userId);
-          if (!userRole || (userRole.role !== 'designer' && userRole.role !== 'admin')) {
+          // Active-workspace role — authorization for file access.
+          const role = await getActiveRequestRole(req);
+          if (role !== 'designer' && role !== 'admin') {
             return res.status(403).json({ error: 'Access denied - file not associated with accessible project' });
           }
         }
@@ -591,16 +616,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (associatedFloorPlan) {
           // Check if user has access to this project
           const userId = (req.user as any).id;
-          const userRole = await storage.getUserRole(userId);
-          
-          // If no role found, treat as 'client' (users without designer/admin role)
-          const role = userRole?.role || 'client';
+          // Active-workspace role — authorization for floor plan access.
+          const role = await getActiveRequestRole(req);
           
           if (role === 'designer' || role === 'admin') {
             // Designer or admin can access all files
           } else if (role === 'client') {
             // Check if client has access to this project
-            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+            const accessibleProjects = await storage.getProjectsForUser(userId, role, (req as any).orgId ?? (req.user as any).orgId);
             const hasAccess = accessibleProjects.some(project => project.id === associatedFloorPlan.projectId);
             
             if (!hasAccess) {
@@ -611,9 +634,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         } else {
           // File not associated with any project - only designer or admin can access
-          const userId = (req.user as any).id;
-          const userRole = await storage.getUserRole(userId);
-          if (!userRole || (userRole.role !== 'designer' && userRole.role !== 'admin')) {
+          // Active-workspace role — authorization for floor plan access.
+          const role = await getActiveRequestRole(req);
+          if (role !== 'designer' && role !== 'admin') {
             return res.status(403).json({ error: 'Access denied - floor plan not associated with accessible project' });
           }
         }
@@ -652,8 +675,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const moodboard = allMoodboards.find(mb => 
         mb.filePath && mb.filePath.includes(filename)
       );
+      if (!moodboard) {
+        return res.status(404).json({ error: 'Moodboard file not found' });
+      }
+
+      // Active-org ownership: never serve a moodboard file that belongs to another
+      // workspace, even if the filename is guessed.
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (moodboard.orgId && sessionOrgId && moodboard.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: 'Moodboard file not found' });
+      }
+
+      const featureKey = assetTypeToFeatureKey(moodboard.assetType || undefined);
+      if (moodboard.projectId) {
+        if (!await checkProjectFeature(req, res, moodboard.projectId, featureKey)) return;
+      } else if (!await checkFeatureOnAnyProject(req, res, featureKey)) {
+        return;
+      }
       
-      const actualPath = moodboard?.filePath;
+      const actualPath = moodboard.filePath;
       
       // If we found a database record with an object storage path, serve from object storage
       if (actualPath && actualPath.startsWith('/objects/')) {
@@ -853,7 +893,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const usersWithRoles = await Promise.all(
         userList.map(async (user) => {
-          const role = await storage.getUserRole(user.id);
+          // Reflect each member's role within the caller's org (the workspace being
+          // viewed), not their home-org role; fall back to org-agnostic when no org.
+          const role = caller?.orgId
+            ? await storage.getUserRoleForOrg(user.id, caller.orgId)
+            : await storage.getUserRole(user.id);
           return {
             ...sanitizeUser(user),
             role: role?.role || null,
@@ -1456,8 +1500,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get all project assignments (for Settings page)
   app.get("/api/user-project-assignments", requireAdminOnly, async (req, res) => {
     try {
+      const orgId = (req as any).orgId as string | null;
+      const currentUserId = (req.user as any).id as string;
+      const workspaceProjects = await storage.getProjectsForUser(currentUserId, "admin", orgId);
+      const workspaceProjectIds = new Set(workspaceProjects.map(project => project.id));
       const assignments = await storage.getAllUserProjectAssignments();
-      res.json(assignments);
+      res.json(assignments.filter(assignment => workspaceProjectIds.has(assignment.projectId)));
     } catch (error) {
       console.error('Get all user project assignments error:', error);
       res.status(500).json({ error: "Failed to fetch user project assignments" });
@@ -1467,8 +1515,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/user-project-assignments/:userId", requireAdminOnly, async (req, res) => {
     try {
       const { userId } = req.params;
+      const orgId = (req as any).orgId as string | null;
+      const currentUserId = (req.user as any).id as string;
+      const workspaceProjects = await storage.getProjectsForUser(currentUserId, "admin", orgId);
+      const workspaceProjectIds = new Set(workspaceProjects.map(project => project.id));
       const assignments = await storage.getUserProjectAssignments(userId);
-      res.json(assignments);
+      res.json(assignments.filter(assignment => workspaceProjectIds.has(assignment.projectId)));
     } catch (error) {
       console.error('Get user project assignments error:', error);
       res.status(500).json({ error: "Failed to fetch user project assignments" });
@@ -1490,12 +1542,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const { userId, projectId } = parseResult.data;
       const currentUserId = (req.user as any).id;
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) {
+        return res.status(400).json({ error: "An active workspace is required" });
+      }
+
+      const [project, targetUser] = await Promise.all([
+        storage.getProject(projectId),
+        storage.getUser(userId),
+      ]);
+      if (!project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      if (!targetUser || !(await storage.getUsersByOrg(orgId)).some(user => user.id === userId)) {
+        return res.status(404).json({ error: "User not found in this workspace" });
+      }
+
+      if (req.body.features != null) {
+        if (!Array.isArray(req.body.features)) {
+          return res.status(400).json({ error: "features must be an array" });
+        }
+        const { isProjectFeatureKey } = await import("@shared/projectFeatures");
+        const invalidKeys = req.body.features.filter((feature: unknown) => !isProjectFeatureKey(feature));
+        if (invalidKeys.length > 0) {
+          return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(", ")}` });
+        }
+      }
       
       const assignment = await storage.assignUserToProject({
         userId,
         projectId,
-        assignedBy: currentUserId
+        assignedBy: currentUserId,
+        orgId,
       });
+
+      // Store explicit feature list if provided
+      if (req.body.features != null && Array.isArray(req.body.features)) {
+        await storage.setProjectFeaturePermission(userId, projectId, orgId, req.body.features);
+      }
 
       // Notify the newly assigned user (if non-admin and opted in) about the project assignment
       try {
@@ -1524,10 +1608,57 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.error("Failed to send project assignment notification:", emailErr);
       }
 
-      res.status(201).json(assignment);
+      // Return the assignment with feature info; resolve the assigned user's role within
+      // the active workspace org so default features match the workspace being assigned.
+      const featurePerm = await storage.getProjectFeaturePermission(userId, projectId);
+      const roleRecord = orgId
+        ? await storage.getUserRoleForOrg(userId, orgId)
+        : await storage.getUserRole(userId);
+      const role = roleRecord?.role ?? 'client';
+      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : (featurePerm?.features ?? defaultProjectFeaturesForRole(role));
+      res.status(201).json({ ...assignment, features: effectiveFeatures, featuresExplicit: featurePerm != null });
     } catch (error) {
       console.error('Assign user to project error:', error);
       res.status(500).json({ error: "Failed to assign user to project" });
+    }
+  });
+
+  // PATCH /api/user-project-assignments/:userId/:projectId/features — update features for a specific assignment
+  app.patch("/api/user-project-assignments/:userId/:projectId/features", requireAdminOnly, async (req, res) => {
+    try {
+      const { isProjectFeatureKey, ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const { userId, projectId } = req.params;
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) {
+        return res.status(400).json({ error: "An active workspace is required" });
+      }
+      const { features } = req.body;
+      if (!Array.isArray(features)) {
+        return res.status(400).json({ error: "features must be an array" });
+      }
+      const invalidKeys = features.filter(f => !isProjectFeatureKey(f));
+      if (invalidKeys.length > 0) {
+        return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(', ')}` });
+      }
+      const project = await storage.getProject(projectId);
+      if (!project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      // Verify an assignment exists in the active workspace.
+      const assignments = await storage.getUserProjectAssignments(userId);
+      const assigned = assignments.find(a => a.projectId === projectId && a.orgId === orgId);
+      if (!assigned) {
+        return res.status(404).json({ error: "Assignment not found" });
+      }
+      const perm = await storage.setProjectFeaturePermission(userId, projectId, orgId, features);
+      const roleRecord = await storage.getUserRoleForOrg(userId, orgId);
+      const role = roleRecord?.role ?? 'client';
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : (perm.features ?? defaultProjectFeaturesForRole(role));
+      res.json({ userId, projectId, features: effectiveFeatures, featuresExplicit: true });
+    } catch (error: any) {
+      console.error('Patch user-project-assignment features error:', error);
+      res.status(500).json({ error: error.message || "Failed to update feature access" });
     }
   });
   
@@ -1548,6 +1679,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           details: parseResult.error.errors 
         });
       }
+
+      const orgId = (req as any).orgId as string | null;
+      const project = await storage.getProject(projectId);
+      const assignments = await storage.getUserProjectAssignments(userId);
+      if (!orgId || !project || project.orgId !== orgId ||
+          !assignments.some(assignment => assignment.projectId === projectId && assignment.orgId === orgId)) {
+        return res.status(404).json({ error: "Project assignment not found" });
+      }
       
       const deleted = await storage.removeUserFromProject(userId, projectId);
       
@@ -1561,9 +1700,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ error: "Failed to remove project assignment" });
     }
   });
+
+  // GET /api/project-feature-access/me — returns the current user's role + per-project effective features
+  app.get("/api/project-feature-access/me", requireAuth, async (req, res) => {
+    try {
+      const payload = await buildMeResponse(req);
+      res.json(payload);
+    } catch (error) {
+      console.error('Get project feature access error:', error);
+      res.status(500).json({ error: "Failed to fetch project feature access" });
+    }
+  });
   
   // Vendor Categories Routes (protected)
-  app.get("/api/vendor-categories", requireAuth, async (req, res) => {
+  app.get("/api/vendor-categories", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const categories = await storage.getAllVendorCategories();
       res.json(categories);
@@ -1573,7 +1723,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Hierarchical category endpoints - MUST come before /:id to avoid conflicts
-  app.get("/api/vendor-categories/tree", requireAuth, async (req, res) => {
+  app.get("/api/vendor-categories/tree", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const tree = await storage.getCategoryTree();
       res.json(tree);
@@ -1582,7 +1732,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendor-categories/:id/children", requireAuth, async (req, res) => {
+  app.get("/api/vendor-categories/:id/children", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const children = await storage.getChildCategories(req.params.id);
       res.json(children);
@@ -1591,7 +1741,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendor-categories/:id/descendants", requireAuth, async (req, res) => {
+  app.get("/api/vendor-categories/:id/descendants", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const descendants = await storage.getCategoryWithDescendants(req.params.id);
       res.json(descendants);
@@ -1600,7 +1750,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendor-categories/:id", requireAuth, async (req, res) => {
+  app.get("/api/vendor-categories/:id", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const category = await storage.getVendorCategory(req.params.id);
       if (!category) {
@@ -1612,7 +1762,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/vendor-categories", requireAdmin, async (req, res) => {
+  app.post("/api/vendor-categories", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorCategorySchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const category = await storage.createVendorCategory(parsed);
@@ -1622,7 +1772,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put("/api/vendor-categories/:id", requireAdmin, async (req, res) => {
+  app.put("/api/vendor-categories/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorCategorySchema.partial().parse(req.body);
       const category = await storage.updateVendorCategory(req.params.id, parsed);
@@ -1635,7 +1785,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/vendor-categories/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/vendor-categories/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const deleted = await storage.deleteVendorCategory(req.params.id);
       if (!deleted) {
@@ -1650,17 +1800,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Vendors Routes
-  app.get("/api/vendors", requireAuth, async (req, res) => {
+  app.get("/api/vendors", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role — determines vendor data scope for this workspace.
+      const role = await getActiveRequestRole(req);
       
       // Vendors are org-scoped — each org manages its own vendor database.
-      // Pass orgId from req.user so the session workspace override is respected.
-      const orgId = (req.user as any).orgId ?? null;
+      const orgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const vendors = await storage.getVendorsForUser(userId, role, orgId);
       res.json(vendors);
     } catch (error) {
@@ -1668,18 +1815,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendors-with-projects", requireAuth, async (req, res) => {
+  app.get("/api/vendors-with-projects", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role — determines vendor data scope for this workspace.
+      const role = await getActiveRequestRole(req);
       
       // Vendors are org-scoped — each org manages its own vendor database.
-      const orgId = (req.user as any).orgId ?? null;
+      const orgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const vendors = await storage.getVendorsForUser(userId, role, orgId);
-      const projectVendors = await storage.getProjectVendorsForUser(userId, role, undefined, (req.user as any).orgId);
+      const projectVendors = await storage.getProjectVendorsForUser(userId, role, undefined, orgId);
       
       // Map vendors with their associated projects
       const vendorsWithProjects = vendors.map(vendor => ({
@@ -1693,7 +1838,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendors/category/:categoryId", requireAuth, async (req, res) => {
+  app.get("/api/vendors/category/:categoryId", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const vendors = await storage.getVendorsByCategory(req.params.categoryId, orgId);
@@ -1703,7 +1848,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendors/by-parent-category/:parentId", requireAuth, async (req, res) => {
+  app.get("/api/vendors/by-parent-category/:parentId", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const vendors = await storage.getVendorsByCategoryWithDescendants(req.params.parentId, orgId);
@@ -1713,10 +1858,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/vendors/:id", requireAuth, async (req, res) => {
+  app.get("/api/vendors/:id", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
+      const sessionOrgId = (req.user as any).orgId ?? null;
       const vendor = await storage.getVendor(req.params.id);
       if (!vendor) {
+        return res.status(404).json({ error: "Vendor not found" });
+      }
+      // Guard against guessed-ID cross-org reads (allow global vendors with null orgId).
+      if (vendor.orgId && sessionOrgId && vendor.orgId !== sessionOrgId) {
         return res.status(404).json({ error: "Vendor not found" });
       }
       res.json(vendor);
@@ -1725,7 +1875,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/vendors", requireAdmin, async (req, res) => {
+  app.post("/api/vendors", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       console.log('📥 Received vendor data:', JSON.stringify(req.body, null, 2));
       console.log('📧 Email field - type:', typeof req.body.email, 'value:', JSON.stringify(req.body.email));
@@ -1787,7 +1937,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put("/api/vendors/:id", requireAdmin, async (req, res) => {
+  app.put("/api/vendors/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorSchema.partial().parse(req.body);
       const vendor = await storage.updateVendor(req.params.id, parsed);
@@ -1820,7 +1970,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/vendors/:id", requireAdmin, async (req, res) => {
+  app.patch("/api/vendors/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorSchema.partial().parse(req.body);
       const vendor = await storage.updateVendor(req.params.id, parsed);
@@ -1833,7 +1983,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/vendors/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/vendors/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       // Get vendor details before deleting for activity log
       const vendor = await storage.getVendor(req.params.id);
@@ -1875,7 +2025,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Reassign all project_vendor links from one vendor to another (admin only)
-  app.post("/api/vendors/:id/reassign", requireAdmin, async (req, res) => {
+  app.post("/api/vendors/:id/reassign", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const sourceId = req.params.id;
       const { targetVendorId } = req.body;
@@ -1885,10 +2035,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (sourceId === targetVendorId) {
         return res.status(400).json({ error: "Source and target vendor must be different" });
       }
+      const sessionOrgId = (req.user as any).orgId ?? null;
       const sourceVendor = await storage.getVendor(sourceId);
       if (!sourceVendor) return res.status(404).json({ error: "Source vendor not found" });
       const targetVendor = await storage.getVendor(targetVendorId);
       if (!targetVendor) return res.status(404).json({ error: "Target vendor not found" });
+      // Guard against cross-org reassignment (allow global vendors with null orgId).
+      if (sourceVendor.orgId && sessionOrgId && sourceVendor.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Source vendor not found" });
+      }
+      if (targetVendor.orgId && sessionOrgId && targetVendor.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Target vendor not found" });
+      }
       // Update all project_vendors pointing to sourceId to point to targetVendorId
       await db.execute(
         sql`UPDATE project_vendors SET vendor_id = ${targetVendorId} WHERE vendor_id = ${sourceId}`
@@ -1901,7 +2059,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Vendor Contacts Routes
-  app.get("/api/vendors/:vendorId/contacts", requireAuth, async (req, res) => {
+  app.get("/api/vendors/:vendorId/contacts", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const contacts = await storage.getVendorContacts(req.params.vendorId);
       res.json(contacts);
@@ -1911,7 +2069,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/vendors/:vendorId/contacts", requireAdmin, async (req, res) => {
+  app.post("/api/vendors/:vendorId/contacts", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const vendor = await storage.getVendor(req.params.vendorId);
       const parsed = insertVendorContactSchema.parse({
@@ -1927,7 +2085,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/vendors/:vendorId/contacts/:contactId", requireAdmin, async (req, res) => {
+  app.patch("/api/vendors/:vendorId/contacts/:contactId", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorContactSchema.partial().parse(req.body);
       const contact = await storage.updateVendorContact(req.params.contactId, parsed);
@@ -1941,7 +2099,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/vendors/:vendorId/contacts/:contactId", requireAdmin, async (req, res) => {
+  app.delete("/api/vendors/:vendorId/contacts/:contactId", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const deleted = await storage.deleteVendorContact(req.params.contactId);
       if (!deleted) {
@@ -1971,13 +2129,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/projects", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role — reflects the workspace the user is operating in.
+      const role = await getActiveRequestRole(req);
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
-      
-      // Use role-based helper method for consistent access control
-      const projects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      // Use role-based helper method for consistent access control (client assignment
+      // boundaries are enforced inside getProjectsForUser by role + active org).
+      const allProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
+
+      // Feature enforcement: filter to projects where 'projects' feature is enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const projects = allProjects.filter((p: any) => hasFeatureOnProject(featureCtx, p.id, "projects"));
+
       res.json(projects);
     } catch (error) {
       console.error('Get projects error:', error);
@@ -1988,18 +2152,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/projects/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role — reflects the workspace the user is operating in.
+      const role = await getActiveRequestRole(req);
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       
       // Get user's accessible projects and check if this project is included
-      const userProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      // (client assignment boundaries are enforced by role + active org here).
+      const userProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
       const project = userProjects.find(p => p.id === req.params.id);
       
       if (!project) {
         return res.status(404).json({ error: "Project not found or access denied" });
       }
+
+      // Feature enforcement: 'projects' must be enabled on this project.
+      if (!await checkProjectFeature(req, res, req.params.id, "projects")) return;
       
       res.json(project);
     } catch (error) {
@@ -2011,6 +2178,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/projects", requireAdmin, async (req, res) => {
     try {
       const user = req.user as any;
+      // Feature enforcement: non-admin staff need 'projects' on at least one accessible
+      // project; admins are unrestricted (pass automatically). requireAdmin already limits
+      // this route to admins, so this guard is defense-in-depth if that ever loosens.
+      if (!await checkFeatureOnAnyProject(req, res, "projects")) return;
       if (user.orgId) await checkOrgLimit(user.orgId, 'projects');
       const parsed = insertProjectSchema.parse(req.body);
       // Stamp orgId so the project is org-scoped for usage counting
@@ -2057,11 +2228,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.put("/api/projects/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
+      const role = await getActiveRequestRole(req);
       
       // Strip orgId — project ownership is immutable via the API.
       const { orgId: _omit, ...parsed } = insertProjectSchema.partial().parse(req.body);
+
+      // Feature enforcement: 'projects' must be enabled on this project.
+      if (!await checkProjectFeature(req, res, req.params.id, "projects")) return;
       
       // Check if user is admin/designer
       if (role === 'admin' || role === 'designer') {
@@ -2135,11 +2308,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/projects/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
+      const role = await getActiveRequestRole(req);
       
       // Strip orgId — project ownership is immutable via the API.
       const { orgId: _omit3, ...parsed } = insertProjectSchema.partial().parse(req.body);
+
+      // Feature enforcement: 'projects' must be enabled on this project.
+      if (!await checkProjectFeature(req, res, req.params.id, "projects")) return;
       
       // Check if user is admin/designer
       if (role === 'admin' || role === 'designer') {
@@ -2211,6 +2386,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/projects/:id", requireAdmin, async (req, res) => {
     try {
+      // Guard against guessed-ID cross-org deletion: the project must belong to the caller's org.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      const project = await storage.getProject(req.params.id);
+      if (!project) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      // Feature enforcement on the concrete project (admins pass automatically).
+      if (!await checkProjectFeature(req, res, req.params.id, "projects")) return;
       const deleted = await storage.deleteProject(req.params.id);
       if (!deleted) {
         return res.status(404).json({ error: "Project not found" });
@@ -2225,8 +2411,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/projects/:id/categories-with-quotes", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
+      const role = await getActiveRequestRole(req);
       
       const userProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
       const hasAccess = userProjects.some(p => p.id === req.params.id);
@@ -2234,6 +2419,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!hasAccess) {
         return res.status(403).json({ error: "Access denied" });
       }
+      // Feature: require at least one quote feature on the project.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const hasQuoteFeature = ["comparative_quotes", "unit_rate_quotes", "import_quotes"].some(
+        fk => hasFeatureOnProject(featureCtx, req.params.id, fk as any)
+      );
+      if (!hasQuoteFeature) return res.status(403).json({ error: "Quote features not enabled for this project" });
       
       const categories = await storage.getProjectCategoriesWithQuotes(req.params.id);
       res.json(categories);
@@ -2246,8 +2438,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/projects/:id/quotes", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
+      const role = await getActiveRequestRole(req);
       
       const userProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
       const hasAccess = userProjects.some(p => p.id === req.params.id);
@@ -2255,6 +2446,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!hasAccess) {
         return res.status(403).json({ error: "Access denied" });
       }
+      // Feature: require at least one quote feature on the project.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const hasQuoteFeature = ["comparative_quotes", "unit_rate_quotes", "import_quotes"].some(
+        fk => hasFeatureOnProject(featureCtx, req.params.id, fk as any)
+      );
+      if (!hasQuoteFeature) return res.status(403).json({ error: "Quote features not enabled for this project" });
       
       const category = req.query.category as string;
       if (!category) {
@@ -2273,59 +2471,159 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Project member management (for restricted projects)
   app.get("/api/projects/:projectId/members", requireAdmin, async (req, res) => {
     try {
-      const assignments = await storage.getUsersAssignedToProject(req.params.projectId);
+      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const orgId = (req as any).orgId as string | null;
+      const { projectId } = req.params;
+      // Verify project belongs to this org
+      const project = await storage.getProject(projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const assignments = await storage.getUsersAssignedToProject(projectId);
+      const featurePerms = await storage.getFeaturePermissionsForProject(projectId, orgId);
+      const featureMap = new Map(featurePerms.map(fp => [fp.userId, fp.features]));
+
       const members = await Promise.all(assignments.map(async (a) => {
         const u = await storage.getUser(a.userId);
-        const roleRecord = await storage.getUserRole(a.userId);
+        const roleRecord = await storage.getUserRoleForOrg(a.userId, orgId);
+        const role = roleRecord?.role ?? 'client';
+        // Admins always get all features; others get explicit override or role defaults
+        let effectiveFeatures: string[];
+        if (role === 'admin') {
+          effectiveFeatures = [...ALL_PROJECT_FEATURES];
+        } else {
+          const stored = featureMap.get(a.userId);
+          effectiveFeatures = stored != null ? stored : defaultProjectFeaturesForRole(role);
+        }
         return {
           userId: a.userId,
           email: u?.email ?? '',
           name: [u?.firstName, u?.lastName].filter(Boolean).join(' ') || u?.email || a.userId,
-          role: roleRecord?.role ?? 'client',
+          role,
           assignedAt: a.assignedAt,
+          features: effectiveFeatures,
+          featuresExplicit: featureMap.has(a.userId),
         };
       }));
       res.json(members);
     } catch (error) {
+      console.error('Get project members error:', error);
       res.status(500).json({ error: "Failed to fetch project members" });
     }
   });
 
   app.post("/api/projects/:projectId/members", requireAdmin, async (req, res) => {
     try {
-      const { email, role } = req.body;
+      const { email, role, features } = req.body;
       if (!email) return res.status(400).json({ error: "email required" });
       const adminUser = req.user as any;
-      const allUsers = await storage.getUsersByOrg(adminUser.orgId);
+      const orgId = (req as any).orgId as string | null;
+      const { projectId } = req.params;
+      // Verify project belongs to this org
+      const project = await storage.getProject(projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      const allUsers = await storage.getUsersByOrg(orgId);
       const target = allUsers.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
       if (!target) {
         // Check for a pending invitation so we can give a clearer message
-        const invitations = await storage.getInvitationsByOrg(adminUser.orgId);
+        const invitations = await storage.getInvitationsByOrg(orgId);
         const hasPending = invitations.some((inv: any) => inv.email?.toLowerCase() === email.toLowerCase() && inv.status === 'pending');
         if (hasPending) {
           return res.status(404).json({ error: `${email} has been invited but hasn't accepted yet. Ask them to accept the invitation email first, then add them to the project.` });
         }
         return res.status(404).json({ error: "No user with that email found in your organisation" });
       }
-      await storage.assignUserToProject({ userId: target.id, projectId: req.params.projectId, assignedBy: adminUser.id, orgId: adminUser.orgId });
-      // Optionally update the user's org-level role if one was specified
-      if (role && ['admin', 'designer', 'project_manager', 'client'].includes(role)) {
-        const existing = await storage.getUserRole(target.id);
-        if (existing) {
-          await storage.updateUserRole(target.id, role);
-        } else {
-          await storage.createUserRole({ userId: target.id, role, assignedBy: adminUser.id, orgId: adminUser.orgId });
+      if (features != null) {
+        if (!Array.isArray(features)) {
+          return res.status(400).json({ error: "features must be an array" });
+        }
+        const { isProjectFeatureKey } = await import("@shared/projectFeatures");
+        const invalidKeys = features.filter((feature: unknown) => !isProjectFeatureKey(feature));
+        if (invalidKeys.length > 0) {
+          return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(", ")}` });
         }
       }
-      const roleRecord = await storage.getUserRole(target.id);
-      res.status(201).json({ userId: target.id, email: target.email, role: roleRecord?.role ?? role ?? 'client' });
+      await storage.assignUserToProject({ userId: target.id, projectId, assignedBy: adminUser.id, orgId });
+      // Optionally update the user's org-level role if one was specified
+      if (role && ['admin', 'designer', 'project_manager', 'client'].includes(role)) {
+        const existing = await storage.getUserRoleForOrg(target.id, orgId);
+        if (existing?.orgId === orgId) {
+          await storage.updateUserRoleForOrg(target.id, orgId, role);
+        } else {
+          await storage.createUserRole({ userId: target.id, role, assignedBy: adminUser.id, orgId });
+        }
+      }
+      // Store explicit feature list if provided
+      if (features != null && Array.isArray(features)) {
+        await storage.setProjectFeaturePermission(target.id, projectId, orgId, features);
+      }
+      const roleRecord = await storage.getUserRoleForOrg(target.id, orgId);
+      const resolvedRole = roleRecord?.role ?? role ?? 'client';
+      const featurePerm = await storage.getProjectFeaturePermission(target.id, projectId);
+      const { ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const effectiveFeatures = resolvedRole === 'admin'
+        ? [...ALL_PROJECT_FEATURES]
+        : (featurePerm?.features ?? defaultProjectFeaturesForRole(resolvedRole));
+      res.status(201).json({
+        userId: target.id,
+        email: target.email,
+        role: resolvedRole,
+        features: effectiveFeatures,
+        featuresExplicit: featurePerm != null,
+      });
     } catch (error: any) {
       res.status(400).json({ error: error.message || "Failed to add member" });
     }
   });
 
+  // PATCH /api/projects/:projectId/members/:userId/features — admin updates feature access
+  app.patch("/api/projects/:projectId/members/:userId/features", requireAdmin, async (req, res) => {
+    try {
+      const { isProjectFeatureKey, ALL_PROJECT_FEATURES, defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+      const orgId = (req as any).orgId as string | null;
+      const { projectId, userId } = req.params;
+      // Verify project belongs to this org
+      const project = await storage.getProject(projectId);
+      if (!orgId || !project || project.orgId !== orgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      // Verify the user is actually assigned to this project
+      const assignments = await storage.getUsersAssignedToProject(projectId);
+      const assigned = assignments.find(a => a.userId === userId);
+      if (!assigned) {
+        return res.status(404).json({ error: "User not assigned to this project" });
+      }
+      const { features } = req.body;
+      if (!Array.isArray(features)) {
+        return res.status(400).json({ error: "features must be an array" });
+      }
+      // Validate each key
+      const invalidKeys = features.filter(f => !isProjectFeatureKey(f));
+      if (invalidKeys.length > 0) {
+        return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(', ')}` });
+      }
+      const perm = await storage.setProjectFeaturePermission(userId, projectId, orgId, features);
+      const roleRecord = await storage.getUserRoleForOrg(userId, orgId);
+      const role = roleRecord?.role ?? 'client';
+      const effectiveFeatures = role === 'admin' ? [...ALL_PROJECT_FEATURES] : perm.features ?? defaultProjectFeaturesForRole(role);
+      res.json({ userId, projectId, features: effectiveFeatures, featuresExplicit: true });
+    } catch (error: any) {
+      console.error('Patch member features error:', error);
+      res.status(500).json({ error: error.message || "Failed to update feature access" });
+    }
+  });
+
   app.delete("/api/projects/:projectId/members/:userId", requireAdmin, async (req, res) => {
     try {
+      const orgId = (req as any).orgId as string | null;
+      const project = await storage.getProject(req.params.projectId);
+      const assignments = await storage.getUsersAssignedToProject(req.params.projectId);
+      if (!orgId || !project || project.orgId !== orgId ||
+          !assignments.some(assignment => assignment.userId === req.params.userId && assignment.orgId === orgId)) {
+        return res.status(404).json({ error: "Project member not found" });
+      }
       await storage.removeUserFromProject(req.params.userId, req.params.projectId);
       res.json({ message: "Member removed" });
     } catch (error) {
@@ -2375,14 +2673,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/project-vendors", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
       
       // Use role-based helper method for consistent access control
       const projectVendors = await storage.getProjectVendorsForUser(userId, role, undefined, (req.user as any).orgId);
-      res.json(projectVendors);
+      // Feature enforcement: keep only rows whose project has at least one quote feature enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const pvCtx = await getEffectiveFeatureContext(req);
+      const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+      const filtered = projectVendors.filter((pv: any) =>
+        pv.projectId && quoteKeys.some(fk => hasFeatureOnProject(pvCtx, pv.projectId, fk))
+      );
+      res.json(filtered);
     } catch (error) {
       console.error('Get project vendors error:', error);
       res.status(500).json({ error: "Failed to fetch project vendors" });
@@ -2392,12 +2695,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/project-vendors/project/:projectId", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
       const projectId = req.params.projectId;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
       
+      // Feature check: require at least one quote feature on this project.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const hasQuoteFeature = ["comparative_quotes", "unit_rate_quotes", "import_quotes"].some(
+        fk => hasFeatureOnProject(featureCtx, projectId, fk as any)
+      );
+      if (!hasQuoteFeature) return res.status(403).json({ error: "Quote features not enabled for this project" });
+
       // Use role-based helper method with project ID filter
       const projectVendors = await storage.getProjectVendorsForUser(userId, role, projectId, (req.user as any).orgId);
       res.json(projectVendors);
@@ -2409,11 +2719,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/project-vendors", requireAuth, async (req, res) => {
     try {
+      const sessionOrgId = (req.user as any).orgId ?? null;
       // Derive orgId from the project so every project-vendor link is org-scoped
-      let orgId = (req.user as any).orgId ?? null;
+      let orgId = sessionOrgId;
       if (req.body.projectId) {
         const projRow = await db.execute(sql`SELECT org_id FROM projects WHERE id = ${req.body.projectId}`);
-        orgId = (projRow.rows[0] as any)?.org_id ?? orgId;
+        const projOrgId = (projRow.rows[0] as any)?.org_id ?? null;
+        // Active-workspace ownership: the supplied project must belong to the caller's session org.
+        if (!projOrgId || !sessionOrgId || projOrgId !== sessionOrgId) {
+          return res.status(403).json({ error: "Project does not belong to your workspace" });
+        }
+        orgId = projOrgId;
+        // Feature enforcement: require at least one quote feature on the concrete project.
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, req.body.projectId, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
       }
       const parsed = insertProjectVendorSchema.parse({ ...req.body, orgId });
       const projectVendor = await storage.createProjectVendor(parsed);
@@ -2427,11 +2750,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/project-vendors/upsert", requireAuth, async (req, res) => {
     try {
       const parsed = insertProjectVendorSchema.parse(req.body);
+      const sessionOrgId = (req.user as any).orgId ?? null;
       // Derive orgId from the project and guard against cross-org vendor links
       if (parsed.projectId) {
         const proj = await db.execute(sql`SELECT org_id FROM projects WHERE id = ${parsed.projectId}`);
         const projOrgId = (proj.rows[0] as any)?.org_id ?? null;
-        if (projOrgId) (parsed as any).orgId = projOrgId;
+        // Active-workspace ownership: project must belong to the caller's session org.
+        if (!projOrgId || !sessionOrgId || projOrgId !== sessionOrgId) {
+          return res.status(403).json({ error: "Project does not belong to your workspace" });
+        }
+        (parsed as any).orgId = projOrgId;
+        // Feature enforcement: require at least one quote feature on the concrete project.
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, parsed.projectId!, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
 
         if (parsed.vendorId && projOrgId) {
           const vend = await db.execute(sql`SELECT org_id FROM vendors WHERE id = ${parsed.vendorId}`);
@@ -2451,6 +2786,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.put("/api/project-vendors/:id", requireAuth, async (req, res) => {
     try {
       const parsed = insertProjectVendorSchema.partial().parse(req.body);
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      // Load the existing PV to resolve its project + verify workspace ownership.
+      const existingPV = await storage.getProjectVendor(req.params.id);
+      if (!existingPV) return res.status(404).json({ error: "Project vendor not found" });
+      if (existingPV.orgId && sessionOrgId && existingPV.orgId !== sessionOrgId) {
+        return res.status(403).json({ error: "Project vendor does not belong to your workspace" });
+      }
+      // Feature enforcement: require at least one quote feature on the concrete project.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const ctx = await getEffectiveFeatureContext(req);
+      const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+      if (existingPV.projectId && !quoteKeys.some(fk => hasFeatureOnProject(ctx, existingPV.projectId, fk))) {
+        return res.status(403).json({ error: "Quote features not enabled for this project" });
+      }
+      // Disallow reassigning the PV to a different project via the API.
+      if (parsed.projectId && parsed.projectId !== existingPV.projectId) {
+        return res.status(400).json({ error: "Reassigning project is not permitted" });
+      }
       const projectVendor = await storage.updateProjectVendor(req.params.id, parsed);
       if (!projectVendor) {
         return res.status(404).json({ error: "Project vendor not found" });
@@ -2468,6 +2821,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const fileId = req.params.id;
       const newAmount = quotedAmount ? String(quotedAmount) : null;
       const newDisplayName = displayName && displayName.trim() ? displayName.trim() : null;
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      // Resolve the owning project + org via project_vendors for feature enforcement.
+      const rel = await db.execute(sql`
+        SELECT pv.project_id, pv.org_id
+        FROM quote_files qf
+        JOIN project_vendors pv ON pv.id = qf.project_vendor_id
+        WHERE qf.id = ${fileId}
+      `);
+      if (!rel.rows.length) return res.status(404).json({ error: "Quote file not found" });
+      const relRow = rel.rows[0] as any;
+      if (relRow.org_id && sessionOrgId && relRow.org_id !== sessionOrgId) {
+        return res.status(403).json({ error: "Quote file does not belong to your workspace" });
+      }
+      if (relRow.project_id) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, relRow.project_id, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
+      }
       const result = await db.execute(sql`
         UPDATE quote_files
         SET quoted_amount = ${newAmount},
@@ -2493,6 +2867,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const projectVendor = await storage.getProjectVendor(id);
       if (!projectVendor) {
         return res.status(404).json({ error: "Project vendor not found" });
+      }
+      // Workspace ownership + feature enforcement on the concrete project.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (projectVendor.orgId && sessionOrgId && projectVendor.orgId !== sessionOrgId) {
+        return res.status(403).json({ error: "Project vendor does not belong to your workspace" });
+      }
+      if (projectVendor.projectId) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, projectVendor.projectId, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
       }
       
       const success = await storage.deleteProjectVendor(id);
@@ -2535,14 +2922,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/quotations", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRoleData = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const userRole = userRoleData?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const userRole = await getActiveRequestRole(req);
       
       // Get projects scoped to this user's org + role (handles admin/designer/client/pm)
       const projects = await storage.getProjectsForUser(userId, userRole, (req.user as any).orgId);
-      const projectIds = new Set(projects.map(p => p.id));
+
+      // Feature enforcement: for each project, check which quote features are enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const quoteFeatureKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+      // A project contributes to the quote view if the user has at least one quote feature on it.
+      const featureEnabledProjectIds = new Set(
+        projects
+          .filter((p: any) => quoteFeatureKeys.some(fk => hasFeatureOnProject(featureCtx, p.id, fk)))
+          .map((p: any) => p.id)
+      );
+
+      const projectIds = new Set(featureEnabledProjectIds);
 
       // Get project vendors only for accessible projects
       const allProjectVendors = await storage.getAllProjectVendors();
@@ -2703,7 +3100,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       res.json({
-        projects: projects,
+        projects: projects.filter((p: any) => featureEnabledProjectIds.has(p.id)),
         quotations: quotationsByProject
       });
     } catch (error) {
@@ -2714,7 +3111,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Project Cost Items — custom line items added by designers
   // Vendor payments summed by category for a project — used as fallback on Project Cost page
-  app.get("/api/project-cost/:projectId/payments-by-category", requireAuth, async (req, res) => {
+  app.get("/api/project-cost/:projectId/payments-by-category", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const { projectId } = req.params;
       const result = await db.execute(sql`
@@ -2766,7 +3163,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/project-cost/:projectId/invoices-by-category", requireAuth, async (req, res) => {
+  app.get("/api/project-cost/:projectId/invoices-by-category", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const { projectId } = req.params;
       const result = await db.execute(sql`
@@ -2815,7 +3212,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/project-cost-items/:projectId", requireAuth, async (req, res) => {
+  app.get("/api/project-cost-items/:projectId", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const items = await storage.getProjectCostItems(req.params.projectId);
       res.json(items);
@@ -2824,7 +3221,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/project-cost-items/:projectId", requireAuth, async (req, res) => {
+  app.post("/api/project-cost-items/:projectId", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const user = req.user as any;
       const parsed = parseBody(z.object({
@@ -2847,6 +3244,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put("/api/project-cost-items/:id", requireAuth, async (req, res) => {
     try {
+      // Resolve project from item to enforce feature access.
+      const { projectCostItems } = await import("@shared/schema");
+      const [existing] = await db.select().from(projectCostItems)
+        .where(eq(projectCostItems.id, req.params.id)).limit(1);
+      if (!existing) return res.status(404).json({ error: "Item not found" });
+      if (!await checkProjectFeature(req, res, existing.projectId, "project_cost")) return;
       const item = await storage.updateProjectCostItem(req.params.id, {
         categoryName: req.body.categoryName,
         vendorName: req.body.vendorName,
@@ -2862,6 +3265,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/project-cost-items/:id", requireAuth, async (req, res) => {
     try {
+      // Resolve project from item to enforce feature access.
+      const { projectCostItems } = await import("@shared/schema");
+      const [existing] = await db.select().from(projectCostItems)
+        .where(eq(projectCostItems.id, req.params.id)).limit(1);
+      if (!existing) return res.status(404).json({ error: "Item not found" });
+      if (!await checkProjectFeature(req, res, existing.projectId, "project_cost")) return;
       const deleted = await storage.deleteProjectCostItem(req.params.id);
       if (!deleted) return res.status(404).json({ error: "Item not found" });
       res.json({ success: true });
@@ -2974,7 +3383,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Quote Templates Routes
-  app.get("/api/quote-templates", requireAuth, async (req, res) => {
+  app.get("/api/quote-templates", requireAuth, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const templates = await storage.getAllQuoteTemplates(orgId);
@@ -2984,7 +3393,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/quote-templates/:id", requireAuth, async (req, res) => {
+  app.get("/api/quote-templates/:id", requireAuth, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const template = await storage.getQuoteTemplate(req.params.id);
       if (!template) {
@@ -2997,7 +3406,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Download Excel file route
-  app.get("/api/quote-templates/:id/download", requireAuth, async (req, res) => {
+  app.get("/api/quote-templates/:id/download", requireAuth, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const template = await storage.getQuoteTemplateWithFileData(req.params.id);
       if (!template) {
@@ -3047,7 +3456,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/quote-templates/category/:categoryId", requireAuth, async (req, res) => {
+  app.get("/api/quote-templates/category/:categoryId", requireAuth, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const templates = await storage.getQuoteTemplatesByCategory(req.params.categoryId);
       res.json(templates);
@@ -3056,7 +3465,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/quote-templates", requireProjectManagerOrAdmin, async (req, res) => {
+  app.post("/api/quote-templates", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const parsed = insertQuoteTemplateSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
       const template = await storage.createQuoteTemplate(parsed);
@@ -3066,7 +3475,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put("/api/quote-templates/:id", requireProjectManagerOrAdmin, async (req, res) => {
+  app.put("/api/quote-templates/:id", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const parsed = insertQuoteTemplateSchema.partial().parse(req.body);
       const template = await storage.updateQuoteTemplate(req.params.id, parsed);
@@ -3079,7 +3488,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/quote-templates/:id", requireProjectManagerOrAdmin, async (req, res) => {
+  app.delete("/api/quote-templates/:id", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("quote_templates"), async (req, res) => {
     try {
       const success = await storage.deleteQuoteTemplate(req.params.id);
       if (!success) {
@@ -3818,22 +4227,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
   };
 
   // Temporary storage for conflict resolution (in-memory)
+  // Pending import state keyed by a non-guessable UUID (tempFileId).
+  // Bound to the initiating userId, active orgId, and verified projectId at import time;
+  // resolve must present the same tempFileId and the current session must match all three
+  // before any downstream write occurs.  Entries auto-expire after 30 minutes.
   const tempQuoteStorage = new Map<string, {
     buffer: Buffer;
     originalname: string;
     mimetype: string;
     size: number;
     parsedData: any;
-    projectId: string;
+    projectId: string;   // verified at import time — resolve never accepts a replacement
+    orgId: string;       // active org at import time — resolve must match
+    userId: string;      // initiating user — resolve must match
+    expiresAt: number;   // epoch ms — entries are rejected and cleaned up after this
+    // All import context below is captured after validation at import time and is the
+    // IMMUTABLE source of truth for resolve — the resolve body may not override any of it.
     vendorId: string | null;
-    categoryId?: string | null;
-    categoryName?: string | null;
-    unitRateSubtype?: string;
+    categoryId: string | null;
+    categoryName: string | null;
+    unitRateSubtype: string | null;
+    quoteType: string | null;               // 'unitrate' etc.
+    isComparativeStatement: boolean;
   }>();
+
+  // Purge expired pending imports (called lazily on each request).
+  function purgeStalePendingImports() {
+    const now = Date.now();
+    for (const [id, entry] of tempQuoteStorage) {
+      if (entry.expiresAt <= now) tempQuoteStorage.delete(id);
+    }
+  }
 
   // Quote Import Routes
   app.post("/api/quotes/import", requireProjectManagerOrAdmin, upload.single('quoteFile'), async (req, res) => {
     try {
+      purgeStalePendingImports();
+
       if (!req.file) {
         return res.status(400).json({ error: "No file uploaded" });
       }
@@ -3862,11 +4292,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Verify project exists
+      // ── Ownership + access + feature checks BEFORE parsing / uploading / writing ──
+      // 1. Active-org ownership: project must belong to the caller's active workspace.
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const project = await storage.getProject(projectId);
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
       }
+      if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+      // 2. Caller must have access to this project (client-boundary + assignment check).
+      const callerRole = await getActiveRequestRole(req);
+      const callerId = (req.user as any).id as string;
+      const accessibleProjects = await storage.getProjectsForUser(callerId, callerRole, sessionOrgId);
+      if (!accessibleProjects.some((p: any) => p.id === projectId)) {
+        return res.status(403).json({ error: "Access denied to this project" });
+      }
+      // 3. Concrete import_quotes feature must be enabled on this project.
+      if (!await checkProjectFeature(req, res, projectId, "import_quotes")) return;
       
       // Verify vendor exists (only for regular quotes)
       let vendor = null;
@@ -3913,7 +4357,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       if (existingQuotes.length > 0) {
-        // Generate a temporary ID and store file data in memory for conflict resolution
+        // Generate a non-guessable UUID and bind the pending entry to the
+        // initiating user, active org, and verified project — the resolve endpoint
+        // will reject any mismatch before touching any downstream data.
         const tempFileId = crypto.randomUUID();
         tempQuoteStorage.set(tempFileId, {
           buffer: req.file.buffer,
@@ -3921,11 +4367,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
           mimetype: req.file.mimetype,
           size: req.file.size,
           parsedData: data,
-          projectId,
+          projectId,         // verified above — resolve must not accept a replacement
+          orgId: sessionOrgId ?? project.orgId ?? '',
+          userId: callerId,
+          expiresAt: Date.now() + 30 * 60 * 1000, // 30 minutes
+          // Immutable import context captured after validation:
           vendorId: vendorId || null,
           categoryId: categoryId || null,
           categoryName: categoryName || null,
-          unitRateSubtype
+          unitRateSubtype: unitRateSubtype || null,
+          quoteType: quoteType || null,
+          isComparativeStatement,
         });
         
         // Return conflict response with appropriate message
@@ -3951,35 +4403,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Process the quote import (no conflict)
+      // Process the quote import (no conflict) — use the verified projectId/orgId.
       // For comparative statements, we need to pass categoryId and categoryName instead of vendorId
       const results = await processQuoteImport(
         data, 
         projectId, 
         isComparativeStatement ? null : vendorId,
         unitRateSubtype ? { unitRateSubtype, categoryId, categoryName } : undefined,
-        (req.user as any).orgId ?? null
+        sessionOrgId
       );
       
       // Upload file to object storage
-      const userId = (req.user as any).id;
       const objectPath = await uploadToObjectStorage(
         req.file.buffer,
         req.file.originalname,
-        userId,
-        req.file.mimetype
-      ,
-          (req.user as any).orgId
-        );
+        callerId,
+        req.file.mimetype,
+        sessionOrgId
+      );
       
-      // Store file information
+      // Store file information — orgId from verified session, not raw body.
       const quoteFileData = {
         projectVendorId: results.projectVendor.id,
         fileName: req.file.originalname,
         filePath: objectPath,
         fileType: path.extname(req.file.originalname).toLowerCase(),
         fileSize: req.file.size.toString(),
-        orgId: (req.user as any).orgId ?? null,
+        orgId: sessionOrgId,
       };
       
       await storage.createQuoteFile(quoteFileData);
@@ -3991,8 +4441,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       console.log(`Stored quote file at object storage: ${objectPath}`);
 
-      // Log activity
-      const user = await storage.getUser(userId);
+      // Log activity — use verified session identifiers throughout.
+      const user = await storage.getUser(callerId);
       if (user) {
         try {
           const userName = user.firstName && user.lastName 
@@ -4006,7 +4456,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             userId: user.id,
             userName: userName,
             userEmail: user.email || '',
-          orgId: (req.user as any).orgId,
+            orgId: sessionOrgId,
             activityType: 'quote_upload',
             fileName: req.file.originalname,
             filePath: objectPath,
@@ -4049,49 +4499,117 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Resolve import conflict - when user decides if it's option or new item
   app.post("/api/quotes/import/resolve", requireProjectManagerOrAdmin, async (req, res) => {
     try {
+      purgeStalePendingImports();
+
+      // The body may ONLY carry the conflict-resolution decision/mappings. All import
+      // context (projectId, vendorId, categoryId/categoryName, unitRateSubtype, quoteType,
+      // filename/buffer, comparative flag) comes exclusively from the verified stored
+      // tempData below — body overrides for any of those are intentionally ignored.
       const { 
         tempFileId, 
-        projectId, 
-        vendorId, 
-        categoryId,
-        categoryName,
         resolutionType, 
         quotationName, 
         itemCategory, 
         parentQuotationId,
-        unitRateSubtype 
       } = req.body;
       
-      // Retrieve stored file data from memory to check if it's comparative
+      if (!tempFileId || !resolutionType) {
+        return res.status(400).json({
+          error: "Missing required parameters: tempFileId, resolutionType"
+        });
+      }
+
+      // ── Load pending import and enforce binding checks BEFORE any write ──
       const tempData = tempQuoteStorage.get(tempFileId);
       if (!tempData) {
         return res.status(404).json({ error: "Temporary file not found. Please re-upload the file." });
       }
-      
-      const isComparativeStatement = tempData.unitRateSubtype === 'comparative';
-      
-      // Validate required fields based on type
-      if (!tempFileId || !projectId || !resolutionType) {
-        return res.status(400).json({ 
-          error: "Missing required parameters: tempFileId, projectId, resolutionType" 
-        });
+
+      // Reject expired entries.
+      if (tempData.expiresAt <= Date.now()) {
+        tempQuoteStorage.delete(tempFileId);
+        return res.status(410).json({ error: "Import session has expired. Please re-upload the file." });
       }
-      
+
+      // Reject if the resolving user differs from the importer.
+      const resolveCallerId = (req.user as any).id as string;
+      if (tempData.userId !== resolveCallerId) {
+        return res.status(403).json({ error: "Import session belongs to a different user." });
+      }
+
+      // Reject if the resolving workspace (active org) differs from the import workspace.
+      const resolveOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (tempData.orgId && resolveOrgId && tempData.orgId !== resolveOrgId) {
+        return res.status(403).json({ error: "Import session belongs to a different workspace." });
+      }
+
+      // Use the stored projectId exclusively — never trust a replacement from the body.
+      const projectId = tempData.projectId;
+
+      // Re-verify project ownership in the resolving session (belt-and-suspenders; the
+      // project may have been deleted or transferred since the import was initiated).
+      const resolveProject = await storage.getProject(projectId);
+      if (!resolveProject) {
+        tempQuoteStorage.delete(tempFileId);
+        return res.status(404).json({ error: "Project no longer exists." });
+      }
+      if (resolveProject.orgId && resolveOrgId && resolveProject.orgId !== resolveOrgId) {
+        tempQuoteStorage.delete(tempFileId);
+        return res.status(403).json({ error: "Project does not belong to the active workspace." });
+      }
+
+      // ── LIVE authorization re-check (catches assignment removal / feature revocation
+      // that happened AFTER the pending import was created) — BEFORE any write. ──
+      // 1. Active-workspace role + project membership must still hold now.
+      const resolveRole = await getActiveRequestRole(req);
+      const resolveAccessible = await storage.getProjectsForUser(resolveCallerId, resolveRole, resolveOrgId);
+      if (!resolveAccessible.some((p: any) => p.id === projectId)) {
+        tempQuoteStorage.delete(tempFileId);
+        return res.status(403).json({ error: "Access denied to this project." });
+      }
+      // 2. Concrete import_quotes feature must still be enabled on this project now.
+      if (!await checkProjectFeature(req, res, projectId, "import_quotes")) {
+        tempQuoteStorage.delete(tempFileId);
+        return;
+      }
+
+      // ── All import context is taken from the verified stored tempData ONLY. ──
+      const isComparativeStatement = tempData.isComparativeStatement;
+      const storedVendorId = tempData.vendorId;
+      const storedCategoryId = tempData.categoryId;
+      const storedCategoryName = tempData.categoryName;
+
+      // Validate stored context integrity, then validate that the stored vendor belongs
+      // to the verified active org before any processing.
       if (isComparativeStatement) {
-        // For comparative statements adding to existing category (option), categoryId is required
-        if (resolutionType === "option" && !categoryId) {
+        if (!storedCategoryId && !storedCategoryName) {
+          tempQuoteStorage.delete(tempFileId);
+          return res.status(409).json({ error: "Pending import is missing category context. Please re-upload the file." });
+        }
+      } else {
+        if (!storedVendorId) {
+          tempQuoteStorage.delete(tempFileId);
+          return res.status(409).json({ error: "Pending import is missing vendor context. Please re-upload the file." });
+        }
+        const vendorRecord = await storage.getVendor(storedVendorId);
+        if (!vendorRecord) {
+          tempQuoteStorage.delete(tempFileId);
+          return res.status(404).json({ error: "Vendor no longer exists." });
+        }
+        if ((vendorRecord as any).orgId && resolveOrgId && (vendorRecord as any).orgId !== resolveOrgId) {
+          tempQuoteStorage.delete(tempFileId);
+          return res.status(403).json({ error: "Vendor does not belong to the active workspace." });
+        }
+      }
+
+      if (isComparativeStatement) {
+        // For comparative statements adding to existing category (option), stored categoryId is required
+        if (resolutionType === "option" && !storedCategoryId) {
           return res.status(400).json({ 
-            error: "categoryId is required when adding comparative statement to existing category" 
+            error: "The pending import has no category to attach this option to."
           });
         }
         // For new categories, itemCategory name is required (validated below)
-      } else {
-        // For regular quotes, vendorId is always required
-        if (!vendorId) {
-          return res.status(400).json({ 
-            error: "vendorId is required for regular quotes" 
-          });
-        }
       }
 
       if (resolutionType === "option" && !parentQuotationId) {
@@ -4122,9 +4640,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // For options, automatically generate option names if not provided
       if (resolutionType === "option" && (!quotationName || quotationName === "Main Quote")) {
         // Get existing options for the parent quote to determine next option number
+        // (scoped to the verified stored project + stored vendor).
         const allProjectVendors = await storage.getProjectVendors(projectId);
         const existingOptions = allProjectVendors.filter(pv => 
-          pv.vendorId === vendorId && 
+          pv.vendorId === storedVendorId &&
           pv.quotationType === "option" && 
           pv.parentQuotationId === parentQuotationId
         );
@@ -4140,47 +4659,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
         parentQuotationId: resolutionType === "option" ? parentQuotationId : null
       };
       
-      // Add unitRateSubtype if provided (from request body or stored temp data)
-      const finalUnitRateSubtype = unitRateSubtype || tempData.unitRateSubtype;
+      // Unit-rate subtype comes only from the stored (verified) import context.
+      const finalUnitRateSubtype = tempData.unitRateSubtype;
       if (finalUnitRateSubtype) {
         importParams.unitRateSubtype = finalUnitRateSubtype;
       }
       
-      // Add category info for comparative statements
+      // Category info for comparative statements comes only from stored context.
       if (isComparativeStatement) {
-        importParams.categoryId = categoryId || tempData.categoryId;
-        importParams.categoryName = categoryName || tempData.categoryName;
+        importParams.categoryId = storedCategoryId;
+        importParams.categoryName = storedCategoryName;
       }
 
-      // Process the quote import with additional parameters
-      // For comparative statements, pass null as vendorId
+      // Process the quote import with additional parameters.
+      // Uses the stored/verified projectId and active org — never raw body values.
+      // For comparative statements, pass null as vendorId.
       const results = await processQuoteImport(
         data, 
-        projectId, 
-        isComparativeStatement ? null : vendorId, 
+        projectId,           // verified stored project
+        isComparativeStatement ? null : storedVendorId,   // verified stored vendor
         importParams,
-        (req.user as any).orgId ?? null
+        resolveOrgId         // verified active org
       );
       
-      // Upload file to object storage
-      const userId = (req.user as any).id;
+      // Upload file to object storage — use verified caller/org identifiers.
       const objectPath = await uploadToObjectStorage(
         tempData.buffer,
         tempData.originalname,
-        userId,
-        tempData.mimetype
-      ,
-          (req.user as any).orgId
-        );
+        resolveCallerId,
+        tempData.mimetype,
+        resolveOrgId
+      );
       
-      // Store file information
+      // Store file information — orgId from verified session, not raw body.
       const quoteFileData = {
         projectVendorId: results.projectVendor.id,
         fileName: tempData.originalname,
         filePath: objectPath,
         fileType: extension,
         fileSize: tempData.size.toString(),
-        orgId: (req.user as any).orgId ?? null,
+        orgId: resolveOrgId,
       };
       
       await storage.createQuoteFile(quoteFileData);
@@ -4190,31 +4708,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
         quotationFile: objectPath
       });
       
-      // Log activity
-      const user = await storage.getUser(userId);
+      // Log activity — use verified session and stored project identifiers throughout.
+      const user = await storage.getUser(resolveCallerId);
       if (user) {
         try {
           const userName = user.firstName && user.lastName 
             ? `${user.firstName} ${user.lastName}` 
             : user.email || 'Unknown';
-          const vendor = await storage.getVendor(vendorId);
-          const project = await storage.getProject(projectId);
+          const vendor = isComparativeStatement ? null : await storage.getVendor(storedVendorId!);
           await storage.createActivity({
             userId: user.id,
             userName: userName,
             userEmail: user.email || '',
-          orgId: (req.user as any).orgId,
+            orgId: resolveOrgId,
             activityType: 'quote_upload',
             fileName: tempData.originalname,
             filePath: objectPath,
-            description: `uploaded quotation for ${vendor?.name || 'vendor'} - ${project?.projectName || 'project'}`,
-            projectId: projectId,
+            description: isComparativeStatement
+              ? `uploaded comparative statement for ${storedCategoryName || 'category'} - ${resolveProject.projectName}`
+              : `uploaded quotation for ${vendor?.name || 'vendor'} - ${resolveProject.projectName}`,
+            projectId: projectId,         // verified stored project
             metadata: {
               projectVendorId: results.projectVendor.id,
-              vendorId: vendorId,
+              vendorId: isComparativeStatement ? null : storedVendorId,
               quotationValue: results.projectVendor.quotationValue,
               quotationType: resolutionType,
-              projectName: project?.projectName ?? null,
+              projectName: resolveProject.projectName,
             }
           });
           console.log(`Activity logged for quote upload: ${tempData.originalname}`);
@@ -4350,7 +4869,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   };
 
   // Template Import Routes
-  app.post("/api/quote-templates/import", requireProjectManagerOrAdmin, upload.single('templateFile'), async (req, res) => {
+  app.post("/api/quote-templates/import", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("quote_templates"), upload.single('templateFile'), async (req, res) => {
     let statusCode = 500;
     let responseData: any = { error: "Failed to import template" };
 
@@ -4437,12 +4956,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/project-vendors/:id/boq", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
       const projectVendorId = req.params.id;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
       
+      // Feature check: resolve project from project vendor and require a quote feature.
+      const pvBoq = await storage.getProjectVendor(projectVendorId);
+      if (pvBoq) {
+        // Active-org ownership guard (guessed cross-org IDs cannot read).
+        const sessionOrgId = (req.user as any).orgId ?? null;
+        if (pvBoq.orgId && sessionOrgId && pvBoq.orgId !== sessionOrgId) {
+          return res.status(404).json({ error: "Project vendor not found" });
+        }
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const featureCtx = await getEffectiveFeatureContext(req);
+        const hasQuoteFeature = ["comparative_quotes", "unit_rate_quotes", "import_quotes"].some(
+          fk => hasFeatureOnProject(featureCtx, pvBoq.projectId, fk as any)
+        );
+        if (!hasQuoteFeature) return res.status(403).json({ error: "Quote features not enabled for this project" });
+      }
+
       // Use role-based helper method for consistent access control
       const boqItems = await storage.getBOQForUser(userId, role, projectVendorId);
       res.json(boqItems);
@@ -4566,11 +5100,28 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/project-vendors/:id/files", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
       const projectVendorId = req.params.id;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
+
+      // Feature check: resolve project from project vendor and require a quote feature.
+      const pvFiles = await storage.getProjectVendor(projectVendorId);
+      if (pvFiles) {
+        // Active-org ownership guard (guessed cross-org IDs cannot read).
+        const sessionOrgId = (req.user as any).orgId ?? null;
+        if (pvFiles.orgId && sessionOrgId && pvFiles.orgId !== sessionOrgId) {
+          return res.status(404).json({ error: "Project vendor not found" });
+        }
+      }
+      if (pvFiles && pvFiles.projectId) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const featureCtx = await getEffectiveFeatureContext(req);
+        const hasQuoteFeature = ["comparative_quotes", "unit_rate_quotes", "import_quotes"].some(
+          fk => hasFeatureOnProject(featureCtx, pvFiles.projectId, fk as any)
+        );
+        if (!hasQuoteFeature) return res.status(403).json({ error: "Quote features not enabled for this project" });
+      }
       
       // Use role-based helper method for consistent access control
       const files = await storage.getQuoteFilesForUser(userId, role, projectVendorId);
@@ -5157,14 +5708,16 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/floor-plans", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
       
       // Use role-based helper method for consistent access control
       const floorPlans = await storage.getFloorPlansForUser(userId, role);
-      res.json(floorPlans);
+      // Feature enforcement: filter to floor plans on projects where working_drawings is enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const fpCtx = await getEffectiveFeatureContext(req);
+      const filtered = floorPlans.filter((fp: any) => !fp.projectId || hasFeatureOnProject(fpCtx, fp.projectId, "working_drawings"));
+      res.json(filtered);
     } catch (error) {
       console.error('Error fetching floor plans:', error);
       res.status(500).json({ error: "Failed to fetch floor plans" });
@@ -5174,11 +5727,13 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/floor-plans/project/:projectId", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
       const { projectId } = req.params;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
+
+      // Feature enforcement: require working_drawings on this concrete project.
+      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
       
       // Use role-based helper method with project ID filter
       const floorPlans = await storage.getFloorPlansForUser(userId, role, projectId);
@@ -5192,18 +5747,26 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/floor-plans/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
       const { id } = req.params;
-      
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
-      
+
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
+
       // Get user's accessible floor plans and check if this one is included
       const userFloorPlans = await storage.getFloorPlansForUser(userId, role);
       const floorPlan = userFloorPlans.find(fp => fp.id === id);
       
       if (!floorPlan) {
         return res.status(404).json({ error: "Floor plan not found or access denied" });
+      }
+      // Active-org ownership guard (defends against guessed cross-org IDs).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (floorPlan.orgId && sessionOrgId && floorPlan.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Floor plan not found or access denied" });
+      }
+      // Feature enforcement on the concrete project.
+      if (floorPlan.projectId) {
+        if (!await checkProjectFeature(req, res, floorPlan.projectId, "working_drawings")) return;
       }
       
       res.json(floorPlan);
@@ -5321,9 +5884,26 @@ If you cannot find any total amount at all, respond with:
   app.put("/api/floor-plans/:id", requireAdmin, async (req, res) => {
     try {
       const { id } = req.params;
-      
+
+      // Resolve the existing row and verify active-org ownership before mutating
+      // (guards against guessed cross-org IDs).
+      const existingFloorPlan = await storage.getFloorPlan(id);
+      if (!existingFloorPlan) {
+        return res.status(404).json({ error: "Floor plan not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (existingFloorPlan.orgId && sessionOrgId && existingFloorPlan.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Floor plan not found" });
+      }
+      // Feature enforcement on the concrete project (admin passes; defends staff-admin edge cases).
+      if (existingFloorPlan.projectId) {
+        if (!await checkProjectFeature(req, res, existingFloorPlan.projectId, "working_drawings")) return;
+      }
+
       // Validate the request body
       const updates = insertFloorPlanSchema.partial().parse(req.body);
+      // Never allow reassigning the floor plan to another org.
+      delete (updates as any).orgId;
       
       const updatedFloorPlan = await storage.updateFloorPlan(id, updates);
       if (!updatedFloorPlan) {
@@ -5349,6 +5929,15 @@ If you cannot find any total amount at all, respond with:
       const floorPlan = await storage.getFloorPlan(id);
       if (!floorPlan) {
         return res.status(404).json({ error: "Floor plan not found" });
+      }
+      // Active-org ownership guard (guessed cross-org IDs cannot delete).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (floorPlan.orgId && sessionOrgId && floorPlan.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Floor plan not found" });
+      }
+      // Feature enforcement on the concrete project.
+      if (floorPlan.projectId) {
+        if (!await checkProjectFeature(req, res, floorPlan.projectId, "working_drawings")) return;
       }
       
       const deleted = await storage.deleteFloorPlan(id);
@@ -5397,6 +5986,14 @@ If you cannot find any total amount at all, respond with:
 
   // ==================== MOODBOARDS ROUTES ====================
 
+  // Helper: map moodboard asset type → feature key
+  function assetTypeToFeatureKey(assetType?: string): import("@shared/projectFeatures").ProjectFeatureKey {
+    if (assetType === 'render') return 'renders';
+    if (assetType === 'working_drawing') return 'working_drawings';
+    if (assetType === 'concept_drawing') return 'concept_drawings';
+    return 'moodboards';
+  }
+
   // Get all moodboards (with optional project and assetType filters)
   app.get("/api/moodboards", requireAuth, async (req, res) => {
     try {
@@ -5406,26 +6003,35 @@ If you cannot find any total amount at all, respond with:
       res.set('Expires', '0');
       
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role — reflects the workspace the user is operating in.
+      const role = await getActiveRequestRole(req);
       const { projectId, assetType } = req.query;
       const validAssetType = typeof assetType === 'string' ? assetType : undefined;
       const validProjectId = typeof projectId === 'string' ? projectId : undefined;
       
-      // If no role found, treat as 'client' (users without designer/admin role)
-      const role = userRole?.role || 'client';
-      
       console.log('[Moodboards Fetch] Query params:', { projectId: validProjectId, assetType: validAssetType, role });
       
-      // Use role-based helper method for consistent access control
-      const orgId = (req.user as any).orgId ?? null;
+      // Use role-based helper method for consistent access control (active-org scoped).
+      const orgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const moodboards = await storage.getMoodboardsForUser(userId, role, validProjectId, validAssetType, orgId);
       
-      console.log('[Moodboards Fetch] Returning', moodboards.length, 'moodboards');
+      // Feature enforcement: filter out items from projects where the feature is disabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const filtered = moodboards.filter((m: any) =>
+        !m.projectId || hasFeatureOnProject(
+          featureCtx,
+          m.projectId,
+          assetTypeToFeatureKey(m.assetType || undefined)
+        )
+      );
+
+      console.log('[Moodboards Fetch] Returning', filtered.length, 'moodboards');
       if (validAssetType === 'render') {
-        console.log('[Moodboards Fetch] Render IDs:', moodboards.map(m => ({ id: m.id, name: m.name, assetType: m.assetType })).slice(0, 5));
+        console.log('[Moodboards Fetch] Render IDs:', filtered.map((m: any) => ({ id: m.id, name: m.name, assetType: m.assetType })).slice(0, 5));
       }
       
-      res.json(moodboards);
+      res.json(filtered);
     } catch (error) {
       console.error('Error fetching moodboards:', error);
       res.status(500).json({ error: "Failed to fetch moodboards" });
@@ -5440,19 +6046,27 @@ If you cannot find any total amount at all, respond with:
       res.set('Expires', '0');
 
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role — reflects the workspace the user is operating in.
+      const role = await getActiveRequestRole(req);
       const { type } = req.params;
       const { projectId } = req.query;
       const validProjectId = typeof projectId === 'string' ? projectId : undefined;
-      const role = userRole?.role || 'client';
 
       console.log('[Moodboards Fetch] type:', type, 'projectId:', validProjectId, 'role:', role);
 
-      const orgId = (req.user as any).orgId ?? null;
+      const orgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const moodboards = await storage.getMoodboardsForUser(userId, role, validProjectId, type, orgId);
 
-      console.log('[Moodboards Fetch] Returning', moodboards.length, 'items of type', type);
-      res.json(moodboards);
+      // Feature enforcement: filter out items from projects where the feature is disabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const featureKey = assetTypeToFeatureKey(type);
+      const filtered = moodboards.filter((m: any) =>
+        !m.projectId || hasFeatureOnProject(featureCtx, m.projectId, featureKey)
+      );
+
+      console.log('[Moodboards Fetch] Returning', filtered.length, 'items of type', type);
+      res.json(filtered);
     } catch (error) {
       console.error('Error fetching moodboards by type:', error);
       res.status(500).json({ error: "Failed to fetch moodboards" });
@@ -5467,6 +6081,16 @@ If you cannot find any total amount at all, respond with:
       if (!moodboard) {
         return res.status(404).json({ error: "Moodboard not found" });
       }
+      // Active-org ownership: guard guessed cross-org IDs before any feature check/response.
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (moodboard.orgId && sessionOrgId && moodboard.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Moodboard not found" });
+      }
+      // Feature check for project-linked moodboards.
+      if (moodboard.projectId) {
+        const featureKey = assetTypeToFeatureKey(moodboard.assetType || undefined);
+        if (!await checkProjectFeature(req, res, moodboard.projectId, featureKey)) return;
+      }
       res.json(moodboard);
     } catch (error) {
       console.error('Error fetching moodboard:', error);
@@ -5477,8 +6101,20 @@ If you cannot find any total amount at all, respond with:
   // Generate signed URL for direct moodboard upload (browser → GCS, bypasses server memory)
   app.post("/api/moodboards/upload-url", requireAdmin, async (req: any, res) => {
     try {
-      const { fileName } = req.body;
+      const { fileName, projectId, assetType } = req.body;
       if (!fileName) return res.status(400).json({ error: "fileName is required" });
+      // When a concrete project is given, verify active-org ownership BEFORE feature
+      // checks or URL issuance.
+      if (projectId && typeof projectId === 'string' && projectId !== 'general') {
+        const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+        const project = await storage.getProject(projectId);
+        if (!project) return res.status(400).json({ error: "Project not found" });
+        if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+          return res.status(400).json({ error: "Project not found" });
+        }
+        const featureKey = assetTypeToFeatureKey(assetType || 'moodboard');
+        if (!await checkProjectFeature(req, res, projectId, featureKey)) return;
+      }
       const privateObjectDir = process.env.PRIVATE_OBJECT_DIR;
       if (!privateObjectDir) return res.status(500).json({ error: "Object storage not configured" });
       const objectId = randomUUID();
@@ -5495,7 +6131,8 @@ If you cannot find any total amount at all, respond with:
   // Register moodboard metadata after direct upload (no file body needed)
   app.post("/api/moodboards/register", requireAdmin, async (req: any, res) => {
     try {
-      const orgId = req.user?.orgId;
+      // Persist against the ACTIVE workspace org (req.orgId is stamped by requireAdmin).
+      const orgId = (req as any).orgId ?? req.user?.orgId ?? null;
       const userId = (req.user as any).id;
       const { objectPath, fileName, fileSize, description, tags, projectId, canvaLink, assetType, folder, roomType } = req.body;
       if (!objectPath || !fileName) return res.status(400).json({ error: "objectPath and fileName are required" });
@@ -5518,7 +6155,14 @@ If you cannot find any total amount at all, respond with:
       if (projectId && typeof projectId === 'string' && projectId !== 'general') {
         const project = await storage.getProject(projectId);
         if (!project) return res.status(400).json({ error: "Project not found" });
+        // Active-org ownership: reject cross-org projects before persistence/activity writes.
+        if (project.orgId && orgId && project.orgId !== orgId) {
+          return res.status(400).json({ error: "Project not found" });
+        }
         validatedProjectId = projectId;
+        // Feature check on the concrete project.
+        const featureKey = assetTypeToFeatureKey(assetType || 'moodboard');
+        if (!await checkProjectFeature(req, res, validatedProjectId, featureKey)) return;
       }
 
       const ext = path.extname(fileName).toLowerCase().substring(1);
@@ -5549,9 +6193,8 @@ If you cannot find any total amount at all, respond with:
         const moodboardUploadProject = validatedProjectId ? await storage.getProject(validatedProjectId) : null;
         await storage.createActivity({
           userId: user.id, userName, userEmail: user.email || '',
-          orgId: (req.user as any).orgId,
-          activityType: (assetType === 'render' ? 'render_upload' : assetType === 'working_drawing' ? 'working_drawing_upload' : 'moodboard_upload') as any,
           orgId,
+          activityType: (assetType === 'render' ? 'render_upload' : assetType === 'working_drawing' ? 'working_drawing_upload' : 'moodboard_upload') as any,
           fileName,
           description: `uploaded ${assetType === 'render' ? 'render' : assetType === 'working_drawing' ? 'working drawing' : 'moodboard'}: ${fileName}`,
           metadata: { moodboardId: moodboard.id, assetType: moodboard.assetType, projectName: moodboardUploadProject?.projectName ?? null }
@@ -5604,14 +6247,21 @@ If you cannot find any total amount at all, respond with:
       }
 
       // Validate projectId if provided
+      const sessionOrgId = (req.user as any).orgId ?? null;
       let validatedProjectId = null;
       if (projectId && typeof projectId === 'string' && projectId !== 'general') {
-        // Check if project exists
+        // Check if project exists AND belongs to the active workspace org
         const project = await storage.getProject(projectId);
         if (!project) {
           return res.status(400).json({ error: "Project not found" });
         }
+        if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+          return res.status(400).json({ error: "Project not found" });
+        }
         validatedProjectId = projectId;
+        // Feature check on the concrete project before any upload/object persistence.
+        const featureKey = assetTypeToFeatureKey(assetType || 'moodboard');
+        if (!await checkProjectFeature(req, res, validatedProjectId, featureKey)) return;
       }
 
       // Upload file to object storage if not link-only
@@ -5736,8 +6386,21 @@ If you cannot find any total amount at all, respond with:
   app.put("/api/moodboards/:id", requireAuth, async (req, res) => {
     try {
       const { id } = req.params;
+      // Load first and enforce active-org ownership (guards guessed cross-org IDs)
+      // before any feature check or mutation.
+      const mbForUpdate = await storage.getMoodboard(id);
+      if (!mbForUpdate) return res.status(404).json({ error: "Moodboard not found" });
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (mbForUpdate.orgId && sessionOrgId && mbForUpdate.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Moodboard not found" });
+      }
+      if (mbForUpdate.projectId) {
+        const fKey = assetTypeToFeatureKey(mbForUpdate.assetType || undefined);
+        if (!await checkProjectFeature(req, res, mbForUpdate.projectId, fKey)) return;
+      }
       
-      // Allow updating name, description, tags, canvaLink, folder, roomType, and isLatestVersion
+      // Allow updating name, description, tags, canvaLink, folder, roomType, and isLatestVersion.
+      // orgId/projectId are intentionally never accepted here — no cross-org/project reassignment.
       const { name, description, tags, canvaLink, folder, roomType, isLatestVersion } = req.body;
       const updates: any = {};
       
@@ -5783,6 +6446,17 @@ If you cannot find any total amount at all, respond with:
       const moodboard = await storage.getMoodboard(id);
       if (!moodboard) {
         return res.status(404).json({ error: "Moodboard not found" });
+      }
+      // Active-org ownership: guard guessed cross-org IDs before any feature check,
+      // DB delete, or object/file deletion.
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (moodboard.orgId && sessionOrgId && moodboard.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Moodboard not found" });
+      }
+      // Feature check before delete.
+      if (moodboard.projectId) {
+        const fKey = assetTypeToFeatureKey(moodboard.assetType || undefined);
+        if (!await checkProjectFeature(req, res, moodboard.projectId, fKey)) return;
       }
       
       const deleted = await storage.deleteMoodboard(id);
@@ -5834,7 +6508,7 @@ If you cannot find any total amount at all, respond with:
   // ==================== AI RENDER ROUTES ====================
   
   // Get available render styles
-  app.get("/api/ai-renders/styles", requireAuth, async (req, res) => {
+  app.get("/api/ai-renders/styles", requireAuth, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
     try {
       res.json(RENDER_STYLES);
     } catch (error) {
@@ -5844,7 +6518,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Get catalogue items available for AI references (with images only)
-  app.get("/api/ai-renders/catalogue-references", requireAdmin, async (req, res) => {
+  app.get("/api/ai-renders/catalogue-references", requireAdmin, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
     try {
       const { mainCategory, subcategory, search } = req.query;
       const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff'];
@@ -5892,7 +6566,7 @@ If you cannot find any total amount at all, respond with:
 
   // Generate AI render from uploaded image
   // Extended timeout for AI generation (5 minutes)
-  app.post("/api/ai-renders/generate", requireAdmin, uploadAIRender.fields([
+  app.post("/api/ai-renders/generate", requireAdmin, requireFeatureOnAnyProject("ai_renders"), uploadAIRender.fields([
     { name: 'image', maxCount: 1 },
     { name: 'referencePhotos', maxCount: 5 }
   ]), async (req, res) => {
@@ -6028,7 +6702,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Photoreal conversion endpoint — converts any render/image into a photorealistic version
-  app.post("/api/ai-renders/photoreal", requireAdmin, uploadAIRender.single('image'), async (req, res) => {
+  app.post("/api/ai-renders/photoreal", requireAdmin, requireFeatureOnAnyProject("ai_renders"), uploadAIRender.single('image'), async (req, res) => {
     req.setTimeout(300000);
     res.setTimeout(300000);
 
@@ -6072,7 +6746,7 @@ If you cannot find any total amount at all, respond with:
 
   // Generate AI render from text description (no image input)
   // Extended timeout for AI generation (5 minutes)
-  app.post("/api/ai-renders/generate-from-description", requireAdmin, async (req, res) => {
+  app.post("/api/ai-renders/generate-from-description", requireAdmin, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
     // Set extended timeout for AI generation (5 minutes)
     req.setTimeout(300000);
     res.setTimeout(300000);
@@ -6118,7 +6792,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Save generated render to project moodboards
-  app.post("/api/ai-renders/save", requireAdmin, async (req, res) => {
+  app.post("/api/ai-renders/save", requireAdmin, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
     try {
       const { imageData, mimeType, projectId, name, description, styleId, originalFilename, customName, roomType: explicitRoomType, referenceItems } = req.body;
       
@@ -6172,14 +6846,20 @@ If you cannot find any total amount at all, respond with:
         (req.user as any).orgId
       );
 
-      // Validate projectId if provided
+      // Validate projectId if provided — must belong to the active workspace org
+      const sessionOrgId = (req.user as any).orgId ?? null;
       let validatedProjectId = null;
       if (projectId && projectId !== 'general') {
         const project = await storage.getProject(projectId);
         if (!project) {
           return res.status(400).json({ error: "Project not found" });
         }
+        if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+          return res.status(400).json({ error: "Project not found" });
+        }
         validatedProjectId = projectId;
+        // Concrete render feature must be enabled on the project (renders are assetType 'render').
+        if (!await checkProjectFeature(req, res, validatedProjectId, "renders")) return;
       }
 
       // Build tags including reference item markers
@@ -6312,10 +6992,14 @@ If you cannot find any total amount at all, respond with:
       // are always in sync with what the user can see in the project list.
       // The old orgId INNER JOIN approach excluded projects with a null orgId
       // (created before multi-tenant was introduced), causing tasks to disappear.
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
+      const role = await getActiveRequestRole(req);
       const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
-      const projectIds = accessibleProjects.map((p: any) => p.id);
+      // Filter to projects where the user has project_scheduling feature access.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const projectIds = accessibleProjects
+        .filter((p: any) => hasFeatureOnProject(featureCtx, p.id, "project_scheduling"))
+        .map((p: any) => p.id);
       const tasks = await storage.getAllTasksByProjectIds(projectIds);
       res.json(tasks);
     } catch (error) {
@@ -6325,7 +7009,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Get all tasks for a project
-  app.get("/api/tasks/project/:projectId", requireAuth, async (req, res) => {
+  app.get("/api/tasks/project/:projectId", requireAuth, requireFeatureOnProject("project_scheduling"), async (req, res) => {
     try {
       const { projectId } = req.params;
       const tasks = await storage.getTasksByProject(projectId);
@@ -6344,6 +7028,8 @@ If you cannot find any total amount at all, respond with:
       if (!task) {
         return res.status(404).json({ error: "Task not found" });
       }
+      // Feature check: only expose if the task's project has project_scheduling.
+      if (task.projectId && !await checkProjectFeature(req, res, task.projectId, "project_scheduling")) return;
       res.json(task);
     } catch (error) {
       console.error('Error fetching task:', error);
@@ -6354,7 +7040,13 @@ If you cannot find any total amount at all, respond with:
   // Create task
   app.post("/api/tasks", requireAuth, async (req, res) => {
     try {
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const validatedData = insertTaskSchema.parse({ ...req.body, orgId: (req.user as any).orgId ?? null });
+      // Feature check before creating.
+      if (validatedData.projectId && !await checkProjectFeature(req, res, validatedData.projectId, "project_scheduling")) return;
       const task = await storage.createTask(validatedData);
       try {
         const userId = (req.user as any)?.id;
@@ -6388,6 +7080,8 @@ If you cannot find any total amount at all, respond with:
       const { reason, ...bodyWithoutReason } = req.body;
       const validatedData = insertTaskSchema.partial().parse(bodyWithoutReason);
       const previousTask = await storage.getTask(id);
+      if (!previousTask) return res.status(404).json({ error: "Task not found" });
+      if (previousTask.projectId && !await checkProjectFeature(req, res, previousTask.projectId, "project_scheduling")) return;
       const task = await storage.updateTask(id, validatedData);
       if (!task) {
         return res.status(404).json({ error: "Task not found" });
@@ -6427,12 +7121,15 @@ If you cannot find any total amount at all, respond with:
   // Update task subcategory (admin and designer only)
   app.patch("/api/tasks/:id/subcategory", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any)?.id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
-      if (role === 'client') return res.status(403).json({ error: "Not authorised" });
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const { id } = req.params;
       const { subcategory } = req.body;
+      const existingTask = await storage.getTask(id);
+      if (!existingTask) return res.status(404).json({ error: "Task not found" });
+      if (existingTask.projectId && !await checkProjectFeature(req, res, existingTask.projectId, "project_scheduling")) return;
       const task = await storage.updateTask(id, { subcategory: subcategory ?? null });
       if (!task) return res.status(404).json({ error: "Task not found" });
       res.json(task);
@@ -6445,16 +7142,20 @@ If you cannot find any total amount at all, respond with:
   // Update task progress percentage (admin, designer, project_manager)
   app.patch("/api/tasks/:id/progress", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any)?.id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
-      if (role === 'client') return res.status(403).json({ error: "Not authorised" });
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const { id } = req.params;
       const { progressPercentage } = req.body;
       const pct = Number(progressPercentage);
       if (isNaN(pct) || pct < 0 || pct > 100) {
         return res.status(400).json({ error: "progressPercentage must be between 0 and 100" });
       }
+      // Resolve task first to get projectId for feature check.
+      const taskForProgress = await storage.getTask(id);
+      if (!taskForProgress) return res.status(404).json({ error: "Task not found" });
+      if (taskForProgress.projectId && !await checkProjectFeature(req, res, taskForProgress.projectId, "project_scheduling")) return;
       // Auto-derive status from percentage
       let status: string | undefined;
       if (pct === 0) status = 'not_started';
@@ -6487,16 +7188,22 @@ If you cannot find any total amount at all, respond with:
   // Bulk-complete a set of tasks (admin, designer, project_manager)
   app.patch("/api/tasks/bulk-complete", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any)?.id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role || 'client';
-      if (role === 'client') return res.status(403).json({ error: "Not authorised" });
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const { taskIds } = req.body;
       if (!Array.isArray(taskIds) || taskIds.length === 0) {
         return res.status(400).json({ error: "taskIds array required" });
       }
+      // Validate every referenced task has project_scheduling feature enabled.
+      const bulkTasks = await Promise.all(taskIds.map((tid: string) => storage.getTask(tid)));
+      for (const bt of bulkTasks) {
+        if (!bt) continue;
+        if (bt.projectId && !await checkProjectFeature(req, res, bt.projectId, "project_scheduling")) return;
+      }
       const updated = await Promise.all(
-        taskIds.map(id => storage.updateTask(id, { progressPercentage: '100', status: 'completed' }))
+        taskIds.map((id: string) => storage.updateTask(id, { progressPercentage: '100', status: 'completed' }))
       );
       const completedCount = updated.filter(Boolean).length;
       try {
@@ -6520,11 +7227,18 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  // Update task remarks (open to any authenticated user, not just admin)
+  // Update task remarks (staff roles only)
   app.patch("/api/tasks/:id/remarks", requireAuth, async (req, res) => {
     try {
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const { id } = req.params;
       const { remarks } = req.body;
+      const taskForRemarks = await storage.getTask(id);
+      if (!taskForRemarks) return res.status(404).json({ error: "Task not found" });
+      if (taskForRemarks.projectId && !await checkProjectFeature(req, res, taskForRemarks.projectId, "project_scheduling")) return;
       const task = await storage.updateTask(id, { remarks: remarks ?? null });
       if (!task) return res.status(404).json({ error: "Task not found" });
       res.json(task);
@@ -6545,6 +7259,7 @@ If you cannot find any total amount at all, respond with:
 
       const currentTask = await storage.getTask(id);
       if (!currentTask) return res.status(404).json({ error: "Task not found" });
+      if (currentTask.projectId && !await checkProjectFeature(req, res, currentTask.projectId, "project_scheduling")) return;
 
       const userId = (req.user as any)?.id;
       const userRow = userId ? await storage.getUser(userId) : null;
@@ -6590,9 +7305,15 @@ If you cannot find any total amount at all, respond with:
   // Delete task
   app.delete("/api/tasks/:id", requireAuth, async (req, res) => {
     try {
+      const role = await getActiveRequestRole(req);
+      if (!["admin", "designer", "project_manager"].includes(role)) {
+        return res.status(403).json({ error: "Not authorised" });
+      }
       const { id } = req.params;
       const { reason } = req.body || {};
       const taskToDelete = await storage.getTask(id);
+      if (!taskToDelete) return res.status(404).json({ error: "Task not found" });
+      if (taskToDelete.projectId && !await checkProjectFeature(req, res, taskToDelete.projectId, "project_scheduling")) return;
       const deleted = await storage.deleteTask(id);
       if (!deleted) {
         return res.status(404).json({ error: "Task not found" });
@@ -6639,6 +7360,8 @@ If you cannot find any total amount at all, respond with:
       if (!project) {
         return res.status(404).json({ error: "Project not found" });
       }
+      // Feature guard before any mutation.
+      if (!await checkProjectFeature(req, res, projectId, "project_scheduling")) return;
 
       const csvContent = req.file.buffer.toString('utf-8');
       const parseResult = Papa.parse(csvContent, {
@@ -6778,7 +7501,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Export schedule to Excel
-  app.get("/api/schedules/export/:projectId", requireAuth, async (req, res) => {
+  app.get("/api/schedules/export/:projectId", requireAuth, requireFeatureOnProject("project_scheduling"), async (req, res) => {
     try {
       const { projectId } = req.params;
       
@@ -6986,7 +7709,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Get project schedules
-  app.get("/api/schedules/project/:projectId", requireAuth, async (req, res) => {
+  app.get("/api/schedules/project/:projectId", requireAuth, requireFeatureOnProject("project_scheduling"), async (req, res) => {
     try {
       const { projectId } = req.params;
       const schedules = await storage.getProjectSchedules(projectId);
@@ -7005,6 +7728,8 @@ If you cannot find any total amount at all, respond with:
 
       // Fetch schedule info before deletion so we can log it
       const schedule = await storage.getProjectSchedule(scheduleId);
+      // Feature check: scheduling access required.
+      if (schedule && !await checkProjectFeature(req, res, schedule.projectId, "project_scheduling")) return;
 
       const deleted = await storage.deleteProjectSchedule(scheduleId);
 
@@ -7056,6 +7781,8 @@ If you cannot find any total amount at all, respond with:
       if (!projectId) {
         return res.status(400).json({ error: "Project ID required" });
       }
+      // Feature check: scheduling access required.
+      if (!await checkProjectFeature(req, res, projectId, "project_scheduling")) return;
 
       const userId = (req.user as any).id;
       
@@ -7553,23 +8280,31 @@ If you cannot find any total amount at all, respond with:
       if (!schedule) {
         return res.status(404).json({ error: "Schedule not found" });
       }
+
+      // Active-org ownership: resolve the project and verify it belongs to the caller's workspace.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      let project: any = null;
+      if (schedule.projectId) {
+        project = await storage.getProject(schedule.projectId);
+        if (!project) {
+          return res.status(404).json({ error: "Schedule not found" });
+        }
+        if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+          return res.status(404).json({ error: "Schedule not found" });
+        }
+      }
+
+      if (!await checkProjectFeature(req, res, schedule.projectId, "project_scheduling")) return;
       
       if (!schedule.filePath) {
         return res.status(404).json({ error: "No file associated with this schedule" });
       }
       
       // Get project name for consistent filename
-      let projectName = 'Project';
-      if (schedule.projectId) {
-        const project = await storage.getProject(schedule.projectId);
-        if (project) {
-          projectName = project.projectName;
-        }
-      }
+      let projectName = project?.projectName || 'Project';
       
-      // Authorization check
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role;
+      // Authorization check — use the active-workspace role.
+      const role = await getActiveRequestRole(req);
       const isPrivilegedRole = role === 'admin' || role === 'designer';
       
       if (!isPrivilegedRole && schedule.projectId) {
@@ -7606,6 +8341,7 @@ If you cannot find any total amount at all, respond with:
       if (!schedule) {
         return res.status(404).json({ error: "Schedule not found" });
       }
+      if (!await checkProjectFeature(req, res, schedule.projectId, "project_scheduling")) return;
       
       // Require schedule to have a valid project association
       if (!schedule.projectId) {
@@ -7616,10 +8352,14 @@ If you cannot find any total amount at all, respond with:
       if (!project) {
         return res.status(404).json({ error: "Associated project not found" });
       }
+      // Active-org ownership: project must belong to the caller's workspace.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (project.orgId && sessionOrgId && project.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Schedule not found" });
+      }
       
-      // Authorization check - verify user can access this project
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role;
+      // Authorization check - verify user can access this project (active-workspace role).
+      const role = await getActiveRequestRole(req);
       
       // Admin and designer can export any schedule without project assignment check
       const isPrivilegedRole = role === 'admin' || role === 'designer';
@@ -7972,10 +8712,23 @@ If you cannot find any total amount at all, respond with:
       if (!schedule) {
         return res.status(404).json({ error: "Schedule not found" });
       }
+
+      // Active-org ownership: resolve the project and verify it belongs to the caller's workspace.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (schedule.projectId) {
+        const reimportProject = await storage.getProject(schedule.projectId);
+        if (!reimportProject) {
+          return res.status(404).json({ error: "Schedule not found" });
+        }
+        if (reimportProject.orgId && sessionOrgId && reimportProject.orgId !== sessionOrgId) {
+          return res.status(404).json({ error: "Schedule not found" });
+        }
+      }
+
+      if (!await checkProjectFeature(req, res, schedule.projectId, "project_scheduling")) return;
       
-      // Authorization check
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role;
+      // Authorization check — use the active-workspace role.
+      const role = await getActiveRequestRole(req);
       const isPrivilegedRole = role === 'admin' || role === 'designer';
       
       if (!isPrivilegedRole) {
@@ -8248,6 +9001,9 @@ If you cannot find any total amount at all, respond with:
       
       // Get all tasks for this schedule
       const scheduleTasks = await storage.getTasksBySchedule(scheduleId);
+      // Feature check using first task's projectId or via schedule lookup.
+      const schedForCp = await storage.getProjectSchedule(scheduleId);
+      if (schedForCp && !await checkProjectFeature(req, res, schedForCp.projectId, "project_scheduling")) return;
       
       if (scheduleTasks.length === 0) {
         return res.json({
@@ -8419,15 +9175,31 @@ If you cannot find any total amount at all, respond with:
       const limitNum = parseInt(limit as string, 10);
       const orgId = (req.user as any).orgId;
 
+      // Dashboard feature enforcement.
+      const { getEffectiveFeatureContext, hasFeatureOnProject, hasFeatureOnAnyProject } = await import("./projectFeatureAccess");
+      const activitiesCtx = await getEffectiveFeatureContext(req);
+
       let activities;
       if (projectId) {
+        // Concrete project — check dashboard feature on that project.
+        if (!hasFeatureOnProject(activitiesCtx, projectId as string, "dashboard")) {
+          return res.status(403).json({ error: "Feature 'dashboard' not enabled for this project" });
+        }
         activities = await storage.getRecentActivities(limitNum, projectId as string);
         // Filter by org via userId join to prevent cross-org leakage
         const orgUsers = await storage.getUsersByOrg(orgId);
         const orgUserIds = new Set(orgUsers.map((u: any) => u.id));
         activities = activities.filter((a: any) => orgUserIds.has(a.userId));
       } else {
+        // Org-wide — require dashboard on at least one project; then filter results.
+        if (!hasFeatureOnAnyProject(activitiesCtx, "dashboard")) {
+          return res.json([]); // empty feed rather than 403 so page still renders
+        }
         activities = await storage.getRecentActivitiesByOrg(orgId, limitNum);
+        // Filter activities to only those belonging to dashboard-enabled projects.
+        activities = activities.filter((a: any) =>
+          !a.projectId || hasFeatureOnProject(activitiesCtx, a.projectId, "dashboard")
+        );
       }
 
       res.json(activities);
@@ -8438,12 +9210,11 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Vendor Invoices Routes
-  app.get("/api/vendors/:vendorId/invoices", requireAuth, async (req, res) => {
+  app.get("/api/vendors/:vendorId/invoices", requireAuth, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role?.toLowerCase() || 'client';
+      const role = await getActiveRequestRole(req);
       const invoices = await storage.getVendorInvoices(vendorId);
       // Admins and designers can see all invoices for any vendor
       if (role === 'admin' || role === 'designer') {
@@ -8460,7 +9231,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/vendors/:vendorId/invoices", requireAdmin, async (req, res) => {
+  app.post("/api/vendors/:vendorId/invoices", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
@@ -8542,19 +9313,35 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.put("/api/invoices/:id", requireAdmin, async (req, res) => {
+  app.put("/api/invoices/:id", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { id } = req.params;
       const userId = (req.user as any).id;
+
+      // Load the invoice first and verify active-org ownership (guards guessed cross-org IDs).
+      const existingInvoice = await storage.getVendorInvoice(id);
+      if (!existingInvoice) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (existingInvoice.orgId && sessionOrgId && existingInvoice.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+      // Concrete accounts enforcement on the invoice's project (any-project already gated).
+      if (existingInvoice.projectId) {
+        if (!await checkProjectFeature(req, res, existingInvoice.projectId, "accounts")) return;
+      }
       
-      // Omit createdBy and vendorId from updates to prevent tampering
+      // Omit createdBy, vendorId, orgId and projectId from updates to prevent tampering / cross-org reassignment
       const updates = insertVendorInvoiceSchema.omit({ createdBy: true, vendorId: true }).partial().parse(req.body);
-      
+      delete (updates as any).orgId;
+      delete (updates as any).projectId;
+
       const invoice = await storage.updateVendorInvoice(id, updates);
       if (!invoice) {
         return res.status(404).json({ error: "Invoice not found" });
       }
-      
+
       // Log activity
       const user = await storage.getUser(userId);
       const vendor = await storage.getVendor(invoice.vendorId);
@@ -8595,11 +9382,20 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Serve invoice PDF attachment directly
-  app.get("/api/invoices/:id/attachment", requireAuth, async (req, res) => {
+  app.get("/api/invoices/:id/attachment", requireAuth, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { id } = req.params;
       const invoice = await storage.getVendorInvoice(id);
       if (!invoice) return res.status(404).json({ error: "Invoice not found" });
+      // Active-org ownership (guards guessed cross-org IDs).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (invoice.orgId && sessionOrgId && invoice.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+      // Concrete accounts enforcement on the invoice's project.
+      if (invoice.projectId) {
+        if (!await checkProjectFeature(req, res, invoice.projectId, "accounts")) return;
+      }
       if (!invoice.attachmentPath) return res.status(404).json({ error: "No attachment for this invoice" });
 
       const objectStorageService = new ObjectStorageService();
@@ -8614,7 +9410,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/invoices/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/invoices/:id", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { id } = req.params;
       const userId = (req.user as any).id;
@@ -8623,6 +9419,15 @@ If you cannot find any total amount at all, respond with:
       const invoice = await storage.getVendorInvoice(id);
       if (!invoice) {
         return res.status(404).json({ error: "Invoice not found" });
+      }
+      // Active-org ownership (guards guessed cross-org IDs).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (invoice.orgId && sessionOrgId && invoice.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Invoice not found" });
+      }
+      // Concrete accounts enforcement on the invoice's project.
+      if (invoice.projectId) {
+        if (!await checkProjectFeature(req, res, invoice.projectId, "accounts")) return;
       }
       
       const deleted = await storage.deleteVendorInvoice(id);
@@ -8668,7 +9473,7 @@ If you cannot find any total amount at all, respond with:
 
   // Vendor Payments Routes
   // Returns distinct projects this vendor is linked to (for payment project scoping)
-  app.get("/api/vendors/:vendorId/projects", requireAuth, async (req, res) => {
+  app.get("/api/vendors/:vendorId/projects", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const { projectVendors: pv, projects: projectsTable } = await import("@shared/schema");
@@ -8680,19 +9485,22 @@ If you cannot find any total amount at all, respond with:
       if (rows.length === 0) return res.json([]);
       const projectIds = rows.map(r => r.projectId);
       const projectRows = await db.select().from(projectsTable).where(inArr(projectsTable.id, projectIds));
-      res.json(projectRows);
+      // Feature enforcement: only expose projects the caller can access with 'vendors' enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const vpCtx = await getEffectiveFeatureContext(req);
+      const visible = projectRows.filter((p: any) => hasFeatureOnProject(vpCtx, p.id, "vendors"));
+      res.json(visible);
     } catch (error) {
       console.error('Error fetching vendor projects:', error);
       res.status(500).json({ error: "Failed to fetch vendor projects" });
     }
   });
 
-  app.get("/api/vendors/:vendorId/payments", requireAuth, async (req, res) => {
+  app.get("/api/vendors/:vendorId/payments", requireAuth, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role?.toLowerCase() || 'client';
+      const role = await getActiveRequestRole(req);
       const rawPayments = await storage.getVendorPayments(vendorId);
       // Deduplicate: if multiple rows share vendor_id + payment_reference, keep earliest
       const seen = new Map<string, boolean>();
@@ -8716,11 +9524,10 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/payments/all", requireAuth, async (req, res) => {
+  app.get("/api/payments/all", requireAuth, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role?.toLowerCase() || 'client';
+      const role = await getActiveRequestRole(req);
       const orgId = (req.user as any).orgId;
       const rawPayments = await storage.getAllPaymentsWithVendors(orgId);
       // Deduplicate: same vendor + same payment_reference → keep earliest
@@ -8743,7 +9550,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/vendors/:vendorId/payments", requireAdmin, async (req, res) => {
+  app.post("/api/vendors/:vendorId/payments", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
@@ -8896,11 +9703,30 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.put("/api/payments/:id", requireAdmin, async (req, res) => {
+  app.put("/api/payments/:id", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { id } = req.params;
-      // Omit createdBy and vendorId from updates to prevent tampering
+
+      // Load the payment first and verify active-org ownership (guards guessed cross-org IDs).
+      const existingPayment = await storage.getVendorPayment(id);
+      if (!existingPayment) {
+        return res.status(404).json({ error: "Payment not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (existingPayment.orgId && sessionOrgId && existingPayment.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Payment not found" });
+      }
+      // vendor_payments carry projectId directly (schema has no invoice linkage column),
+      // so the payment's own projectId is the authoritative project.
+      // Concrete accounts enforcement on that project (any-project already gated above).
+      if (existingPayment.projectId) {
+        if (!await checkProjectFeature(req, res, existingPayment.projectId, "accounts")) return;
+      }
+
+      // Omit createdBy, vendorId, orgId and projectId from updates to prevent tampering / cross-org reassignment
       const updates = insertVendorPaymentSchema.omit({ createdBy: true, vendorId: true }).partial().parse(req.body);
+      delete (updates as any).orgId;
+      delete (updates as any).projectId;
       
       const payment = await storage.updateVendorPayment(id, updates);
       if (!payment) {
@@ -8916,9 +9742,24 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/payments/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/payments/:id", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { id } = req.params;
+
+      // Load the payment first and verify active-org ownership (guards guessed cross-org IDs).
+      const existingPayment = await storage.getVendorPayment(id);
+      if (!existingPayment) {
+        return res.status(404).json({ error: "Payment not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (existingPayment.orgId && sessionOrgId && existingPayment.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Payment not found" });
+      }
+      // Concrete accounts enforcement on the payment's project.
+      if (existingPayment.projectId) {
+        if (!await checkProjectFeature(req, res, existingPayment.projectId, "accounts")) return;
+      }
+
       const deleted = await storage.deleteVendorPayment(id);
       if (!deleted) {
         return res.status(404).json({ error: "Payment not found" });
@@ -9008,7 +9849,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Generate signed URL for direct catalogue file upload
-  app.post("/api/catalogue/upload-url", requireAdmin, async (req, res) => {
+  app.post("/api/catalogue/upload-url", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const { fileName, fileType } = req.body;
       
@@ -9049,7 +9890,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Set ACL after direct upload
-  app.post("/api/catalogue/set-acl", requireAdmin, async (req, res) => {
+  app.post("/api/catalogue/set-acl", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const { objectPath, userId } = req.body;
       
@@ -9080,7 +9921,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Catalogue Routes - Admin/Designer only
-  app.get("/api/catalogue", requireAdmin, async (req, res) => {
+  app.get("/api/catalogue", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const { mainCategory, subcategory } = req.query;
       const orgId = (req.user as any).orgId ?? null;
@@ -9096,7 +9937,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/catalogue/categories", requireAdmin, async (req, res) => {
+  app.get("/api/catalogue/categories", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const categories = await storage.getMainCategories(orgId);
@@ -9107,7 +9948,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/catalogue/categories-with-image-counts", requireAdmin, async (req, res) => {
+  app.get("/api/catalogue/categories-with-image-counts", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const counts = await storage.getCategoriesWithImageCounts(orgId);
@@ -9119,7 +9960,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Admin endpoint to populate catalogue with initial data
-  app.post("/api/catalogue/populate", requireAdmin, async (req, res) => {
+  app.post("/api/catalogue/populate", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const currentCount = await storage.getCatalogueItemsCount(orgId);
@@ -9259,7 +10100,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/catalogue", requireAdmin, async (req, res) => {
+  app.post("/api/catalogue", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const user = req.user as any;
       if (user.orgId) await checkOrgLimit(user.orgId, 'catalogueItems');
@@ -9321,9 +10162,35 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.put("/api/catalogue/:id", requireAdmin, async (req, res) => {
+  // Ownership policy for MUTATING catalogue routes (PUT/DELETE): loads the item and
+  // enforces that only tenant-created rows belonging to the ACTIVE org may be mutated.
+  // Global seed/legacy rows (orgId null) are readable elsewhere but must never be
+  // mutated/deleted by a tenant route, and foreign-org rows are hidden. Returns the
+  // item when authorized, or null after having already sent a 404 (guards foreign IDs
+  // before any update/delete/object op/activity log).
+  async function loadMutableCatalogueItem(req: any, res: any, id: string): Promise<any | null> {
+    const item = await storage.getCatalogueItem(id);
+    if (!item) {
+      res.status(404).json({ error: "Catalogue item not found" });
+      return null;
+    }
+    const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+    // Global seed rows (null orgId) are immutable via tenant routes; foreign-org rows
+    // are hidden. Only an item owned by the active org may be mutated.
+    if (!item.orgId || !sessionOrgId || item.orgId !== sessionOrgId) {
+      res.status(404).json({ error: "Catalogue item not found" });
+      return null;
+    }
+    return item;
+  }
+
+  app.put("/api/catalogue/:id", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const { id } = req.params;
+      // Load + verify active-org ownership BEFORE mutating (rejects seed/foreign IDs).
+      const existing = await loadMutableCatalogueItem(req, res, id);
+      if (!existing) return;
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const updates: any = {};
       
       // Parse fields from JSON body
@@ -9360,7 +10227,7 @@ If you cannot find any total amount at all, respond with:
           userId: user.id,
           userName: userName,
           userEmail: user.email,
-          orgId: (req.user as any).orgId,
+          orgId: activeOrgId,
           activityType: 'catalogue_update',
           fileName: displayName,
           filePath: item.filePath || undefined,
@@ -9379,12 +10246,14 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/catalogue/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/catalogue/:id", requireAdmin, requireFeatureOnAnyProject("catalogues"), async (req, res) => {
     try {
       const { id } = req.params;
       
-      // Fetch the item details before deleting for activity logging
-      const item = await storage.getCatalogueItem(id);
+      // Load + verify active-org ownership BEFORE deleting (rejects seed/foreign IDs).
+      const item = await loadMutableCatalogueItem(req, res, id);
+      if (!item) return;
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       
       const deleted = await storage.deleteCatalogueItem(id);
       if (!deleted) {
@@ -9403,7 +10272,7 @@ If you cannot find any total amount at all, respond with:
           userId: user.id,
           userName: userName,
           userEmail: user.email,
-          orgId: (req.user as any).orgId,
+          orgId: activeOrgId,
           activityType: 'catalogue_delete',
           fileName: displayName,
           filePath: item.filePath || undefined,
@@ -9439,7 +10308,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Get all object assets
-  app.get("/api/object-assets", requireAdmin, async (req: any, res) => {
+  app.get("/api/object-assets", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req: any, res) => {
     try {
       const { type, status } = req.query;
       const orgId = req.orgId ?? (req.user as any)?.orgId ?? null;
@@ -9460,13 +10329,30 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
+  // Centralized loader: fetches the object asset and enforces active-workspace
+  // ownership (asset.orgId === active req.orgId). Returns the asset when authorized,
+  // or null after having already sent a 404 (guards guessed cross-org IDs before any
+  // metadata return, source-object read, AI invocation, mutation, delete, or downstream
+  // record creation).
+  async function loadOwnedObjectAsset(req: any, res: any, id: string): Promise<any | null> {
+    const asset = await storage.getObjectAsset(id);
+    if (!asset) {
+      res.status(404).json({ error: "Object asset not found" });
+      return null;
+    }
+    const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+    if (asset.orgId && sessionOrgId && asset.orgId !== sessionOrgId) {
+      res.status(404).json({ error: "Object asset not found" });
+      return null;
+    }
+    return asset;
+  }
+
   // Get single object asset
-  app.get("/api/object-assets/:id", requireAdmin, async (req, res) => {
+  app.get("/api/object-assets/:id", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
-      const asset = await storage.getObjectAsset(req.params.id);
-      if (!asset) {
-        return res.status(404).json({ error: "Object asset not found" });
-      }
+      const asset = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!asset) return;
       res.json(asset);
     } catch (error) {
       console.error('Error fetching object asset:', error);
@@ -9475,7 +10361,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Upload and process object asset
-  app.post("/api/object-assets/upload", requireAdmin, (req, res, next) => {
+  app.post("/api/object-assets/upload", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), (req, res, next) => {
     objectAssetUpload.single('file')(req, res, async (err) => {
       if (err) {
         console.error('Multer error:', err);
@@ -9754,12 +10640,10 @@ If you cannot find any total amount at all, respond with:
   // Process a pending asset (initial processing after upload)
   // Body can include: { objectType?, processingInstructions? }
   // If no processingInstructions provided, just analyzes the image without modifying it
-  app.post("/api/object-assets/:id/process", requireAdmin, async (req, res) => {
+  app.post("/api/object-assets/:id/process", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
-      const asset = await storage.getObjectAsset(req.params.id);
-      if (!asset) {
-        return res.status(404).json({ error: "Object asset not found" });
-      }
+      const asset = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!asset) return;
 
       if (asset.processingStatus !== 'pending') {
         return res.status(400).json({ error: "Asset is not in pending state. Use reprocess for completed or failed assets." });
@@ -9803,12 +10687,10 @@ If you cannot find any total amount at all, respond with:
 
   // Reprocess an asset (retry failed or update with new instructions)
   // Body can include: { objectType?, processingInstructions? }
-  app.post("/api/object-assets/:id/reprocess", requireAdmin, async (req, res) => {
+  app.post("/api/object-assets/:id/reprocess", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
-      const asset = await storage.getObjectAsset(req.params.id);
-      if (!asset) {
-        return res.status(404).json({ error: "Object asset not found" });
-      }
+      const asset = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!asset) return;
 
       // Download original file from object storage
       const originalBuffer = await downloadObjectBuffer(asset.originalFilePath);
@@ -9851,8 +10733,13 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Update object asset metadata
-  app.put("/api/object-assets/:id", requireAdmin, async (req, res) => {
+  app.put("/api/object-assets/:id", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
+      // Load + verify active-org ownership BEFORE mutating (guards cross-org IDs).
+      const existing = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!existing) return;
+
+      // Whitelist-only updates; orgId is never accepted (no cross-org reassignment).
       const { userDescription, objectType, aiPromptHints, processingInstructions, displayName, physicalDimensions } = req.body;
       
       const updates: any = {};
@@ -9862,6 +10749,9 @@ If you cannot find any total amount at all, respond with:
       if (processingInstructions !== undefined) updates.processingInstructions = processingInstructions;
       if (displayName !== undefined) updates.displayName = displayName;
       if (physicalDimensions !== undefined) updates.physicalDimensions = physicalDimensions;
+      // Defensively strip any org identifiers that may have slipped into the payload.
+      delete (updates as any).orgId;
+      delete (updates as any).org_id;
 
       const asset = await storage.updateObjectAsset(req.params.id, updates);
       if (!asset) {
@@ -9876,8 +10766,12 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Delete object asset
-  app.delete("/api/object-assets/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/object-assets/:id", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
+      // Load + verify active-org ownership BEFORE deleting (guards cross-org IDs).
+      const existing = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!existing) return;
+
       const deleted = await storage.deleteObjectAsset(req.params.id);
       if (!deleted) {
         return res.status(404).json({ error: "Object asset not found" });
@@ -9891,12 +10785,12 @@ If you cannot find any total amount at all, respond with:
 
   // Process with AI and save directly to saved assets (without modifying original)
   // This creates a new saved asset from the AI-processed result while keeping original unchanged
-  app.post("/api/object-assets/:id/process-and-save", requireAdmin, async (req, res) => {
+  app.post("/api/object-assets/:id/process-and-save", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
-      const asset = await storage.getObjectAsset(req.params.id);
-      if (!asset) {
-        return res.status(404).json({ error: "Object asset not found" });
-      }
+      // Load + verify active-org ownership BEFORE reading the source object or invoking AI.
+      const asset = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!asset) return;
+      const callerOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
 
       const { processingInstructions, displayName, description, tags } = req.body;
       
@@ -9955,7 +10849,7 @@ If you cannot find any total amount at all, respond with:
         'image/png'
       );
 
-      // Create saved asset
+      // Create saved asset — stamp the CALLER's active org, never trust source metadata.
       const savedAsset = await storage.createSavedAsset({
         displayName: displayName.trim(),
         description: description || asset.aiDescription,
@@ -9965,7 +10859,8 @@ If you cannot find any total amount at all, respond with:
         sourceType: 'object_asset',
         objectAssetId: asset.id,
         aiPromptHints: asset.aiPromptHints,
-        createdBy: asset.uploadedBy
+        createdBy: asset.uploadedBy,
+        orgId: callerOrgId,
       });
 
       res.json({ 
@@ -9980,16 +10875,18 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Save asset to catalogue
-  app.post("/api/object-assets/:id/save-to-catalogue", requireAdmin, async (req, res) => {
+  app.post("/api/object-assets/:id/save-to-catalogue", requireAdmin, requireFeatureOnAnyProject("asset_ingestion"), async (req, res) => {
     try {
-      const asset = await storage.getObjectAsset(req.params.id);
-      if (!asset) {
-        return res.status(404).json({ error: "Object asset not found" });
-      }
+      // Load + verify active-org ownership BEFORE creating any downstream catalogue record.
+      const asset = await loadOwnedObjectAsset(req, res, req.params.id);
+      if (!asset) return;
 
       if (asset.processingStatus !== 'completed') {
         return res.status(400).json({ error: "Asset must be fully processed before saving to catalogue" });
       }
+
+      // Saving to catalogue enters the catalogues area — require that feature on any accessible project.
+      if (!await checkFeatureOnAnyProject(req, res, "catalogues")) return;
 
       const { mainCategory, subcategory, vendorBrand, description, attributes, name } = req.body;
 
@@ -9997,8 +10894,10 @@ If you cannot find any total amount at all, respond with:
         return res.status(400).json({ error: "Category and subcategory are required" });
       }
 
+      // Stamp the CALLER's active org on the catalogue item; never trust source/request foreign org.
+      const callerOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+
       // Enforce catalogue item plan limit before creation.
-      const callerOrgId = (req.user as any).orgId;
       if (callerOrgId) await checkOrgLimit(callerOrgId, 'catalogueItems');
 
       const catalogueItem = await storage.createCatalogueItem({
@@ -10024,7 +10923,7 @@ If you cannot find any total amount at all, respond with:
           userId: user.id,
           userName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'Unknown',
           userEmail: user.email || '',
-          orgId: (req.user as any).orgId,
+          orgId: callerOrgId,
           activityType: 'catalogue_upload',
           fileName: `${mainCategory} > ${subcategory}`,
           filePath: asset.processedFilePath || asset.originalFilePath,
@@ -10049,7 +10948,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Specifications Routes - Admin/Designer only
-  app.get("/api/specifications", requireAdmin, async (req, res) => {
+  app.get("/api/specifications", requireAdmin, requireFeatureOnAnyProject("specifications"), async (req, res) => {
     try {
       const { category } = req.query;
       const orgId = (req.user as any).orgId ?? null;
@@ -10063,7 +10962,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/specifications/categories", requireAdmin, async (req, res) => {
+  app.get("/api/specifications/categories", requireAdmin, requireFeatureOnAnyProject("specifications"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const categories = await storage.getSpecificationCategories(orgId);
@@ -10074,7 +10973,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/specifications", requireAdmin, (req, res, next) => {
+  app.post("/api/specifications", requireAdmin, requireFeatureOnAnyProject("specifications"), (req, res, next) => {
     specificationsUpload.single('file')(req, res, async (err) => {
       if (err) {
         console.error('Multer error:', err);
@@ -10149,7 +11048,7 @@ If you cannot find any total amount at all, respond with:
     });
   });
 
-  app.put("/api/specifications/:id", requireAdmin, specificationsUpload.single('file'), async (req, res) => {
+  app.put("/api/specifications/:id", requireAdmin, requireFeatureOnAnyProject("specifications"), specificationsUpload.single('file'), async (req, res) => {
     try {
       const { id } = req.params;
       const updates: any = {};
@@ -10182,7 +11081,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/specifications/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/specifications/:id", requireAdmin, requireFeatureOnAnyProject("specifications"), async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -10233,11 +11132,11 @@ If you cannot find any total amount at all, respond with:
   });
 
   // ─── Project Messages (Chat) ───────────────────────────────────────────────
-  app.get("/api/projects/:id/messages", requireAuth, async (req: any, res) => {
+  app.get("/api/projects/:id/messages", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId } = req.params;
       const userId = req.user?.id;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const role = await getActiveRequestRole(req);
       const orgId = req.user?.orgId ?? null;
 
       // Verify project access
@@ -10245,6 +11144,8 @@ If you cannot find any total amount at all, respond with:
       if (!accessibleProjects.some((p: any) => p.id === projectId)) {
         return res.status(403).json({ error: "Access denied" });
       }
+      // Feature check: chat access required on this project.
+      if (!await checkProjectFeature(req, res, projectId, "chat")) return;
 
       const messages = await storage.getProjectMessages(projectId);
 
@@ -10284,12 +11185,12 @@ If you cannot find any total amount at all, respond with:
   });
 
   // POST /api/projects/:id/messages/upload-url — get presigned PUT URL for a chat attachment
-  app.post("/api/projects/:id/messages/upload-url", requireAuth, async (req: any, res) => {
+  app.post("/api/projects/:id/messages/upload-url", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId } = req.params;
       const userId = req.user?.id;
       const orgId = req.user?.orgId ?? null;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const role = await getActiveRequestRole(req);
       const { fileName } = req.body;
       if (!fileName) return res.status(400).json({ error: "fileName is required" });
 
@@ -10297,6 +11198,7 @@ If you cannot find any total amount at all, respond with:
       if (!accessibleProjects.some((p: any) => p.id === projectId)) {
         return res.status(403).json({ error: "Access denied" });
       }
+      if (!await checkProjectFeature(req, res, projectId, "chat")) return;
 
       const privateObjectDir = process.env.PRIVATE_OBJECT_DIR;
       if (!privateObjectDir) return res.status(500).json({ error: "Object storage not configured" });
@@ -10319,12 +11221,12 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/projects/:id/messages", requireAuth, async (req: any, res) => {
+  app.post("/api/projects/:id/messages", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId } = req.params;
       const userId = req.user?.id;
       const orgId = req.user?.orgId ?? null;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const role = await getActiveRequestRole(req);
       const content = (req.body?.content ?? "").trim();
       const attachmentPath: string | null = req.body?.attachmentPath ?? null;
       const attachmentName: string | null = req.body?.attachmentName ?? null;
@@ -10335,6 +11237,7 @@ If you cannot find any total amount at all, respond with:
       if (!accessibleProjects.some((p: any) => p.id === projectId)) {
         return res.status(403).json({ error: "Access denied" });
       }
+      if (!await checkProjectFeature(req, res, projectId, "chat")) return;
 
       const msg = await storage.createProjectMessage({
         projectId, orgId, authorId: userId,
@@ -10368,12 +11271,12 @@ If you cannot find any total amount at all, respond with:
   });
 
   // GET /api/projects/:id/messages/:messageId/attachment — proxy file bytes directly
-  app.get("/api/projects/:id/messages/:messageId/attachment", requireAuth, async (req: any, res) => {
+  app.get("/api/projects/:id/messages/:messageId/attachment", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId, messageId } = req.params;
       const userId = req.user?.id;
       const orgId = req.user?.orgId ?? null;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const role = await getActiveRequestRole(req);
 
       const accessibleProjects = await storage.getProjectsForUser(userId, role, orgId);
       if (!accessibleProjects.some((p: any) => p.id === projectId)) {
@@ -10417,11 +11320,11 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Delete a chat message (author or admin only)
-  app.delete("/api/projects/:id/messages/:messageId", requireAuth, async (req: any, res) => {
+  app.delete("/api/projects/:id/messages/:messageId", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId, messageId } = req.params;
       const userId = req.user?.id;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const role = await getActiveRequestRole(req);
       const { projectMessages } = await import("@shared/schema");
       const [msg] = await db.select().from(projectMessages).where(eq(projectMessages.id, messageId));
       if (!msg) return res.status(404).json({ error: "Message not found" });
@@ -10447,7 +11350,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Record that the current user has read a project's chat thread
-  app.post("/api/projects/:id/messages/read", requireAuth, async (req: any, res) => {
+  app.post("/api/projects/:id/messages/read", requireAuth, requireFeatureOnProject("chat", "id"), async (req: any, res) => {
     try {
       const { id: projectId } = req.params;
       const userId = req.user?.id;
@@ -10473,11 +11376,15 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/messages/unread", requireAuth, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const orgId = req.user?.orgId ?? null;
-      const role = (await storage.getUserRole(userId))?.role?.toLowerCase();
+      const orgId = req.orgId ?? null;
+      const role = await getActiveRequestRole(req);
 
       const accessibleProjects = await storage.getProjectsForUser(userId, role, orgId);
-      const projectIds = accessibleProjects.map((p: any) => p.id) as string[];
+      const featureContext = await getEffectiveFeatureContext(req);
+      const chatProjects = accessibleProjects.filter((project: any) =>
+        hasFeatureOnProject(featureContext, project.id, "chat")
+      );
+      const projectIds = chatProjects.map((p: any) => p.id) as string[];
       if (projectIds.length === 0) return res.json({ total: 0, byProject: [] });
 
       const { projectMessages } = await import("@shared/schema");
@@ -10511,7 +11418,7 @@ If you cannot find any total amount at all, respond with:
         });
 
       const projectMap: Record<string, string> = {};
-      accessibleProjects.forEach((p: any) => { projectMap[p.id] = p.projectName; });
+      chatProjects.forEach((p: any) => { projectMap[p.id] = p.projectName; });
 
       const byProject: { projectId: string; projectName: string; count: number }[] = [];
       let total = 0;
@@ -10559,7 +11466,7 @@ If you cannot find any total amount at all, respond with:
     limits: { fileSize: 50 * 1024 * 1024 },
   });
 
-  app.get("/api/sops", requireAuth, async (req, res) => {
+  app.get("/api/sops", requireAuth, requireFeatureOnAnyProject("sops"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const data = await storage.getAllSops(orgId);
@@ -10569,7 +11476,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/sops/categories", requireAuth, async (req, res) => {
+  app.get("/api/sops/categories", requireAuth, requireFeatureOnAnyProject("sops"), async (req, res) => {
     try {
       const orgId = (req.user as any).orgId ?? null;
       const categories = await storage.getSopCategories(orgId);
@@ -10579,7 +11486,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/sops/:id", requireAuth, async (req, res) => {
+  app.get("/api/sops/:id", requireAuth, requireFeatureOnAnyProject("sops"), async (req, res) => {
     try {
       const sop = await storage.getSop(req.params.id);
       if (!sop) return res.status(404).json({ error: "SOP not found" });
@@ -10589,7 +11496,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/sops", requireProjectManagerOrAdmin, sopUpload.single('file'), async (req, res) => {
+  app.post("/api/sops", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("sops"), sopUpload.single('file'), async (req, res) => {
     try {
       const userId = (req.user as any).id;
       let fileName: string | undefined;
@@ -10621,7 +11528,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.put("/api/sops/:id", requireProjectManagerOrAdmin, sopUpload.single('file'), async (req, res) => {
+  app.put("/api/sops/:id", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("sops"), sopUpload.single('file'), async (req, res) => {
     try {
       const existing = await storage.getSop(req.params.id);
       if (!existing) return res.status(404).json({ error: "SOP not found" });
@@ -10652,7 +11559,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/sops/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/sops/:id", requireAdmin, requireFeatureOnAnyProject("sops"), async (req, res) => {
     try {
       const deleted = await storage.deleteSop(req.params.id);
       if (!deleted) return res.status(404).json({ error: "SOP not found" });
@@ -10662,7 +11569,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.get("/api/sops/:id/download", requireAuth, async (req, res) => {
+  app.get("/api/sops/:id/download", requireAuth, requireFeatureOnAnyProject("sops"), async (req, res) => {
     try {
       const sop = await storage.getSop(req.params.id);
       if (!sop || !sop.filePath) return res.status(404).json({ error: "File not found" });
@@ -10678,19 +11585,23 @@ If you cannot find any total amount at all, respond with:
   // ────────────────────────────────────────────────────────────────────────────
 
   // ── Accessories Checklist (Handover Items) ───────────────────────────────
-  app.get("/api/handover-items", requireAuth, async (req: any, res) => {
+  app.get("/api/handover-items", requireAuth, requireFeatureOnAnyProject("accessories_checklist"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
       const items = await storage.getHandoverItems(orgId);
-      res.json(items);
+      // Feature enforcement: filter to items with no project OR a project where accessories_checklist is enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const hiCtx = await getEffectiveFeatureContext(req);
+      const filtered = items.filter((it: any) => !it.projectId || hasFeatureOnProject(hiCtx, it.projectId, "accessories_checklist"));
+      res.json(filtered);
     } catch (err) {
       console.error("GET /api/handover-items error:", err);
       res.status(500).json({ error: "Failed to fetch checklist items" });
     }
   });
 
-  app.post("/api/handover-items/populate", requireAuth, async (req: any, res) => {
+  app.post("/api/handover-items/populate", requireAuth, requireFeatureOnAnyProject("accessories_checklist"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
@@ -10763,15 +11674,20 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/handover-items", requireAuth, async (req: any, res) => {
+  app.post("/api/handover-items", requireAuth, requireFeatureOnAnyProject("accessories_checklist"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const { name, category, quantity, unit, status, notes, sortOrder } = req.body;
+      const { name, category, quantity, unit, status, notes, sortOrder, projectId } = req.body;
       if (!orgId || !name?.trim() || !category?.trim()) {
         return res.status(400).json({ error: "name and category are required" });
       }
+      // Feature enforcement: if linked to a concrete project, require accessories_checklist on it.
+      if (projectId) {
+        if (!await checkProjectFeature(req, res, projectId, "accessories_checklist")) return;
+      }
       const item = await storage.createHandoverItem({
         orgId,
+        ...(projectId ? { projectId } : {}),
         name: name.trim(),
         category: category.trim(),
         quantity: quantity ?? 1,
@@ -10787,11 +11703,18 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.patch("/api/handover-items/:id", requireAuth, async (req: any, res) => {
+  app.patch("/api/handover-items/:id", requireAuth, requireFeatureOnAnyProject("accessories_checklist"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
       const { name, category, quantity, unit, status, notes } = req.body;
+      // Resolve the row's projectId for concrete feature enforcement.
+      const allItems = await storage.getHandoverItems(orgId);
+      const existingItem = allItems.find((it: any) => it.id === id);
+      if (!existingItem) return res.status(404).json({ error: "Item not found" });
+      if ((existingItem as any).projectId) {
+        if (!await checkProjectFeature(req, res, (existingItem as any).projectId, "accessories_checklist")) return;
+      }
       const updates: Record<string, unknown> = {};
       if (name !== undefined) updates.name = name.trim();
       if (category !== undefined) updates.category = category.trim();
@@ -10808,9 +11731,16 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.delete("/api/handover-items/:id", requireAuth, async (req: any, res) => {
+  app.delete("/api/handover-items/:id", requireAuth, requireFeatureOnAnyProject("accessories_checklist"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
+      // Resolve the row's projectId for concrete feature enforcement.
+      const allItems = await storage.getHandoverItems(orgId);
+      const existingItem = allItems.find((it: any) => it.id === req.params.id);
+      if (!existingItem) return res.status(404).json({ error: "Item not found" });
+      if ((existingItem as any).projectId) {
+        if (!await checkProjectFeature(req, res, (existingItem as any).projectId, "accessories_checklist")) return;
+      }
       const deleted = await storage.deleteHandoverItem(req.params.id, orgId);
       if (!deleted) return res.status(404).json({ error: "Item not found" });
       res.json({ success: true });
@@ -10833,13 +11763,28 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
+  // Centralized loader: fetches the saved asset and enforces active-workspace
+  // ownership (asset.orgId === active req.orgId). Returns the asset when authorized,
+  // or null after having already sent a 404 (guards guessed cross-org IDs before any
+  // metadata return, update, delete, or object-file access).
+  async function loadOwnedSavedAsset(req: any, res: any, id: string): Promise<any | null> {
+    const asset = await storage.getSavedAsset(id);
+    if (!asset) {
+      res.status(404).json({ error: "Saved asset not found" });
+      return null;
+    }
+    const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+    if (asset.orgId && sessionOrgId && asset.orgId !== sessionOrgId) {
+      res.status(404).json({ error: "Saved asset not found" });
+      return null;
+    }
+    return asset;
+  }
+
   app.get("/api/saved-assets/:id", requireAdmin, async (req, res) => {
     try {
-      const { id } = req.params;
-      const asset = await storage.getSavedAsset(id);
-      if (!asset) {
-        return res.status(404).json({ error: "Saved asset not found" });
-      }
+      const asset = await loadOwnedSavedAsset(req, res, req.params.id);
+      if (!asset) return;
       res.json(asset);
     } catch (error) {
       console.error('Error fetching saved asset:', error);
@@ -10880,14 +11825,17 @@ If you cannot find any total amount at all, respond with:
   app.patch("/api/saved-assets/:id", requireAdmin, async (req, res) => {
     try {
       const { id } = req.params;
+      // Load + verify active-org ownership BEFORE mutating (guards cross-org IDs).
+      const existing = await loadOwnedSavedAsset(req, res, id);
+      if (!existing) return;
+
+      // Whitelist-only updates; orgId is never accepted (no cross-org reassignment).
       const { displayName, description, tags, aiPromptHints } = req.body;
-      
-      const asset = await storage.updateSavedAsset(id, {
-        displayName,
-        description,
-        tags,
-        aiPromptHints,
-      });
+      const updates: any = { displayName, description, tags, aiPromptHints };
+      delete updates.orgId;
+      delete updates.org_id;
+
+      const asset = await storage.updateSavedAsset(id, updates);
 
       if (!asset) {
         return res.status(404).json({ error: "Saved asset not found" });
@@ -10903,6 +11851,10 @@ If you cannot find any total amount at all, respond with:
   app.delete("/api/saved-assets/:id", requireAdmin, async (req, res) => {
     try {
       const { id } = req.params;
+      // Load + verify active-org ownership BEFORE deleting (guards cross-org IDs).
+      const existing = await loadOwnedSavedAsset(req, res, id);
+      if (!existing) return;
+
       const deleted = await storage.deleteSavedAsset(id);
       if (!deleted) {
         return res.status(404).json({ error: "Saved asset not found" });
@@ -10915,7 +11867,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Save a generated AI render directly to Saved Assets (for iterative workflows)
-  app.post("/api/ai-renders/save-to-assets", requireAdmin, async (req, res) => {
+  app.post("/api/ai-renders/save-to-assets", requireAdmin, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
     try {
       const { imageData, mimeType, displayName, description, aiPromptHints } = req.body;
       if (!imageData) {
@@ -10961,14 +11913,25 @@ If you cannot find any total amount at all, respond with:
     try {
       const { projectId, startDate, endDate } = req.query;
       const orgId = (req.user as any)?.orgId ?? null;
+
+      // Feature check: if project-scoped, check that project; otherwise require on any.
+      if (projectId && !await checkProjectFeature(req, res, projectId as string, "meeting_minutes")) return;
+      if (!projectId && !await checkFeatureOnAnyProject(req, res, "meeting_minutes")) return;
       
       let minutes;
       if (projectId) {
         minutes = await storage.getMeetingMinutesByProject(projectId as string, orgId);
       } else if (startDate && endDate) {
-        minutes = await storage.getMeetingMinutesByDateRange(startDate as string, endDate as string, orgId);
+        // Filter date-range results to projects with meeting_minutes feature.
+        const all = await storage.getMeetingMinutesByDateRange(startDate as string, endDate as string, orgId);
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const featureCtx = await getEffectiveFeatureContext(req);
+        minutes = all.filter((m: any) => !m.projectId || hasFeatureOnProject(featureCtx, m.projectId, "meeting_minutes"));
       } else {
-        minutes = await storage.getAllMeetingMinutes(orgId);
+        const all = await storage.getAllMeetingMinutes(orgId);
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const featureCtx = await getEffectiveFeatureContext(req);
+        minutes = all.filter((m: any) => !m.projectId || hasFeatureOnProject(featureCtx, m.projectId, "meeting_minutes"));
       }
       
       res.json(minutes);
@@ -10996,6 +11959,10 @@ If you cannot find any total amount at all, respond with:
             return res.status(400).json({ error: `${field} is required` });
           }
         }
+
+        // Feature check on the project (if provided).
+        if (req.body.projectId && !await checkProjectFeature(req, res, req.body.projectId, "meeting_minutes")) return;
+        if (!req.body.projectId && !await checkFeatureOnAnyProject(req, res, "meeting_minutes")) return;
 
         // Upload file to object storage
         const userId = (req.user as any).id;
@@ -11070,6 +12037,23 @@ If you cannot find any total amount at all, respond with:
   app.put("/api/meeting-minutes/:id", requireProjectAccess, meetingMinutesUpload.single('file'), async (req, res) => {
     try {
       const { id } = req.params;
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      const existingMinutes = await storage.getMeetingMinutes(id);
+      if (!existingMinutes || (existingMinutes.orgId && existingMinutes.orgId !== activeOrgId)) {
+        return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      if (existingMinutes.projectId) {
+        if (!await checkProjectFeature(req, res, existingMinutes.projectId, "meeting_minutes")) return;
+      } else if (!await checkFeatureOnAnyProject(req, res, "meeting_minutes")) {
+        return;
+      }
+      if (req.body.projectId && req.body.projectId !== existingMinutes.projectId) {
+        const targetProject = await storage.getProject(req.body.projectId);
+        if (!targetProject || (targetProject.orgId && targetProject.orgId !== activeOrgId)) {
+          return res.status(404).json({ error: "Project not found" });
+        }
+        if (!await checkProjectFeature(req, res, req.body.projectId, "meeting_minutes")) return;
+      }
       const updates: any = {};
 
       if (req.body.projectId !== undefined) updates.projectId = req.body.projectId || null;
@@ -11113,8 +12097,14 @@ If you cannot find any total amount at all, respond with:
       
       // Get meeting minutes details before deleting
       const minutes = await storage.getMeetingMinutes(id);
-      if (!minutes) {
+      const activeOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
+      if (!minutes || (minutes.orgId && minutes.orgId !== activeOrgId)) {
         return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      if (minutes.projectId) {
+        if (!await checkProjectFeature(req, res, minutes.projectId, "meeting_minutes")) return;
+      } else if (!await checkFeatureOnAnyProject(req, res, "meeting_minutes")) {
+        return;
       }
       
       const deleted = await storage.deleteMeetingMinutes(id);
@@ -11366,6 +12356,9 @@ If you cannot find any total amount at all, respond with:
       if (requestedProjectId && !access.projectIds.includes(requestedProjectId)) {
         return res.status(403).json({ error: "Access denied to this project" });
       }
+      // Feature check on the specific project, or require the feature on at least one project.
+      if (requestedProjectId && !await checkProjectFeature(req, res, requestedProjectId, "progress_reports")) return;
+      if (!requestedProjectId && !await checkFeatureOnAnyProject(req, res, "progress_reports")) return;
 
       const where = and(
         eq(progressReports.orgId, access.orgId),
@@ -11421,6 +12414,7 @@ If you cannot find any total amount at all, respond with:
       if (!access.orgId || !access.projectIds.includes(parsed.data.projectId)) {
         return res.status(403).json({ error: "Access denied to this project" });
       }
+      if (!await checkProjectFeature(req, res, parsed.data.projectId, "progress_reports")) return;
 
       const uploadedFiles = req.files as Express.Multer.File[] | undefined;
       if (uploadedFiles?.length) {
@@ -11498,11 +12492,14 @@ If you cannot find any total amount at all, respond with:
       if (!existing || !access.projectIds.includes(existing.projectId)) {
         return res.status(404).json({ error: "Progress report not found" });
       }
+      if (!await checkProjectFeature(req, res, existing.projectId, "progress_reports")) return;
       const parsed = progressReportBodySchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid report" });
       if (!access.projectIds.includes(parsed.data.projectId)) {
         return res.status(403).json({ error: "Access denied to this project" });
       }
+      if (parsed.data.projectId !== existing.projectId &&
+          !await checkProjectFeature(req, res, parsed.data.projectId, "progress_reports")) return;
 
       const reportUpdates = {
         projectId: parsed.data.projectId,
@@ -11623,6 +12620,7 @@ If you cannot find any total amount at all, respond with:
       if (!existing || !access.projectIds.includes(existing.projectId)) {
         return res.status(404).json({ error: "Progress report not found" });
       }
+      if (!await checkProjectFeature(req, res, existing.projectId, "progress_reports")) return;
       await db.transaction(async (tx) => {
         const lockedReport = await tx.execute(sql`
           SELECT id
@@ -11675,6 +12673,7 @@ If you cannot find any total amount at all, respond with:
       if (!row || !access.projectIds.includes(row.report.projectId)) {
         return res.status(404).json({ error: "Attachment not found" });
       }
+      if (!await checkProjectFeature(req, res, row.report.projectId, "progress_reports")) return;
       const objectStorageService = new ObjectStorageService();
       const objectFile = await objectStorageService.getObjectEntityFile(row.attachment.filePath);
       const previewableMimeTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
@@ -11695,6 +12694,21 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/meeting-minutes/:id/action-items", requireProjectAccess, async (req, res) => {
     try {
       const { id } = req.params;
+      // Load the meeting and verify active-org ownership (guards guessed cross-org IDs).
+      const meeting = await storage.getMeetingMinutes(id);
+      if (!meeting) {
+        return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (meeting.orgId && sessionOrgId && meeting.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      // Feature enforcement: meeting_minutes on the concrete project (else any-project).
+      if (meeting.projectId) {
+        if (!await checkProjectFeature(req, res, meeting.projectId, "meeting_minutes")) return;
+      } else {
+        if (!await checkFeatureOnAnyProject(req, res, "meeting_minutes")) return;
+      }
       const actionItems = await storage.getMeetingActionItems(id);
       res.json(actionItems);
     } catch (error) {
@@ -11709,10 +12723,20 @@ If you cannot find any total amount at all, respond with:
       const { id } = req.params;
       const { actionItems } = req.body;
       
-      // Verify meeting exists
+      // Verify meeting exists and belongs to the active workspace (guards cross-org IDs).
       const meeting = await storage.getMeetingMinutes(id);
       if (!meeting) {
         return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (meeting.orgId && sessionOrgId && meeting.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Meeting minutes not found" });
+      }
+      // Feature enforcement: meeting_minutes on the concrete project (else any-project).
+      if (meeting.projectId) {
+        if (!await checkProjectFeature(req, res, meeting.projectId, "meeting_minutes")) return;
+      } else {
+        if (!await checkFeatureOnAnyProject(req, res, "meeting_minutes")) return;
       }
       
       // Delete existing action items and insert new ones
@@ -11838,15 +12862,13 @@ Return your response in the following JSON format only (no markdown, no code blo
   // ===== Works Order Templates Routes =====
   
   // Get all templates (role-based access)
-  app.get("/api/works-order-templates", requireAuth, async (req, res) => {
+  app.get("/api/works-order-templates", requireAuth, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole) {
-        return res.status(403).json({ error: "User role not found" });
-      }
+      // Active-workspace role (defaults to 'client' for users without a staff role).
+      const role = await getActiveRequestRole(req);
 
-      const templates = await storage.getWorksOrderTemplatesForUser(userId, userRole.role);
+      const templates = await storage.getWorksOrderTemplatesForUser(userId, role);
       res.json(templates);
     } catch (error) {
       console.error('Error fetching works order templates:', error);
@@ -11855,21 +12877,23 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Get single template (with role-based access control)
-  app.get("/api/works-order-templates/:id", requireAuth, async (req, res) => {
+  app.get("/api/works-order-templates/:id", requireAuth, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole) {
-        return res.status(403).json({ error: "User role not found" });
-      }
+      // Active-workspace role.
+      const role = await getActiveRequestRole(req);
 
       // Clients cannot access templates
-      if (userRole.role === 'client') {
+      if (role === 'client') {
         return res.status(403).json({ error: "Access denied" });
       }
 
       const template = await storage.getWorksOrderTemplate(req.params.id);
       if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      // Active-org ownership (guards guessed cross-org IDs).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (template.orgId && sessionOrgId && template.orgId !== sessionOrgId) {
         return res.status(404).json({ error: "Template not found" });
       }
       res.json(template);
@@ -11880,7 +12904,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Import template (admin/designer only)
-  app.post("/api/works-order-templates/import", requireAdmin, multer().single('file'), async (req, res) => {
+  app.post("/api/works-order-templates/import", requireAdmin, requireFeatureOnAnyProject("works_orders"), multer().single('file'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: "No file uploaded" });
@@ -11977,7 +13001,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Create template (admin/designer only)
-  app.post("/api/works-order-templates", requireAdmin, async (req, res) => {
+  app.post("/api/works-order-templates", requireAdmin, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
       const validated = insertWorksOrderTemplateSchema.parse(req.body);
       const userId = (req.user as any).id;
@@ -12025,10 +13049,22 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Update template (admin/designer only)
-  app.put("/api/works-order-templates/:id", requireAdmin, async (req, res) => {
+  app.put("/api/works-order-templates/:id", requireAdmin, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
+      // Load the existing template and verify active-org ownership before mutating
+      // (guards guessed cross-org IDs).
+      const existingTemplate = await storage.getWorksOrderTemplate(req.params.id);
+      if (!existingTemplate) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (existingTemplate.orgId && sessionOrgId && existingTemplate.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Template not found" });
+      }
       const validated = insertWorksOrderTemplateSchema.partial().parse(req.body);
+      // Never allow reassigning the template to another org.
+      delete (validated as any).orgId;
       const template = await storage.updateWorksOrderTemplate(req.params.id, validated);
       
       if (!template) {
@@ -12072,13 +13108,18 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Delete template (admin/designer only)
-  app.delete("/api/works-order-templates/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/works-order-templates/:id", requireAdmin, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
       const userId = (req.user as any).id;
       
       // Get template details before deleting
       const template = await storage.getWorksOrderTemplate(req.params.id);
       if (!template) {
+        return res.status(404).json({ error: "Template not found" });
+      }
+      // Active-org ownership (guards guessed cross-org IDs).
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (template.orgId && sessionOrgId && template.orgId !== sessionOrgId) {
         return res.status(404).json({ error: "Template not found" });
       }
       
@@ -12126,13 +13167,28 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/works-orders", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole) {
-        return res.status(403).json({ error: "User role not found" });
-      }
+      const role = await getActiveRequestRole(req);
 
       const projectId = req.query.projectId as string | undefined;
-      const orders = await storage.getWorksOrdersForUser(userId, userRole.role, projectId, (req.user as any).orgId);
+      // Feature check: if a specific project requested, enforce on that project.
+      if (projectId && !await checkProjectFeature(req, res, projectId, "works_orders")) return;
+      // If no projectId, feature enforcement is applied via filtering below.
+      const orders = await storage.getWorksOrdersForUser(userId, role, projectId, (req.user as any).orgId);
+
+      // Filter list to only orders from projects with works_orders feature.
+      if (!projectId) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const featureCtx = await getEffectiveFeatureContext(req);
+        const filteredOrders = await Promise.all(
+          orders.map(async (order: any) => {
+            if (!order.projectVendorId) return order; // no project ref, include it
+            const pv = await storage.getProjectVendor(order.projectVendorId);
+            if (!pv) return null;
+            return hasFeatureOnProject(featureCtx, pv.projectId, "works_orders") ? order : null;
+          })
+        );
+        return res.json(filteredOrders.filter(Boolean));
+      }
       res.json(orders);
     } catch (error) {
       console.error('Error fetching works orders:', error);
@@ -12141,12 +13197,28 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Export works orders to Excel (admin/designer only) - MUST come before /:id route
-  app.get("/api/works-orders/export", requireProjectAccess, async (req, res) => {
+  app.get("/api/works-orders/export", requireProjectAccess, requireFeatureOnAnyProject("works_orders"), async (req, res) => {
     try {
+      const userId = (req.user as any).id as string;
+      const orgId = (req as any).orgId as string | null;
+      const role = await getActiveRequestRole(req);
       const orders = await storage.getAllWorksOrders((req.user as any).orgId);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, orgId);
+      const featureContext = await getEffectiveFeatureContext(req);
+      const allowedProjectIds = new Set(
+        accessibleProjects
+          .filter(project => hasFeatureOnProject(featureContext, project.id, "works_orders"))
+          .map(project => project.id)
+      );
+      const scopedOrders = (await Promise.all(orders.map(async (order: any) => {
+        const projectVendor = order.projectVendorId
+          ? await storage.getProjectVendor(order.projectVendorId)
+          : null;
+        return projectVendor && allowedProjectIds.has(projectVendor.projectId) ? order : null;
+      }))).filter(Boolean) as any[];
       
       // Prepare data for Excel export
-      const exportData = orders.map((order: any) => ({
+      const exportData = scopedOrders.map((order: any) => ({
         'Order Number': order.orderNumber,
         'Title': order.title,
         'Status': order.status,
@@ -12185,10 +13257,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/works-orders/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole) {
-        return res.status(403).json({ error: "User role not found" });
-      }
+      const role = await getActiveRequestRole(req);
 
       const order = await storage.getWorksOrderWithRelations(req.params.id);
       if (!order) {
@@ -12196,9 +13265,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       }
 
       // Role-based access check
-      if (userRole.role === 'client') {
+      if (role === 'client') {
         // Clients can only access orders for their assigned projects
-        const userProjects = await storage.getProjectsForUser(userId, userRole.role, (req.user as any).orgId);
+        const userProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
         const projectIds = userProjects.map(p => p.id);
         
         const projectVendor = await storage.getProjectVendor(order.projectVendorId);
@@ -12206,6 +13275,10 @@ Return your response in the following JSON format only (no markdown, no code blo
           return res.status(403).json({ error: "Access denied" });
         }
       }
+
+      // Feature check: resolve project from the works order's projectVendor.
+      const pvForOrder = await storage.getProjectVendor(order.projectVendorId);
+      if (pvForOrder && !await checkProjectFeature(req, res, pvForOrder.projectId, "works_orders")) return;
 
       res.json(order);
     } catch (error) {
@@ -12218,6 +13291,12 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/works-orders", requireProjectAccess, async (req, res) => {
     try {
       const userId = (req.user as any).id;
+
+      // Feature check: resolve project from projectVendorId in request body.
+      if (req.body.projectVendorId) {
+        const pvCreate = await storage.getProjectVendor(req.body.projectVendorId);
+        if (pvCreate && !await checkProjectFeature(req, res, pvCreate.projectId, "works_orders")) return;
+      }
       
       // Generate order number
       const orderNumber = await storage.generateOrderNumber();
@@ -12283,6 +13362,12 @@ Return your response in the following JSON format only (no markdown, no code blo
   // Update works order (admin/designer only)
   app.put("/api/works-orders/:id", requireProjectAccess, async (req, res) => {
     try {
+      // Feature check: load existing order first to get its project.
+      const woForUpdate = await storage.getWorksOrder(req.params.id);
+      if (!woForUpdate) return res.status(404).json({ error: "Works order not found" });
+      const pvForUpdate = await storage.getProjectVendor(woForUpdate.projectVendorId);
+      if (pvForUpdate && !await checkProjectFeature(req, res, pvForUpdate.projectId, "works_orders")) return;
+
       const validated = insertWorksOrderSchema.partial().parse(req.body);
       const order = await storage.updateWorksOrder(req.params.id, validated);
       
@@ -12309,6 +13394,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!order) {
         return res.status(404).json({ error: "Works order not found" });
       }
+      // Feature check.
+      const pvForSend = await storage.getProjectVendor(order.projectVendorId);
+      if (pvForSend && !await checkProjectFeature(req, res, pvForSend.projectId, "works_orders")) return;
       
       if (order.status !== 'draft') {
         return res.status(400).json({ error: "Only draft orders can be sent" });
@@ -12373,6 +13461,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!order) {
         return res.status(404).json({ error: "Works order not found" });
       }
+      // Feature check.
+      const pvForVoid = await storage.getProjectVendor(order.projectVendorId);
+      if (pvForVoid && !await checkProjectFeature(req, res, pvForVoid.projectId, "works_orders")) return;
       
       if (order.status === 'void') {
         return res.status(400).json({ error: "Order is already voided" });
@@ -12431,6 +13522,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!order) {
         return res.status(404).json({ error: "Works order not found" });
       }
+      // Feature check.
+      const pvForDel = await storage.getProjectVendor(order.projectVendorId);
+      if (pvForDel && !await checkProjectFeature(req, res, pvForDel.projectId, "works_orders")) return;
       
       const deleted = await storage.deleteWorksOrder(req.params.id);
       if (!deleted) {
@@ -12582,6 +13676,12 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/works-orders/:id/files", requireAuth, async (req, res) => {
     try {
       const worksOrderId = req.params.id;
+      // Feature check: resolve project via the works order's projectVendor.
+      const orderForFiles = await storage.getWorksOrder(worksOrderId);
+      if (orderForFiles) {
+        const pvForFiles = await storage.getProjectVendor(orderForFiles.projectVendorId);
+        if (pvForFiles && !await checkProjectFeature(req, res, pvForFiles.projectId, "works_orders")) return;
+      }
       const files = await db.select().from(worksOrderFiles).where(sql`${worksOrderFiles.worksOrderId} = ${worksOrderId}`);
       res.json(files);
     } catch (error) {
@@ -12603,6 +13703,8 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!projectId || !categoryId || !categoryName || !vendorId) {
         return res.status(400).json({ error: "Project, category, and vendor are required" });
       }
+      // Feature check before any mutation.
+      if (!await checkProjectFeature(req, res, projectId, "works_orders")) return;
 
       const userId = (req.user as any).id;
 
@@ -12748,7 +13850,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // ─── Design Intelligence Chat ─────────────────────────────────────────────
-  app.post("/api/ai-assistant/chat", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/chat", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12763,7 +13865,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.post("/api/ai-assistant/elevation", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/elevation", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12778,7 +13880,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.post("/api/ai-assistant/floor-plan", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/floor-plan", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12793,7 +13895,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.post("/api/ai-assistant/render-brief", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/render-brief", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12808,7 +13910,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.post("/api/ai-assistant/floor-plan-dxf", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/floor-plan-dxf", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12826,7 +13928,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.post("/api/ai-assistant/elevation-dxf", requireAdmin, async (req, res) => {
+  app.post("/api/ai-assistant/elevation-dxf", requireAdmin, requireFeatureOnAnyProject("design_intelligence"), async (req, res) => {
     try {
       const { messages } = req.body as { messages: DesignChatMessage[] };
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -12967,30 +14069,42 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/client-portal/:projectId/brief-and-proposal", requireAuth, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const userRoleRow = await storage.getUserRole(userId);
-      const role = userRoleRow?.role || 'client';
+      // Active-workspace role + org so a staff role in another org cannot widen this org's set.
+      const activeOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      const role = await getActiveRequestRole(req);
       const { projectId } = req.params;
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
       const project = accessibleProjects.find((p: any) => p.id === projectId);
       if (!project) return res.status(403).json({ error: "Access denied" });
+      // Active-org ownership: the resolved project must belong to the active workspace.
+      if (activeOrgId && (project as any).orgId && (project as any).orgId !== activeOrgId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
 
       const { db: reqDb } = await import("./db");
       const { clientBriefs, proposals } = await import("@shared/schema");
       const { eq, desc, and, inArray, or, isNull } = await import("drizzle-orm");
+      const briefOrgId = (project as any).orgId ?? activeOrgId;
 
       // Build email list: project.clientEmail (the primary contact field on the project row)
       const projectClientEmail: string | null = (project as any).clientEmail || null;
       const clientEmails: string[] = projectClientEmail ? [projectClientEmail] : [];
 
       // Look for brief by projectId first; fall back to clientEmail match for
-      // briefs created via Briefs & Proposals without an explicit project link
+      // briefs created via Briefs & Proposals without an explicit project link.
+      // All lookups are scoped to the active workspace org to prevent cross-org
+      // email-match leakage.
       let [brief] = await reqDb.select().from(clientBriefs)
-        .where(eq(clientBriefs.projectId, projectId)).limit(1);
+        .where(and(
+          eq(clientBriefs.projectId, projectId),
+          ...(briefOrgId ? [eq(clientBriefs.orgId, briefOrgId)] : []),
+        )).limit(1);
       if (!brief && clientEmails.length > 0) {
         [brief] = await reqDb.select().from(clientBriefs)
           .where(and(
             inArray(clientBriefs.clientEmail, clientEmails),
-            or(isNull(clientBriefs.projectId), eq(clientBriefs.projectId, projectId))
+            or(isNull(clientBriefs.projectId), eq(clientBriefs.projectId, projectId)),
+            ...(briefOrgId ? [eq(clientBriefs.orgId, briefOrgId)] : []),
           ))
           .orderBy(desc(clientBriefs.createdAt))
           .limit(1);
@@ -13001,11 +14115,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       const proposalFilters: any[] = [eq(proposals.projectId, projectId)];
       if (brief?.id) proposalFilters.push(eq(proposals.briefId, brief.id));
       if (clientEmails.length > 0) proposalFilters.push(inArray(proposals.clientEmail, clientEmails));
+      const proposalOrgScope = briefOrgId ? [eq(proposals.orgId, briefOrgId)] : [];
 
       const [displayProposal] = await reqDb.select().from(proposals)
         .where(and(
           or(...proposalFilters),
-          inArray(proposals.status, ['sent', 'accepted'])
+          inArray(proposals.status, ['sent', 'accepted']),
+          ...proposalOrgScope,
         ))
         .orderBy(desc(proposals.createdAt))
         .limit(1);
@@ -13014,7 +14130,8 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [acceptedProposal] = await reqDb.select({ id: proposals.id }).from(proposals)
         .where(and(
           or(...proposalFilters),
-          inArray(proposals.status, ['accepted'])
+          inArray(proposals.status, ['accepted']),
+          ...proposalOrgScope,
         ))
         .limit(1);
 
@@ -13047,29 +14164,35 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/client-portal/:projectId/brief", requireAuth, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const userRoleRow = await storage.getUserRole(userId);
-      const role = userRoleRow?.role || 'client';
+      // Active-workspace role + org (never a home-org staff role).
+      const activeOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      const role = await getActiveRequestRole(req);
       // Only clients may submit a brief through the portal
       if (role !== 'client') return res.status(403).json({ error: "Only client accounts may submit a brief" });
 
       const { projectId } = req.params;
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
       const project = accessibleProjects.find((p: any) => p.id === projectId);
       if (!project) return res.status(403).json({ error: "Access denied" });
+      // Active-org ownership guard on the resolved project.
+      if (activeOrgId && (project as any).orgId && (project as any).orgId !== activeOrgId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
 
       const { db: reqDb } = await import("./db");
       const { clientBriefs } = await import("@shared/schema");
       const { eq } = await import("drizzle-orm");
       const { randomUUID } = await import("crypto");
 
-      const orgId = project.orgId || req.user?.orgId;
+      const orgId = (project as any).orgId || activeOrgId;
       if (!orgId) return res.status(400).json({ error: "Cannot determine organisation for brief" });
 
       // Only allow whitelisted fields — server controls id, orgId, projectId, status, etc.
       const safeFields = pickBriefFields(req.body);
 
+      const { and: andBrief } = await import("drizzle-orm");
       const [existing] = await reqDb.select().from(clientBriefs)
-        .where(eq(clientBriefs.projectId, projectId)).limit(1);
+        .where(andBrief(eq(clientBriefs.projectId, projectId), eq(clientBriefs.orgId, orgId))).limit(1);
 
       let result;
       if (existing) {
@@ -13098,22 +14221,29 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/client-portal/:projectId/proposals/:proposalId/accept", requireAuth, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const userRoleRow = await storage.getUserRole(userId);
-      const role = userRoleRow?.role || 'client';
+      // Active-workspace role + org (never a home-org staff role).
+      const activeOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      const role = await getActiveRequestRole(req);
       // Only clients may accept a proposal
       if (role !== 'client') return res.status(403).json({ error: "Only client accounts may accept a proposal" });
 
       const { projectId, proposalId } = req.params;
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
       const project = accessibleProjects.find((p: any) => p.id === projectId);
       if (!project) return res.status(403).json({ error: "Access denied" });
+      // Active-org ownership guard on the resolved project.
+      if (activeOrgId && (project as any).orgId && (project as any).orgId !== activeOrgId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
 
       const { db: reqDb } = await import("./db");
       const { proposals } = await import("@shared/schema");
       const { eq, and } = await import("drizzle-orm");
 
+      // Scope the proposal lookup to the active org as well as the project.
+      const proposalOrgScope = activeOrgId ? [eq(proposals.orgId, activeOrgId)] : [];
       const [existing] = await reqDb.select().from(proposals)
-        .where(and(eq(proposals.id, proposalId), eq(proposals.projectId, projectId))).limit(1);
+        .where(and(eq(proposals.id, proposalId), eq(proposals.projectId, projectId), ...proposalOrgScope)).limit(1);
       if (!existing) return res.status(404).json({ error: "Proposal not found" });
 
       // Only allow accepting a proposal that has been explicitly sent to the client
@@ -13138,17 +14268,22 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/client-portal/:projectId/drawings/:revisionId/approve", requireAuth, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const userRoleRow = await storage.getUserRole(userId);
-      const role = userRoleRow?.role || 'client';
+      // Active-workspace role + org (never a home-org staff role).
+      const activeOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      const role = await getActiveRequestRole(req);
       if (role !== 'client') return res.status(403).json({ error: "Only client accounts may approve drawings" });
 
       const { projectId, revisionId } = req.params;
       const { comment } = req.body;
 
       // Verify the client has access to this project
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
       const project = accessibleProjects.find((p: any) => p.id === projectId);
       if (!project) return res.status(403).json({ error: "Access denied" });
+      // Active-org ownership guard on the resolved project.
+      if (activeOrgId && (project as any).orgId && (project as any).orgId !== activeOrgId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
 
       const { db: reqDb } = await import("./db");
       const { drawingRevisions: dr, drawings: drawingsTable, drawingApprovals, revisionEvents } = await import("@shared/schema");
@@ -13263,7 +14398,8 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/vendor-portal/my-vendor", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') {
         return res.status(403).json({ error: "Access denied" });
       }
@@ -13272,6 +14408,11 @@ Return your response in the following JSON format only (no markdown, no code blo
       }
       const vendor = await storage.getVendor(userRole.linkedVendorId);
       if (!vendor) return res.json(null);
+      // Active-org ownership: the linked vendor must belong to the active workspace.
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      if ((vendor as any).orgId && sessionOrgId && (vendor as any).orgId !== sessionOrgId) {
+        return res.json(null);
+      }
       res.json(vendor);
     } catch (err) {
       console.error("Error fetching vendor portal vendor:", err);
@@ -13283,13 +14424,15 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/vendor-portal/my-quotes", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') {
         return res.status(403).json({ error: "Access denied" });
       }
       if (!userRole.linkedVendorId) {
         return res.json([]);
       }
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
 
       const rows = await db.execute(sql`
         SELECT
@@ -13311,6 +14454,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         LEFT JOIN vendor_categories vc ON pv.category_id = vc.id
         LEFT JOIN quote_files qf ON qf.project_vendor_id = pv.id
         WHERE pv.vendor_id = ${userRole.linkedVendorId}
+          AND (${sessionOrgId}::varchar IS NULL OR pv.org_id = ${sessionOrgId})
         GROUP BY pv.id, p.id, p.project_name, vc.name
         ORDER BY pv.submitted_at DESC
       `);
@@ -13326,9 +14470,11 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/vendor-portal/quotes/:id/submit", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked to your account" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
 
       const parsed = parseBody(z.object({
         quotedAmount: z.number().nonnegative().optional(),
@@ -13338,12 +14484,15 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { quotedAmount, notes } = parsed.data;
       const pvId = req.params.id;
 
-      // Verify this quote request belongs to this vendor
+      // Verify this quote request belongs to this vendor AND the active workspace org.
       const row = await db.execute(sql`
         SELECT id, vendor_id, org_id FROM project_vendors WHERE id = ${pvId}
       `);
       if (!row.rows.length) return res.status(404).json({ error: "Quote request not found" });
       if (row.rows[0].vendor_id !== userRole.linkedVendorId) return res.status(403).json({ error: "Access denied" });
+      if (sessionOrgId && row.rows[0].org_id && row.rows[0].org_id !== sessionOrgId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
 
       // Parse each uploaded PDF individually — extract both the quote total and the subject/product name
       // Covers: standard quotations, works orders, contracts, and BOQ summaries
@@ -13498,12 +14647,15 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/vendor-portal/quotes/:id/files", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
       const pvId = req.params.id;
-      const row = await db.execute(sql`SELECT vendor_id FROM project_vendors WHERE id = ${pvId}`);
+      const row = await db.execute(sql`SELECT vendor_id, org_id FROM project_vendors WHERE id = ${pvId}`);
       if (!row.rows.length || row.rows[0].vendor_id !== userRole.linkedVendorId) return res.status(403).json({ error: "Access denied" });
+      if (sessionOrgId && row.rows[0].org_id && row.rows[0].org_id !== sessionOrgId) return res.status(403).json({ error: "Access denied" });
       const files = await db.execute(sql`
         SELECT id, file_name, file_path, file_type, file_size, uploaded_at
         FROM quote_files WHERE project_vendor_id = ${pvId} ORDER BY uploaded_at ASC
@@ -13518,12 +14670,27 @@ Return your response in the following JSON format only (no markdown, no code blo
   // GET /api/quotes/:id/portal-files — staff view of vendor-uploaded portal files for a quote
   app.get("/api/quotes/:id/portal-files", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
       const pvId = req.params.id;
+      // Resolve the id as a project vendor and verify active-org ownership.
+      const projectVendor = await storage.getProjectVendor(pvId);
+      if (!projectVendor) return res.status(404).json({ error: "Quote not found" });
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (projectVendor.orgId && sessionOrgId && projectVendor.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Quote not found" });
+      }
+      // Feature enforcement: require at least one concrete quote feature on the project.
+      if (projectVendor.projectId) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, projectVendor.projectId, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
+      }
       const files = await db.execute(sql`
         SELECT qf.id, qf.file_name, qf.file_path, qf.file_type, qf.file_size, qf.uploaded_at
         FROM quote_files qf
@@ -13542,12 +14709,15 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/vendor-portal/quotes/:id/files", requireAuth, vendorDocUpload.array('files', 10), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
       const pvId = req.params.id;
       const row = await db.execute(sql`SELECT vendor_id, org_id FROM project_vendors WHERE id = ${pvId}`);
       if (!row.rows.length || row.rows[0].vendor_id !== userRole.linkedVendorId) return res.status(403).json({ error: "Access denied" });
+      if (sessionOrgId && row.rows[0].org_id && row.rows[0].org_id !== sessionOrgId) return res.status(403).json({ error: "Access denied" });
       const orgId = row.rows[0].org_id as string;
       const files = req.files as Express.Multer.File[];
       if (!files || files.length === 0) return res.status(400).json({ error: "No files uploaded" });
@@ -13589,13 +14759,17 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.delete("/api/vendor-portal/quotes/:pvId/files/:fileId", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
       const { pvId, fileId } = req.params;
-      const row = await db.execute(sql`SELECT vendor_id FROM project_vendors WHERE id = ${pvId}`);
+      const row = await db.execute(sql`SELECT vendor_id, org_id FROM project_vendors WHERE id = ${pvId}`);
       if (!row.rows.length || row.rows[0].vendor_id !== userRole.linkedVendorId) return res.status(403).json({ error: "Access denied" });
-      await db.execute(sql`DELETE FROM quote_files WHERE id = ${fileId} AND project_vendor_id = ${pvId}`);
+      if (sessionOrgId && row.rows[0].org_id && row.rows[0].org_id !== sessionOrgId) return res.status(403).json({ error: "Access denied" });
+      // Scope the delete to org as well, so a file can only be removed within the active workspace.
+      await db.execute(sql`DELETE FROM quote_files WHERE id = ${fileId} AND project_vendor_id = ${pvId}${sessionOrgId ? sql` AND org_id = ${sessionOrgId}` : sql``}`);
       res.json({ ok: true });
     } catch (err) {
       console.error("Vendor file delete error:", err);
@@ -13607,10 +14781,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/vendor-portal/my-request", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row (never the global/home role).
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
       const userRow = await storage.getUser(userId);
       if (!userRow?.email) return res.json(null);
+      // Scope the invitation to the active workspace org so a vendor operating in one
+      // org's portal cannot surface another org's invite message.
       const row = await db.execute(sql`
         SELECT i.invite_message, i.rfq_document_path, i.rfq_document_name, i.token, i.created_at, o.name AS org_name, o.logo_url AS org_logo_url, o.id AS org_id
         FROM invitations i
@@ -13618,6 +14796,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         WHERE lower(i.email) = lower(${userRow.email})
           AND i.accepted_at IS NOT NULL
           AND (i.invite_message IS NOT NULL OR i.rfq_document_path IS NOT NULL)
+          AND (${sessionOrgId}::varchar IS NULL OR i.org_id = ${sessionOrgId})
         ORDER BY i.accepted_at DESC
         LIMIT 1
       `);
@@ -13633,13 +14812,16 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/vendor-portal/documents", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.json([]);
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
       const rows = await db.execute(sql`
         SELECT id, file_name, file_path, file_type, file_size, uploaded_at
         FROM vendor_documents
         WHERE vendor_id = ${userRole.linkedVendorId}
+          AND (${sessionOrgId}::varchar IS NULL OR org_id = ${sessionOrgId})
         ORDER BY uploaded_at DESC
       `);
       res.json(rows.rows);
@@ -13653,13 +14835,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.post("/api/vendor-portal/documents", requireAuth, vendorDocUpload.array('files', 10), async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked to your account" });
-      const vendorUser = await storage.getUser(userId);
       const files = req.files as Express.Multer.File[];
       if (!files?.length) return res.status(400).json({ error: "No files uploaded" });
-      const orgId = vendorUser?.orgId || "";
+      // Persist against the ACTIVE workspace org, never the user's home org from the DB.
+      const orgId = (req.orgId ?? (req.user as any).orgId ?? "") as string;
       const saved = [];
       for (const file of files) {
         const objectPath = await uploadToObjectStorage(file.buffer, file.originalname, userId, file.mimetype, orgId);
@@ -13681,11 +14864,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.delete("/api/vendor-portal/documents/:id", requireAuth, async (req, res) => {
     try {
       const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
+      // Active-workspace role row: role AND linkedVendorId come from the active org.
+      const userRole = await getActiveRoleRecord(req);
       if (userRole?.role !== 'vendor') return res.status(403).json({ error: "Access denied" });
       if (!userRole.linkedVendorId) return res.status(400).json({ error: "No vendor linked" });
+      const sessionOrgId = req.orgId ?? (req.user as any).orgId ?? null;
+      // Scope the delete to the active workspace org as well as the linked vendor.
       await db.execute(sql`
-        DELETE FROM vendor_documents WHERE id = ${req.params.id} AND vendor_id = ${userRole.linkedVendorId}
+        DELETE FROM vendor_documents WHERE id = ${req.params.id} AND vendor_id = ${userRole.linkedVendorId}${sessionOrgId ? sql` AND org_id = ${sessionOrgId}` : sql``}
       `);
       res.json({ ok: true });
     } catch (err) {
@@ -13697,19 +14883,19 @@ Return your response in the following JSON format only (no markdown, no code blo
   // GET /api/vendor-documents — studio-side: list all vendor portal document submissions for this org
   app.get("/api/vendor-documents", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
-      const user = await storage.getUser(userId);
-      if (!user?.orgId) return res.json([]);
+      // Use the ACTIVE workspace org, not the user's default org.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (!sessionOrgId) return res.json([]);
       const rows = await db.execute(sql`
         SELECT vd.id, vd.file_name, vd.file_path, vd.file_type, vd.file_size, vd.uploaded_at,
                vd.acknowledged_at, v.name AS vendor_name
         FROM vendor_documents vd
         LEFT JOIN vendors v ON vd.vendor_id = v.id
-        WHERE vd.org_id = ${user.orgId}
+        WHERE vd.org_id = ${sessionOrgId}
         ORDER BY vd.uploaded_at DESC
       `);
       res.json(rows.rows);
@@ -13722,15 +14908,19 @@ Return your response in the following JSON format only (no markdown, no code blo
   // GET /api/dashboard/invoice-quote-alerts — vendors where total invoiced exceeds their selected quote
   app.get("/api/dashboard/invoice-quote-alerts", requireAuth, async (req: any, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.json([]);
       }
       // Use session orgId (req.user.orgId) — this reflects the active workspace after switching,
       // whereas storage.getUser(userId).orgId always returns the user's default org from the DB.
       const orgId = (req.user as any).orgId;
       if (!orgId) return res.json([]);
+
+      // Dashboard feature enforcement.
+      const { getEffectiveFeatureContext, hasFeatureOnProject, hasFeatureOnAnyProject } = await import("./projectFeatureAccess");
+      const iqCtx = await getEffectiveFeatureContext(req);
+      if (!hasFeatureOnAnyProject(iqCtx, "dashboard")) return res.json([]);
 
       const rows = await db.execute(sql`
         SELECT
@@ -13784,7 +14974,11 @@ Return your response in the following JSON format only (no markdown, no code blo
         ORDER BY overrun DESC
       `);
 
-      res.json(rows.rows);
+      // Filter results to projects where user has 'dashboard' feature.
+      const filtered = (rows.rows as any[]).filter((r: any) =>
+        !r.project_id || hasFeatureOnProject(iqCtx, r.project_id, "dashboard")
+      );
+      res.json(filtered);
     } catch (err) {
       console.error("invoice-quote-alerts error:", err);
       res.status(500).json({ error: "Failed to fetch invoice-quote alerts" });
@@ -13792,7 +14986,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // GET /api/dashboard/rfq-alerts — recent RFQ invitations sent to vendors (last 7 days)
-  app.get("/api/dashboard/rfq-alerts", requireAdmin, async (req: any, res) => {
+  app.get("/api/dashboard/rfq-alerts", requireAdmin, requireFeatureOnAnyProject("dashboard"), async (req: any, res) => {
     try {
       const userId = (req.user as any).id;
       const user = await storage.getUser(userId);
@@ -13842,18 +15036,24 @@ Return your response in the following JSON format only (no markdown, no code blo
   // GET /api/dashboard/vendor-alerts — all staff and clients see pending vendor portal submissions
   app.get("/api/dashboard/vendor-alerts", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager', 'client'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager', 'client'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
-      const user = await storage.getUser(userId);
-      if (!user?.orgId) return res.json([]);
+      // Use the ACTIVE workspace org, not the user's default org.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (!sessionOrgId) return res.json([]);
+
+      // Dashboard feature enforcement: require on any project.
+      const { getEffectiveFeatureContext, hasFeatureOnAnyProject, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const vaCtx = await getEffectiveFeatureContext(req);
+      if (!hasFeatureOnAnyProject(vaCtx, "dashboard")) return res.json([]);
 
       const rows = await db.execute(sql`
         SELECT
           CASE WHEN qf.id IS NOT NULL THEN qf.id::text ELSE pv.id::text END AS id,
           pv.id AS pv_id,
+          pv.project_id AS project_id,
           -- Only fall back to the PV-level value for the FIRST file on that PV.
           -- If a PV has multiple files and a file has no individual amount, showing
           -- the PV value on every row misleadingly duplicates the same number.
@@ -13880,7 +15080,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         LEFT JOIN vendors v ON pv.vendor_id = v.id
         LEFT JOIN vendor_categories vc ON pv.category_id = vc.id
         LEFT JOIN quote_files qf ON qf.project_vendor_id = pv.id
-        WHERE pv.org_id = ${user.orgId}
+        WHERE pv.org_id = ${sessionOrgId}
           AND pv.portal_submitted_at IS NOT NULL
           AND pv.portal_acknowledged_at IS NULL
 
@@ -13889,6 +15089,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         SELECT
           vd.id,
           NULL::text AS pv_id,
+          NULL::text AS project_id,
           NULL::numeric AS quotation_value,
           NULL::text AS notes,
           vd.uploaded_at AS submitted_at,
@@ -13901,13 +15102,19 @@ Return your response in the following JSON format only (no markdown, no code blo
           vd.vendor_id AS vendor_id
         FROM vendor_documents vd
         LEFT JOIN vendors v ON vd.vendor_id = v.id
-        WHERE vd.org_id = ${user.orgId}
+        WHERE vd.org_id = ${sessionOrgId}
           AND vd.acknowledged_at IS NULL
 
         ORDER BY submitted_at DESC
       `);
 
-      res.json(rows.rows);
+      // Feature enforcement: filter every project_vendor row by dashboard access on its
+      // concrete project. Rows without a project (vendor_document alerts) are kept only
+      // when the caller has dashboard on any accessible project (already checked above).
+      const filtered = (rows.rows as any[]).filter((r: any) =>
+        !r.project_id || hasFeatureOnProject(vaCtx, r.project_id, "dashboard")
+      );
+      res.json(filtered);
     } catch (err) {
       console.error("Vendor alerts error:", err);
       res.status(500).json({ error: "Failed to fetch vendor alerts" });
@@ -13917,13 +15124,28 @@ Return your response in the following JSON format only (no markdown, no code blo
   // PATCH /api/dashboard/vendor-alerts/:id/acknowledge — dismiss a project_vendor alert
   app.patch("/api/dashboard/vendor-alerts/:id/acknowledge", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      // Resolve the alert's project + org before mutating (guards against guessed-ID cross-org writes).
+      const pvRow = await db.execute(sql`
+        SELECT project_id, org_id FROM project_vendors WHERE id = ${req.params.id}
+      `);
+      if (!pvRow.rows.length) return res.status(404).json({ error: "Alert not found" });
+      const pvAlert = pvRow.rows[0] as any;
+      if (pvAlert.org_id && sessionOrgId && pvAlert.org_id !== sessionOrgId) {
+        return res.status(404).json({ error: "Alert not found" });
+      }
+      // Feature enforcement: dashboard on the resolved concrete project.
+      if (pvAlert.project_id) {
+        if (!await checkProjectFeature(req, res, pvAlert.project_id, "dashboard")) return;
+      } else {
+        if (!await checkFeatureOnAnyProject(req, res, "dashboard")) return;
+      }
       await db.execute(sql`
-        UPDATE project_vendors SET portal_acknowledged_at = now() WHERE id = ${req.params.id}
+        UPDATE project_vendors SET portal_acknowledged_at = now() WHERE id = ${req.params.id} AND org_id = ${sessionOrgId}
       `);
       res.json({ ok: true });
     } catch (err) {
@@ -13935,23 +15157,51 @@ Return your response in the following JSON format only (no markdown, no code blo
   // POST /api/vendor-documents/:id/assign — assign a general vendor doc to a project+category
   app.post("/api/vendor-documents/:id/assign", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
-      const user = await storage.getUser(userId);
-      if (!user?.orgId) return res.status(400).json({ error: "No org" });
+      // Use the ACTIVE workspace org, not the user's default org.
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      if (!sessionOrgId) return res.status(400).json({ error: "No org" });
 
       const { projectId, categoryId, categoryName } = req.body;
       if (!projectId) return res.status(400).json({ error: "projectId required" });
 
-      // Fetch the vendor document
+      // Fetch the vendor document scoped to the active org.
       const docRows = await db.execute(sql`
-        SELECT * FROM vendor_documents WHERE id = ${req.params.id} AND org_id = ${user.orgId}
+        SELECT * FROM vendor_documents WHERE id = ${req.params.id} AND org_id = ${sessionOrgId}
       `);
       if (!docRows.rows.length) return res.status(404).json({ error: "Document not found" });
       const doc = docRows.rows[0] as any;
+
+      // Verify the document's vendor belongs to the active org (allow global vendors).
+      if (doc.vendor_id) {
+        const vendor = await storage.getVendor(doc.vendor_id);
+        if (!vendor) return res.status(404).json({ error: "Vendor not found" });
+        if (vendor.orgId && vendor.orgId !== sessionOrgId) {
+          return res.status(404).json({ error: "Vendor not found" });
+        }
+      }
+
+      // Verify the target project belongs to the active org.
+      const targetProject = await storage.getProject(projectId);
+      if (!targetProject) return res.status(404).json({ error: "Project not found" });
+      if (targetProject.orgId && targetProject.orgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Project not found" });
+      }
+
+      // Feature enforcement: assigning a vendor doc creates a project-vendor quote link,
+      // so require vendors AND at least one quote feature on the concrete target project.
+      if (!await checkProjectFeature(req, res, projectId, "vendors")) return;
+      {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const ctx = await getEffectiveFeatureContext(req);
+        const quoteKeys = ["comparative_quotes", "unit_rate_quotes", "import_quotes"] as const;
+        if (!quoteKeys.some(fk => hasFeatureOnProject(ctx, projectId, fk))) {
+          return res.status(403).json({ error: "Quote features not enabled for this project" });
+        }
+      }
 
       // Fetch category name if not provided but categoryId is
       let resolvedCategoryName = categoryName;
@@ -13969,7 +15219,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         quotationName: "Main Quote",
         quotationType: "item",
         status: "Quoted",
-        orgId: user.orgId,
+        orgId: sessionOrgId,
         portalSubmittedAt: new Date(),
       } as any);
 
@@ -13980,11 +15230,11 @@ Return your response in the following JSON format only (no markdown, no code blo
         filePath: doc.file_path,
         fileType: doc.file_type,
         fileSize: doc.file_size,
-        orgId: user.orgId,
+        orgId: sessionOrgId,
       } as any);
 
-      // Acknowledge / hide the vendor_document alert
-      await db.execute(sql`UPDATE vendor_documents SET acknowledged_at = now() WHERE id = ${req.params.id}`);
+      // Acknowledge / hide the vendor_document alert (org-scoped).
+      await db.execute(sql`UPDATE vendor_documents SET acknowledged_at = now() WHERE id = ${req.params.id} AND org_id = ${sessionOrgId}`);
 
       res.json({ ok: true, projectVendorId: pv.id });
     } catch (err) {
@@ -13996,13 +15246,24 @@ Return your response in the following JSON format only (no markdown, no code blo
   // PATCH /api/dashboard/vendor-alerts/doc/:id/acknowledge — dismiss a vendor_document alert
   app.patch("/api/dashboard/vendor-alerts/doc/:id/acknowledge", requireAuth, async (req, res) => {
     try {
-      const userId = (req.user as any).id;
-      const userRole = await storage.getUserRole(userId);
-      if (!userRole || !['admin', 'designer', 'project_manager'].includes(userRole.role)) {
+      const role = await getActiveRequestRole(req);
+      if (!['admin', 'designer', 'project_manager'].includes(role)) {
         return res.status(403).json({ error: "Access denied" });
       }
+      const sessionOrgId = (req.user as any).orgId ?? null;
+      // Verify the vendor document belongs to the caller's workspace (no projectId on these).
+      const docRow = await db.execute(sql`
+        SELECT org_id FROM vendor_documents WHERE id = ${req.params.id}
+      `);
+      if (!docRow.rows.length) return res.status(404).json({ error: "Alert not found" });
+      const docOrgId = (docRow.rows[0] as any).org_id;
+      if (docOrgId && sessionOrgId && docOrgId !== sessionOrgId) {
+        return res.status(404).json({ error: "Alert not found" });
+      }
+      // Feature enforcement: dashboard on any accessible project + active-org scope.
+      if (!await checkFeatureOnAnyProject(req, res, "dashboard")) return;
       await db.execute(sql`
-        UPDATE vendor_documents SET acknowledged_at = now() WHERE id = ${req.params.id}
+        UPDATE vendor_documents SET acknowledged_at = now() WHERE id = ${req.params.id} AND org_id = ${sessionOrgId}
       `);
       res.json({ ok: true });
     } catch (err) {
@@ -14038,7 +15299,8 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get('/api/billing/status', requireAuth, async (req, res) => {
     try {
       const user = req.user as any;
-      const userRole = await storage.getUserRole(user.id);
+      // Active-workspace role — billing visibility is per active org.
+      const userRole = await getActiveRoleRecord(req);
       if (!(BILLING_VISIBLE_ROLES as readonly string[]).includes(userRole?.role || '')) {
         return res.status(403).json({ error: 'Insufficient permissions' });
       }
@@ -14209,10 +15471,11 @@ Return your response in the following JSON format only (no markdown, no code blo
       ]);
       if (!org) return res.status(404).json({ error: "Organisation not found" });
 
-      // Fetch roles for users — select only safe fields explicitly to avoid any cast
+      // Fetch roles for users — reflect each member's role WITHIN this org (the org
+      // being inspected), not their home-org role. Select only safe fields explicitly.
       const usersWithRoles = await Promise.all(
         orgUsers.map(async u => {
-          const role = await storage.getUserRole(u.id);
+          const role = await storage.getUserRoleForOrg(u.id, orgId);
           return {
             id: u.id,
             email: u.email,
@@ -14330,7 +15593,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         const failedEmails: string[] = [];
         for (const u of orgUsers) {
           if (!u.email) continue;
-          const userRole = await storage.getUserRole(u.id);
+          // Admin-of-this-org check — role scoped to the org being changed.
+          const userRole = await storage.getUserRoleForOrg(u.id, orgId);
           if (userRole?.role !== "admin") continue;
           try {
             const prefs = await storage.getNotificationPreferences(u.id);
@@ -14390,7 +15654,8 @@ Return your response in the following JSON format only (no markdown, no code blo
 
       for (const u of orgUsers) {
         if (!u.email) continue;
-        const userRole = await storage.getUserRole(u.id);
+        // Admin-of-this-org check — role scoped to the org being notified.
+        const userRole = await storage.getUserRoleForOrg(u.id, orgId);
         if (userRole?.role !== "admin") continue;
         try {
           const prefs = await storage.getNotificationPreferences(u.id);
@@ -14685,7 +15950,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         let adminUserId: string | null = null;
 
         for (const u of orgUsers) {
-          const roleRow = await storage.getUserRole(u.id);
+          // Background job (no request context) — admin-of-this-org check scoped to org.id.
+          const roleRow = await storage.getUserRoleForOrg(u.id, org.id);
           if (roleRow?.role !== "admin" || !u.email) continue;
           adminUserId = adminUserId ?? u.id;
           try {
@@ -14884,6 +16150,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const orgId = req.user?.orgId;
       const { projectId } = req.query as { projectId?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "orgId and projectId required" });
+      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
       const result = await storage.getRoomsForProject(orgId, projectId);
       res.json(result);
     } catch (err) {
@@ -14900,6 +16167,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { projectId, search, drawingType } = req.query as { projectId?: string; search?: string; drawingType?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "orgId and projectId required" });
       if (drawingType === 'concept' && role === 'project_manager') return res.status(403).json({ error: "Forbidden" });
+      // Feature check based on drawing type.
+      const wdFeature = drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, projectId, wdFeature)) return;
       const result = await storage.getDrawingsForProject(orgId, projectId, search || undefined, drawingType || 'working');
       res.json(result);
     } catch (err) {
@@ -14920,6 +16190,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const { projectId, name, roomType } = parsed.data;
+      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
       const result = await storage.createRoom(orgId, projectId, { name, roomType });
       res.status(201).json(result);
     } catch (err: any) {
@@ -14940,6 +16211,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (!orgId || !name?.trim() || !roomType?.trim()) {
         return res.status(400).json({ error: "name and roomType are required" });
       }
+      // Resolve room to get projectId for feature check.
+      const { db: patchRoomDb } = await import("./db");
+      const { rooms: roomsTable } = await import("@shared/schema");
+      const { eq, and: andOp } = await import("drizzle-orm");
+      const [roomRow] = await patchRoomDb.select().from(roomsTable).where(andOp(eq(roomsTable.id, id), eq(roomsTable.orgId, orgId)));
+      if (!roomRow) return res.status(404).json({ error: "Room not found" });
+      if (!await checkProjectFeature(req, res, roomRow.projectId, "working_drawings")) return;
       const result = await storage.updateRoom(id, orgId, { name: name.trim(), roomType: roomType.trim() });
       if (!result) return res.status(404).json({ error: "Room not found" });
       res.json(result);
@@ -14959,6 +16237,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { id } = req.params;
       const { projectId } = req.query as { projectId?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "projectId required" });
+      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
       const result = await storage.deleteRoom(id, orgId, projectId);
       if (!result.success) {
         return res.status(409).json({ error: `This room has ${result.drawingCount} drawing${result.drawingCount === 1 ? "" : "s"} — move or remove them first.`, drawingCount: result.drawingCount });
@@ -14984,6 +16263,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawing] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
+      // Feature check based on drawing type.
+      const patchDrawingFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, drawing.projectId, patchDrawingFeature)) return;
 
       const updates: Record<string, unknown> = {};
       if (typeof req.body.category === "string" && req.body.category.trim()) {
@@ -15025,6 +16307,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawing] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
+      // Feature check based on drawing type.
+      const delDrawingFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, drawing.projectId, delDrawingFeature)) return;
 
       const revisions = await reqDb.select({ filePath: dr.filePath })
         .from(dr).where(eq(dr.drawingId, drawingId));
@@ -15068,6 +16353,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (drawingType === 'concept' && role === 'project_manager') {
         return res.status(403).json({ error: "Forbidden" });
       }
+      // Feature check before upload.
+      const batchUploadFeature = drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, projectId, batchUploadFeature)) return;
 
       const files = req.files as Express.Multer.File[];
       if (!files || files.length === 0) return res.status(400).json({ error: "No files provided" });
@@ -15179,11 +16467,17 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/working-drawings/:drawingId/view-url/:revisionId", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const { revisionId } = req.params;
+      const { drawingId, revisionId } = req.params;
       if (!orgId) return res.status(403).json({ error: "Forbidden" });
       const { db: reqDb } = await import("./db");
-      const { drawingRevisions: dr } = await import("@shared/schema");
+      const { drawingRevisions: dr, drawings: drawingsTable } = await import("@shared/schema");
       const { eq, and } = await import("drizzle-orm");
+      // Resolve drawing to check feature.
+      const [drawingForUrl] = await reqDb.select().from(drawingsTable)
+        .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
+      if (!drawingForUrl) return res.status(404).json({ error: "Drawing not found" });
+      const viewUrlFeature = drawingForUrl.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, drawingForUrl.projectId, viewUrlFeature)) return;
       const rows = await reqDb.select().from(dr).where(and(eq(dr.id, revisionId), eq(dr.orgId, orgId)));
       if (!rows[0]) return res.status(404).json({ error: "Revision not found" });
       const filePath = rows[0].filePath;
@@ -15213,6 +16507,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawing] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
+      // Feature check.
+      const getRevsFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, drawing.projectId, getRevsFeature)) return;
       const rows = await reqDb
         .select({
           rev: dr,
@@ -15259,6 +16556,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawing] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
+      // Feature check before uploading revision.
+      const postRevFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      if (!await checkProjectFeature(req, res, drawing.projectId, postRevFeature)) return;
 
       // Determine next revision letter
       const existing = await reqDb.select({ letter: dr.revisionLetter }).from(dr)
@@ -15344,6 +16644,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [rev] = await reqDb.select().from(dr)
         .where(and(eq(dr.id, revisionId), eq(dr.drawingId, drawingId), eq(dr.orgId, orgId)));
       if (!rev) return res.status(404).json({ error: "Revision not found" });
+      // Feature check: resolve drawing to get projectId and type.
+      const [drawingForRevState] = await reqDb.select().from(drawingsTable)
+        .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
+      if (drawingForRevState) {
+        const revStateFeature = drawingForRevState.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+        if (!await checkProjectFeature(req, res, drawingForRevState.projectId, revStateFeature)) return;
+      }
 
       const updates: Record<string, unknown> = { state };
       if (state === "approved") updates.approvedAt = new Date();
@@ -15419,6 +16726,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
+      // Require either drawing feature on at least one project.
+      const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeature } = await import("./projectFeatureAccess");
+      const catCtx = await getEffectiveFeatureContext(req);
+      if (!hasAnyFeature(catCtx, "working_drawings") && !hasAnyFeature(catCtx, "concept_drawings")) {
+        return res.status(403).json({ error: "Drawing features not enabled on any project" });
+      }
       const { eq } = await import("drizzle-orm");
       const { drawingCategories } = await import("@shared/schema");
       const result = await db.select().from(drawingCategories).where(eq(drawingCategories.orgId, orgId)).orderBy(drawingCategories.name);
@@ -15434,6 +16747,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
+      // Require either drawing feature on at least one project.
+      const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeaturePost } = await import("./projectFeatureAccess");
+      const postCatCtx = await getEffectiveFeatureContext(req);
+      if (!hasAnyFeaturePost(postCatCtx, "working_drawings") && !hasAnyFeaturePost(postCatCtx, "concept_drawings")) {
+        return res.status(403).json({ error: "Drawing features not enabled on any project" });
+      }
       const parsed = parseBody(z.object({ name: z.string().trim().min(1, "name is required") }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const { name } = parsed.data;
@@ -15452,6 +16771,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
+      // Require either drawing feature on at least one project.
+      const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeatureDel } = await import("./projectFeatureAccess");
+      const delCatCtx = await getEffectiveFeatureContext(req);
+      if (!hasAnyFeatureDel(delCatCtx, "working_drawings") && !hasAnyFeatureDel(delCatCtx, "concept_drawings")) {
+        return res.status(403).json({ error: "Drawing features not enabled on any project" });
+      }
       const { eq, and } = await import("drizzle-orm");
       const { drawingCategories } = await import("@shared/schema");
       await db.delete(drawingCategories).where(and(eq(drawingCategories.id, id), eq(drawingCategories.orgId, orgId)));
@@ -15463,21 +16788,25 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // ─── Client Briefs ──────────────────────────────────────────────────────────
-  app.get("/api/client-briefs", requireAuth, async (req: any, res) => {
+  app.get("/api/client-briefs", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
       const { eq, desc } = await import("drizzle-orm");
       const { clientBriefs } = await import("@shared/schema");
       const result = await db.select().from(clientBriefs).where(eq(clientBriefs.orgId, orgId)).orderBy(desc(clientBriefs.createdAt));
-      res.json(result);
+      // Feature enforcement: filter to briefs with no project OR a project where project_brief is enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const cbCtx = await getEffectiveFeatureContext(req);
+      const filtered = result.filter((b: any) => !b.projectId || hasFeatureOnProject(cbCtx, b.projectId, "project_brief"));
+      res.json(filtered);
     } catch (err) {
       console.error("GET /api/client-briefs error:", err);
       res.status(500).json({ error: "Failed to fetch client briefs" });
     }
   });
 
-  app.post("/api/client-briefs", requireAuth, async (req: any, res) => {
+  app.post("/api/client-briefs", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
@@ -15489,6 +16818,10 @@ Return your response in the following JSON format only (no markdown, no code blo
       }
       const parsed = insertClientBriefSchema.safeParse(body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.errors[0]?.message });
+      // Feature enforcement: if linked to a concrete project, require project_brief on it.
+      if (parsed.data.projectId) {
+        if (!await checkProjectFeature(req, res, parsed.data.projectId, "project_brief")) return;
+      }
       const [result] = await db.insert(clientBriefs).values(parsed.data).returning();
       res.status(201).json(result);
     } catch (err) {
@@ -15497,7 +16830,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.get("/api/client-briefs/:id", requireAuth, async (req: any, res) => {
+  app.get("/api/client-briefs/:id", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15505,6 +16838,10 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { clientBriefs } = await import("@shared/schema");
       const [result] = await db.select().from(clientBriefs).where(and(eq(clientBriefs.id, id), eq(clientBriefs.orgId, orgId)));
       if (!result) return res.status(404).json({ error: "Not found" });
+      // Feature enforcement on concrete project when linked.
+      if (result.projectId) {
+        if (!await checkProjectFeature(req, res, result.projectId, "project_brief")) return;
+      }
       res.json(result);
     } catch (err) {
       console.error("GET /api/client-briefs/:id error:", err);
@@ -15512,7 +16849,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.put("/api/client-briefs/:id", requireAuth, async (req: any, res) => {
+  app.put("/api/client-briefs/:id", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15521,6 +16858,16 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { id: _id, orgId: _org, createdAt: _ca, ...updateData } = req.body;
       for (const k of ["budgetMin", "budgetMax", "percentageRate", "hourlyRate", "totalFee"]) {
         if (updateData[k] === "" || updateData[k] === undefined) updateData[k] = null;
+      }
+      // Load existing brief for feature enforcement on its concrete project.
+      const [existingBrief] = await db.select().from(clientBriefs).where(and(eq(clientBriefs.id, id), eq(clientBriefs.orgId, orgId)));
+      if (!existingBrief) return res.status(404).json({ error: "Not found" });
+      if (existingBrief.projectId) {
+        if (!await checkProjectFeature(req, res, existingBrief.projectId, "project_brief")) return;
+      }
+      // If reassigning to a different project, require the feature on the target project too.
+      if (updateData.projectId && updateData.projectId !== existingBrief.projectId) {
+        if (!await checkProjectFeature(req, res, updateData.projectId, "project_brief")) return;
       }
       const [result] = await db.update(clientBriefs)
         .set({ ...updateData, updatedAt: new Date() })
@@ -15534,7 +16881,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.delete("/api/client-briefs/:id", requireAdmin, async (req: any, res) => {
+  app.delete("/api/client-briefs/:id", requireAdmin, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15550,7 +16897,7 @@ Return your response in the following JSON format only (no markdown, no code blo
 
   const briefRefUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-  app.post("/api/client-briefs/:id/references", requireAuth, briefRefUpload.array('files', 10), async (req: any, res) => {
+  app.post("/api/client-briefs/:id/references", requireAuth, requireFeatureOnAnyProject("project_brief"), briefRefUpload.array('files', 10), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const userId = req.user?.id;
@@ -15559,6 +16906,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { clientBriefs } = await import("@shared/schema");
       const [brief] = await db.select().from(clientBriefs).where(and(eq(clientBriefs.id, id), eq(clientBriefs.orgId, orgId)));
       if (!brief) return res.status(404).json({ error: "Not found" });
+      if (brief.projectId) {
+        if (!await checkProjectFeature(req, res, brief.projectId, "project_brief")) return;
+      }
       const files = (req.files || []) as Express.Multer.File[];
       const newRefs = [...((brief.referenceFiles as any[]) || [])];
       for (const file of files) {
@@ -15576,7 +16926,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.delete("/api/client-briefs/:id/references", requireAuth, async (req: any, res) => {
+  app.delete("/api/client-briefs/:id/references", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15585,6 +16935,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { clientBriefs } = await import("@shared/schema");
       const [brief] = await db.select().from(clientBriefs).where(and(eq(clientBriefs.id, id), eq(clientBriefs.orgId, orgId)));
       if (!brief) return res.status(404).json({ error: "Not found" });
+      if (brief.projectId) {
+        if (!await checkProjectFeature(req, res, brief.projectId, "project_brief")) return;
+      }
       const refs = ((brief.referenceFiles as any[]) || []).filter((f: any) => f.path !== filePath);
       const [updated] = await db.update(clientBriefs)
         .set({ referenceFiles: refs, updatedAt: new Date() })
@@ -15598,21 +16951,25 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // ─── Proposals ──────────────────────────────────────────────────────────────
-  app.get("/api/proposals", requireAuth, async (req: any, res) => {
+  app.get("/api/proposals", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
       const { eq, desc } = await import("drizzle-orm");
       const { proposals } = await import("@shared/schema");
       const result = await db.select().from(proposals).where(eq(proposals.orgId, orgId)).orderBy(desc(proposals.createdAt));
-      res.json(result);
+      // Feature enforcement: filter to proposals with no project OR a project where project_brief is enabled.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const propCtx = await getEffectiveFeatureContext(req);
+      const filtered = result.filter((p: any) => !p.projectId || hasFeatureOnProject(propCtx, p.projectId, "project_brief"));
+      res.json(filtered);
     } catch (err) {
       console.error("GET /api/proposals error:", err);
       res.status(500).json({ error: "Failed to fetch proposals" });
     }
   });
 
-  app.post("/api/proposals", requireAuth, async (req: any, res) => {
+  app.post("/api/proposals", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
@@ -15629,6 +16986,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         console.error("POST /api/proposals validation:", parsed.error.errors);
         return res.status(400).json({ error: parsed.error.errors[0]?.message });
       }
+      // Feature enforcement: if linked to a concrete project, require project_brief on it.
+      if (parsed.data.projectId) {
+        if (!await checkProjectFeature(req, res, parsed.data.projectId, "project_brief")) return;
+      }
       const [result] = await db.insert(proposals).values(parsed.data).returning();
       res.status(201).json(result);
     } catch (err) {
@@ -15637,7 +16998,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.get("/api/proposals/:id", requireAuth, async (req: any, res) => {
+  app.get("/api/proposals/:id", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15645,6 +17006,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { proposals } = await import("@shared/schema");
       const [result] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
       if (!result) return res.status(404).json({ error: "Not found" });
+      if (result.projectId) {
+        if (!await checkProjectFeature(req, res, result.projectId, "project_brief")) return;
+      }
       res.json(result);
     } catch (err) {
       console.error("GET /api/proposals/:id error:", err);
@@ -15652,7 +17016,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.put("/api/proposals/:id", requireAuth, async (req: any, res) => {
+  app.put("/api/proposals/:id", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15668,6 +17032,15 @@ Return your response in the following JSON format only (no markdown, no code blo
       for (const k of ["sentAt", "acceptedAt", "updatedAt"]) {
         if (typeof updateData[k] === "string") updateData[k] = new Date(updateData[k]);
       }
+      // Load existing proposal for feature enforcement on its concrete project.
+      const [existingProposal] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
+      if (!existingProposal) return res.status(404).json({ error: "Not found" });
+      if (existingProposal.projectId) {
+        if (!await checkProjectFeature(req, res, existingProposal.projectId, "project_brief")) return;
+      }
+      if (updateData.projectId && updateData.projectId !== existingProposal.projectId) {
+        if (!await checkProjectFeature(req, res, updateData.projectId, "project_brief")) return;
+      }
       const [result] = await db.update(proposals)
         .set({ ...updateData, updatedAt: new Date() })
         .where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)))
@@ -15681,7 +17054,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // ─── Proposal HTML View (opens in browser tab) ───────────────────────────────
-  app.get("/api/proposals/:id/view", requireAuth, async (req: any, res) => {
+  app.get("/api/proposals/:id/view", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15691,10 +17064,15 @@ Return your response in the following JSON format only (no markdown, no code blo
       // Scope to org; clients share the same orgId as the workspace they were invited to
       const [proposal] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
       if (!proposal) return res.status(404).send("Not found");
-      // Clients may only view sent/accepted proposals, not drafts
-      const userRoleRow = await storage.getUserRole(req.user?.id);
-      const role = userRoleRow?.role || "client";
+      // Clients may only view sent/accepted proposals, not drafts (active-workspace role).
+      const role = await getActiveRequestRole(req);
       if (role === "client" && !["sent", "accepted"].includes(proposal.status)) return res.status(403).send("Forbidden");
+      // Feature enforcement on concrete project (clients pass through by portal rules).
+      if (proposal.projectId) {
+        const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+        const viewCtx = await getEffectiveFeatureContext(req);
+        if (!hasFeatureOnProject(viewCtx, proposal.projectId, "project_brief")) return res.status(403).send("Forbidden");
+      }
 
       let brief: any = null;
       if (proposal.briefId) {
@@ -15911,7 +17289,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // ─── Proposal Word Document Download ─────────────────────────────────────────
-  app.get("/api/proposals/:id/download", requireAuth, async (req: any, res) => {
+  app.get("/api/proposals/:id/download", requireAuth, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -15920,6 +17298,10 @@ Return your response in the following JSON format only (no markdown, no code blo
 
       const [proposal] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.orgId, orgId)));
       if (!proposal) return res.status(404).json({ error: "Not found" });
+      // Feature enforcement on concrete project when linked.
+      if (proposal.projectId) {
+        if (!await checkProjectFeature(req, res, proposal.projectId, "project_brief")) return;
+      }
 
       let brief: any = null;
       if (proposal.briefId) {
@@ -16314,7 +17696,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  app.delete("/api/proposals/:id", requireAdmin, async (req: any, res) => {
+  app.delete("/api/proposals/:id", requireAdmin, requireFeatureOnAnyProject("project_brief"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -16429,7 +17811,9 @@ Return your response in the following JSON format only (no markdown, no code blo
   // Create a payment request (admin + designer)
   app.post("/api/payment-requests", requireAuth, async (req: any, res) => {
     try {
-      const orgId = req.user?.orgId;
+      // Use the ACTIVE workspace org (req.orgId is stamped by requireAuth) — never the
+      // user's home org from the DB.
+      const orgId = req.orgId ?? req.user?.orgId;
       const requestedBy = req.user?.id;
       const { sendPaymentRequestEmail, sendPaymentRequestClientEmail, getBaseUrl } = await import("./email");
       const { eq, and } = await import("drizzle-orm");
@@ -16442,25 +17826,29 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(400).json({ error: "A project must be selected so the client can be notified." });
       }
 
-      // Verify project exists + belongs to org, and resolve client emails before inserting
+      // Only admin and designer roles (in the ACTIVE workspace) can send payment requests
+      const userRoleName = await getActiveRequestRole(req);
+      if (userRoleName !== 'admin' && userRoleName !== 'designer') {
+        return res.status(403).json({ error: "Only admins and designers can send payment requests." });
+      }
+
+      // Verify project exists + belongs to the ACTIVE org before inserting
       const [project] = await db.select().from(projects)
         .where(and(eq(projects.id, body.projectId), eq(projects.orgId, orgId)))
         .limit(1);
       if (!project) return res.status(400).json({ error: "Project not found." });
 
-      // Only admin and designer roles can send payment requests
-      const userRoleRow = await storage.getUserRole(requestedBy);
-      const userRoleName = userRoleRow?.role?.toLowerCase();
-      if (userRoleName !== 'admin' && userRoleName !== 'designer') {
-        return res.status(403).json({ error: "Only admins and designers can send payment requests." });
-      }
-      // For designers: confirm they have access to this specific project (respect workspace override)
-      if (userRoleName === 'designer') {
-        const accessible = await storage.getProjectsForUser(requestedBy, 'designer', orgId);
+      // Confirm the caller has active-workspace membership on this specific project
+      // (admins are unrestricted; designers/PMs respect restricted-project rules).
+      if (userRoleName !== 'admin') {
+        const accessible = await storage.getProjectsForUser(requestedBy, userRoleName, orgId);
         if (!accessible.some(p => p.id === body.projectId)) {
           return res.status(403).json({ error: "You do not have access to this project." });
         }
       }
+
+      // Concrete accounts feature must be enabled on this project before creating/sending.
+      if (!await checkProjectFeature(req, res, body.projectId, "accounts")) return;
 
       const { or, isNull } = await import("drizzle-orm");
       const [vendor] = await db.select().from(vendors)
@@ -16545,16 +17933,26 @@ Return your response in the following JSON format only (no markdown, no code blo
   // List payment requests (designer/admin view) — filtered to accessible projects
   app.get("/api/payment-requests", requireAdmin, async (req: any, res) => {
     try {
-      const orgId = req.user?.orgId;
+      const orgId = req.orgId ?? req.user?.orgId;
       const userId = req.user?.id;
       const { eq, and, desc, inArray } = await import("drizzle-orm");
       const { vendors, projects } = await import("@shared/schema");
 
-      // Determine which projects this user can see (respects restricted-project rules)
-      const userRole = await storage.getUserRole(userId);
-      const role = userRole?.role?.toLowerCase() || 'designer';
-      const accessibleProjects = await storage.getProjectsForUser(userId, role, (req.user as any).orgId);
-      const accessibleProjectIds = accessibleProjects.map(p => p.id);
+      // Determine which projects this user can see in the ACTIVE workspace
+      // (respects restricted-project rules), then keep only those with the
+      // accounts feature enabled. Admins are unrestricted through the feature
+      // context but remain scoped to the active org.
+      const role = await getActiveRequestRole(req);
+      const accessibleProjects = await storage.getProjectsForUser(userId, role, orgId);
+      const featureCtx = await getEffectiveFeatureContext(req);
+      const accessibleProjectIds = accessibleProjects
+        .filter((p: any) => hasFeatureOnProject(featureCtx, p.id, "accounts"))
+        .map((p: any) => p.id);
+
+      // No accounts-enabled projects → no visible requests (never fall back to all org requests).
+      if (accessibleProjectIds.length === 0) {
+        return res.json([]);
+      }
 
       const rows = await db
         .select({
@@ -16591,14 +17989,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         .from(paymentRequests)
         .leftJoin(vendors, eq(vendors.id, paymentRequests.vendorId))
         .leftJoin(projects, eq(projects.id, paymentRequests.projectId))
-        .where(
-          accessibleProjectIds.length > 0
-            ? and(
-                eq(paymentRequests.orgId, orgId),
-                inArray(paymentRequests.projectId, accessibleProjectIds)
-              )
-            : eq(paymentRequests.orgId, orgId)
-        )
+        .where(and(
+          eq(paymentRequests.orgId, orgId),
+          inArray(paymentRequests.projectId, accessibleProjectIds)
+        ))
         .orderBy(desc(paymentRequests.requestedAt));
 
       res.json(rows);
@@ -16607,6 +18001,32 @@ Return your response in the following JSON format only (no markdown, no code blo
       res.status(500).json({ error: "Failed to fetch payment requests" });
     }
   });
+
+  // Shared guard for staff concrete payment-request mutations (confirm/direct-confirm/
+  // delete/cancel). Loads the request, verifies active-org ownership, and enforces the
+  // concrete accounts feature on its project. Returns the loaded request when authorized,
+  // or null after having already sent the appropriate response.
+  async function loadPaymentRequestForStaff(req: any, res: any, id: string): Promise<any | null> {
+    const orgId = req.orgId ?? req.user?.orgId ?? null;
+    const [existing] = await db.select().from(paymentRequests)
+      .where(eq(paymentRequests.id, id)).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: "Not found" });
+      return null;
+    }
+    // Active-org ownership (guards guessed cross-org IDs).
+    if (existing.orgId && orgId && existing.orgId !== orgId) {
+      res.status(404).json({ error: "Not found" });
+      return null;
+    }
+    // Concrete accounts feature on the request's project (admins pass via feature context).
+    if (existing.projectId) {
+      if (!await checkProjectFeature(req, res, existing.projectId, "accounts")) return null;
+    } else {
+      if (!await checkFeatureOnAnyProject(req, res, "accounts")) return null;
+    }
+    return existing;
+  }
 
   // Client-portal: get payment requests for a project
   app.get("/api/client-portal/:projectId/payment-requests", isAuthenticated, async (req: any, res) => {
@@ -16617,8 +18037,8 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and } = await import("drizzle-orm");
       const { projectClients, vendors, projects } = await import("@shared/schema");
 
-      // Resolve role from user_roles table (req.user.role is not set by middleware)
-      const userRoleRow = await storage.getUserRole(userId);
+      // Resolve role from the ACTIVE workspace (org-scoped) — never the global/home role.
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
 
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
@@ -16678,7 +18098,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and } = await import("drizzle-orm");
       const { projectClients } = await import("@shared/schema");
 
-      const userRoleRow = await storage.getUserRole(userId);
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
 
@@ -16722,7 +18142,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { projectClients } = await import("@shared/schema");
 
       // Resolve role — staff (admin/designer/PM) can also perform this action for testing/preview
-      const userRoleRow = await storage.getUserRole(userId);
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
 
@@ -16766,9 +18186,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const { id } = req.params;
       const confirmedBy = req.user?.id;
-      const orgId = req.user?.orgId;
+      const orgId = req.orgId ?? req.user?.orgId;
       const { eq, and } = await import("drizzle-orm");
       const { paymentDate, notes } = req.body || {};
+
+      // Active role + active-org ownership + concrete accounts feature enforcement.
+      if (!await loadPaymentRequestForStaff(req, res, id)) return;
 
       // Enforce state machine: only client_paid -> confirmed is valid; scope to org
       const [pr] = await db.update(paymentRequests)
@@ -16820,9 +18243,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const { id } = req.params;
       const confirmedBy = req.user?.id;
-      const orgId = req.user?.orgId;
+      const orgId = req.orgId ?? req.user?.orgId;
       const { eq, and, inArray } = await import("drizzle-orm");
       const { paymentDate, utr, notes } = req.body || {};
+
+      // Active role + active-org ownership + concrete accounts feature enforcement.
+      if (!await loadPaymentRequestForStaff(req, res, id)) return;
 
       const resolvedDate = paymentDate || new Date().toISOString().substring(0, 10);
 
@@ -16878,8 +18304,11 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.delete("/api/payment-requests/:id", requireAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
-      const orgId = req.user?.orgId;
+      const orgId = req.orgId ?? req.user?.orgId;
       const { eq, and } = await import("drizzle-orm");
+
+      // Active role + active-org ownership + concrete accounts feature enforcement.
+      if (!await loadPaymentRequestForStaff(req, res, id)) return;
 
       const [deleted] = await db.delete(paymentRequests)
         .where(and(
@@ -16900,8 +18329,11 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.patch("/api/payment-requests/:id/cancel", requireAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
-      const orgId = req.user?.orgId;
+      const orgId = req.orgId ?? req.user?.orgId;
       const { eq, and, inArray } = await import("drizzle-orm");
+
+      // Active role + active-org ownership + concrete accounts feature enforcement.
+      if (!await loadPaymentRequestForStaff(req, res, id)) return;
 
       const [pr] = await db.update(paymentRequests)
         .set({ status: "cancelled" })
@@ -16921,7 +18353,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Dashboard: list payment requests that are client_paid (designer needs to acknowledge)
-  app.get("/api/dashboard/payment-alerts", requireAdmin, async (req: any, res) => {
+  app.get("/api/dashboard/payment-alerts", requireAdmin, requireFeatureOnAnyProject("dashboard"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { eq, and } = await import("drizzle-orm");
@@ -16951,7 +18383,11 @@ Return your response in the following JSON format only (no markdown, no code blo
         .where(and(eq(paymentRequests.orgId, orgId), eq(paymentRequests.status, "client_paid")))
         .orderBy(paymentRequests.clientPaidAt);
 
-      res.json(rows);
+      // Feature enforcement: filter rows (incl. bank/account details) to dashboard-enabled projects.
+      const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
+      const paCtx = await getEffectiveFeatureContext(req);
+      const filtered = rows.filter((r: any) => !r.projectId || hasFeatureOnProject(paCtx, r.projectId, "dashboard"));
+      res.json(filtered);
     } catch (err) {
       console.error("GET /api/dashboard/payment-alerts error:", err);
       res.status(500).json({ error: "Failed to fetch payment alerts" });
@@ -16970,7 +18406,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and } = await import("drizzle-orm");
       const { projectClients, vendors, projects } = await import("@shared/schema");
 
-      const userRoleRow = await storage.getUserRole(userId);
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
 
@@ -17009,7 +18445,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and } = await import("drizzle-orm");
       const { projectClients, vendors, projects } = await import("@shared/schema");
 
-      const userRoleRow = await storage.getUserRole(userId);
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
 
@@ -17050,7 +18486,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and, desc } = await import("drizzle-orm");
       const { projectClients, vendors, projects, vendorPayments } = await import("@shared/schema");
 
-      const userRoleRow = await storage.getUserRole(userId);
+      const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
       const isStaff = ["admin","designer","project_manager"].includes(role ?? "");
 

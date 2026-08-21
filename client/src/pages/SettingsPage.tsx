@@ -9,6 +9,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -16,9 +22,11 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useLocation } from "wouter";
-import { Settings, UserCog, Shield, Eye, Briefcase, Link2, Copy, Check, Mail, UserPlus, Trash2, RefreshCw, Clock, CreditCard, Zap, AlertTriangle, ExternalLink, BarChart3, Bell, Building2, Lock, Users } from "lucide-react";
+import { Settings, UserCog, Shield, Eye, Briefcase, Link2, Copy, Check, Mail, UserPlus, Trash2, RefreshCw, Clock, CreditCard, Zap, AlertTriangle, ExternalLink, BarChart3, Bell, Building2, Lock, Users, MoreHorizontal, Settings2 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { PlanLimitBanner } from "@/components/PlanLimitBanner";
+import { ProjectFeatureDialog } from "@/components/ProjectFeatureDialog";
+import type { ProjectFeatureKey } from "@shared/projectFeatures";
 import type { User, Project, UserProjectAssignment, Vendor } from "@shared/schema";
 
 const UNLIMITED = 999_999;
@@ -196,11 +204,13 @@ export default function SettingsPage() {
   });
 
   const assignProjectMutation = useMutation({
-    mutationFn: async ({ userId, projectId }: { userId: string; projectId: string }) => {
-      return apiRequest("POST", "/api/user-project-assignments", { userId, projectId });
+    mutationFn: async ({ userId, projectId, features }: { userId: string; projectId: string; features?: ProjectFeatureKey[] }) => {
+      return apiRequest("POST", "/api/user-project-assignments", { userId, projectId, features });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/user-project-assignments"] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ["/api/project-feature-access/me"] });
       toast({ title: "Project assigned", description: "Project has been assigned to user successfully." });
     },
     onError: (error: Error) => {
@@ -214,12 +224,43 @@ export default function SettingsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/user-project-assignments"] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ["/api/project-feature-access/me"] });
       toast({ title: "Project unassigned", description: "Project has been removed from user successfully." });
     },
     onError: (error: Error) => {
       toast({ title: "Error unassigning project", description: error.message || "Failed to unassign project", variant: "destructive" });
     },
   });
+
+  const patchMemberFeaturesMutation = useMutation({
+    mutationFn: async ({ projectId, userId, features }: { projectId: string; userId: string; features: ProjectFeatureKey[] }) => {
+      return apiRequest("PATCH", `/api/projects/${projectId}/members/${userId}/features`, { features });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/user-project-assignments"] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ["/api/project-feature-access/me"] });
+      setEditAssignmentFeatures(null);
+      toast({ title: "Feature access updated" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Failed to update feature access", description: error.message, variant: "destructive" });
+    },
+  });
+
+  // State for the "new assignment" feature dialog
+  const [pendingAssignment, setPendingAssignment] = useState<{ userId: string; projectId: string; userRole: string } | null>(null);
+  const [assignFeatureDialogOpen, setAssignFeatureDialogOpen] = useState(false);
+
+  // State for editing existing assignment features
+  const [editAssignmentFeatures, setEditAssignmentFeatures] = useState<{
+    userId: string;
+    projectId: string;
+    projectName: string;
+    userRole: string;
+    initialFeatures?: ProjectFeatureKey[];
+  } | null>(null);
 
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
 
@@ -374,11 +415,42 @@ export default function SettingsPage() {
   const isUserAssignedToProject = (userId: string, projectId: string) =>
     allAssignments?.some(a => a.userId === userId && a.projectId === projectId) || false;
 
-  const handleToggleProjectAssignment = (userId: string, projectId: string, isAssigned: boolean) => {
+  const handleToggleProjectAssignment = (userId: string, projectId: string, isAssigned: boolean, userRole: string) => {
     if (isAssigned) {
       unassignProjectMutation.mutate({ userId, projectId });
     } else {
-      assignProjectMutation.mutate({ userId, projectId });
+      // Open feature dialog before making the POST
+      setPendingAssignment({ userId, projectId, userRole });
+      setAssignFeatureDialogOpen(true);
+    }
+  };
+
+  const handleAssignFeatureSave = (features: ProjectFeatureKey[]) => {
+    if (!pendingAssignment) return;
+    setAssignFeatureDialogOpen(false);
+    assignProjectMutation.mutate({ userId: pendingAssignment.userId, projectId: pendingAssignment.projectId, features });
+    setPendingAssignment(null);
+  };
+
+  const handleOpenEditAssignmentFeatures = async (userId: string, projectId: string, projectName: string, userRole: string) => {
+    // Try to get current features from project members endpoint
+    try {
+      const res = await fetch(`/api/projects/${projectId}/members`);
+      if (res.ok) {
+        const members: Array<{ userId: string; features?: ProjectFeatureKey[] }> = await res.json();
+        const member = members.find(m => m.userId === userId);
+        setEditAssignmentFeatures({
+          userId,
+          projectId,
+          projectName,
+          userRole,
+          initialFeatures: member?.features,
+        });
+      } else {
+        setEditAssignmentFeatures({ userId, projectId, projectName, userRole });
+      }
+    } catch {
+      setEditAssignmentFeatures({ userId, projectId, projectName, userRole });
     }
   };
 
@@ -1252,13 +1324,34 @@ export default function SettingsPage() {
                               <Checkbox
                                 id={`${pm.id}-${project.id}`}
                                 checked={isAssigned}
-                                onCheckedChange={() => handleToggleProjectAssignment(pm.id, project.id, isAssigned)}
+                                onCheckedChange={() => handleToggleProjectAssignment(pm.id, project.id, isAssigned, pm.role ?? "designer")}
                                 disabled={isMutating}
                                 data-testid={`checkbox-project-${pm.id}-${project.id}`}
                               />
                               <label htmlFor={`${pm.id}-${project.id}`} className="text-sm cursor-pointer flex-1">
                                 {project.projectName}
                               </label>
+                              {isAssigned && (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="text-muted-foreground hover:text-foreground rounded p-0.5 hover:bg-muted shrink-0"
+                                      aria-label="Assignment actions"
+                                    >
+                                      <MoreHorizontal className="h-3.5 w-3.5" />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-40">
+                                    <DropdownMenuItem
+                                      onSelect={() => handleOpenEditAssignmentFeatures(pm.id, project.id, project.projectName, pm.role ?? "designer")}
+                                    >
+                                      <Settings2 className="h-4 w-4 mr-2" />
+                                      Edit access
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              )}
                             </div>
                           );
                         })}
@@ -1433,6 +1526,41 @@ export default function SettingsPage() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    {/* Feature dialog — new project assignment */}
+    <ProjectFeatureDialog
+      open={assignFeatureDialogOpen}
+      onOpenChange={(open) => {
+        if (!open) setPendingAssignment(null);
+        setAssignFeatureDialogOpen(open);
+      }}
+      role={pendingAssignment?.userRole}
+      title="Set Feature Access"
+      description="Choose which features this user can access on the project."
+      onSave={handleAssignFeatureSave}
+      isSaving={assignProjectMutation.isPending}
+    />
+
+    {/* Feature dialog — edit existing assignment features */}
+    <ProjectFeatureDialog
+      open={!!editAssignmentFeatures}
+      onOpenChange={(open) => {
+        if (!open) setEditAssignmentFeatures(null);
+      }}
+      role={editAssignmentFeatures?.userRole}
+      initialFeatures={editAssignmentFeatures?.initialFeatures}
+      title="Edit Feature Access"
+      description={editAssignmentFeatures ? `Adjust features for "${editAssignmentFeatures.projectName}".` : ""}
+      onSave={(features) => {
+        if (!editAssignmentFeatures) return;
+        patchMemberFeaturesMutation.mutate({
+          projectId: editAssignmentFeatures.projectId,
+          userId: editAssignmentFeatures.userId,
+          features,
+        });
+      }}
+      isSaving={patchMemberFeaturesMutation.isPending}
+    />
     </>
   );
 }

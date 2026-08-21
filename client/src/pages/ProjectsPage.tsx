@@ -12,12 +12,21 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Project, InsertProject } from "@shared/schema";
 import { insertProjectSchema } from "@shared/schema";
 import { PlanLimitBanner } from "@/components/PlanLimitBanner";
-import { Zap, Lock, UserPlus, X } from "lucide-react";
+import { ProjectFeatureDialog } from "@/components/ProjectFeatureDialog";
+import type { ProjectFeatureKey } from "@shared/projectFeatures";
+import { Zap, Lock, UserPlus, X, MoreHorizontal, Settings2, Trash2 } from "lucide-react";
 import { useLocation } from "wouter";
 
 interface UsageData {
@@ -52,6 +61,7 @@ interface ProjectMember {
   email: string;
   name: string;
   role: string;
+  features?: ProjectFeatureKey[];
 }
 
 const ROLE_OPTIONS = [
@@ -84,6 +94,17 @@ export default function ProjectsPage() {
   const [isRestricted, setIsRestricted] = useState(false);
   const [memberRows, setMemberRows] = useState<{ email: string; role: string }[]>([{ email: "", role: "designer" }]);
 
+  // Feature dialog state
+  const [featureDialogOpen, setFeatureDialogOpen] = useState(false);
+  const [pendingMemberRows, setPendingMemberRows] = useState<{ email: string; role: string }[]>([]);
+  const [pendingMemberIndex, setPendingMemberIndex] = useState(0);
+  // Edit feature access for existing member
+  const [editFeaturesForMember, setEditFeaturesForMember] = useState<ProjectMember | null>(null);
+  const [editFeaturesDialogOpen, setEditFeaturesDialogOpen] = useState(false);
+
+  // Remove member confirmation
+  const [removingMember, setRemovingMember] = useState<ProjectMember | null>(null);
+
   const { user } = useAuth();
   const isDesigner = user?.role === 'designer' || user?.role === 'admin';
   const canSeeUsage = (user?.role === 'admin' || user?.role === 'designer') && !!user?.orgId;
@@ -102,19 +123,21 @@ export default function ProjectsPage() {
     queryKey: ['/api/quotations'],
   });
 
-  // Members for the project being edited (default fetcher joins queryKey with "/" → correct URL)
+  // Members for the project being edited
   const { data: members = [] } = useQuery<ProjectMember[]>({
     queryKey: ['/api/projects', editingProject?.id, 'members'],
     enabled: !!editingProject && isAdmin,
   });
 
   const addMemberMutation = useMutation({
-    mutationFn: async ({ email, role }: { email: string; role: string }) => {
-      const res = await apiRequest('POST', `/api/projects/${editingProject!.id}/members`, { email, role });
+    mutationFn: async ({ email, role, features }: { email: string; role: string; features: ProjectFeatureKey[] }) => {
+      const res = await apiRequest('POST', `/api/projects/${editingProject!.id}/members`, { email, role, features });
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/projects', editingProject?.id, 'members'] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ['/api/project-feature-access/me'] });
       setMemberRows([{ email: "", role: "designer" }]);
       toast({ title: "Member added" });
     },
@@ -130,7 +153,31 @@ export default function ProjectsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/projects', editingProject?.id, 'members'] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ['/api/project-feature-access/me'] });
+      setRemovingMember(null);
       toast({ title: "Member removed" });
+    },
+    onError: (err: any) => {
+      toast({ variant: "destructive", title: err?.message || "Failed to remove member" });
+    },
+  });
+
+  const updateMemberFeaturesMutation = useMutation({
+    mutationFn: async ({ userId, features }: { userId: string; features: ProjectFeatureKey[] }) => {
+      const res = await apiRequest('PATCH', `/api/projects/${editingProject!.id}/members/${userId}/features`, { features });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/projects', editingProject?.id, 'members'] });
+      // Invalidate feature access so the affected user's access is up to date
+      queryClient.invalidateQueries({ queryKey: ['/api/project-feature-access/me'] });
+      setEditFeaturesForMember(null);
+      setEditFeaturesDialogOpen(false);
+      toast({ title: "Feature access updated" });
+    },
+    onError: (err: any) => {
+      toast({ variant: "destructive", title: err?.message || "Failed to update feature access" });
     },
   });
 
@@ -242,13 +289,54 @@ export default function ProjectsPage() {
     updateProjectMutation.mutate({ id: editingProject.id, project: { ...data, isRestricted } });
   };
 
-  const handleCloseEditDialog = () => { setEditingProject(null); form.reset(); setMemberEmail(""); };
+  const handleCloseEditDialog = () => { setEditingProject(null); form.reset(); };
   const handleCloseAddDialog = () => { setIsAddingProject(false); addForm.reset(); };
   const onSubmitAdd = (data: InsertProject) => { createProjectMutation.mutate(data); };
+
+  // When Add is clicked, collect valid rows and open feature dialog
+  const handleAddMembersClick = () => {
+    const toAdd = memberRows.filter(r => r.email.trim());
+    if (toAdd.length === 0) return;
+    setPendingMemberRows(toAdd);
+    setPendingMemberIndex(0);
+    setFeatureDialogOpen(true);
+  };
+
+  // Called when feature dialog is saved for new members
+  const handleFeatureSave = async (features: ProjectFeatureKey[]) => {
+    const member = pendingMemberRows[pendingMemberIndex];
+    if (!member) return;
+    try {
+      await addMemberMutation.mutateAsync({
+        email: member.email.trim(),
+        role: member.role,
+        features,
+      });
+    } catch {
+      return;
+    }
+    const nextIndex = pendingMemberIndex + 1;
+    if (nextIndex < pendingMemberRows.length) {
+      setPendingMemberIndex(nextIndex);
+      return;
+    }
+    setFeatureDialogOpen(false);
+    setPendingMemberRows([]);
+    setPendingMemberIndex(0);
+  };
+
+  // Called when edit features dialog is saved for existing member
+  const handleEditFeaturesSave = (features: ProjectFeatureKey[]) => {
+    if (!editFeaturesForMember) return;
+    updateMemberFeaturesMutation.mutate({ userId: editFeaturesForMember.userId, features });
+  };
 
   if (isLoading) {
     return <div className="flex items-center justify-center h-64"><div className="text-lg">Loading projects...</div></div>;
   }
+
+  const pendingMember = pendingMemberRows[pendingMemberIndex];
+  const addRowRole = pendingMember?.role ?? memberRows[0]?.role ?? "designer";
 
   return (
     <>
@@ -329,13 +417,37 @@ export default function ProjectsPage() {
                                     {roleLabel(m.role)}
                                   </Badge>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => removeMemberMutation.mutate(m.userId)}
-                                  className="text-muted-foreground hover:text-destructive shrink-0"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
+                                {/* Three-dot overflow menu */}
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="text-muted-foreground hover:text-foreground shrink-0 rounded p-0.5 hover:bg-muted"
+                                      aria-label="Member actions"
+                                    >
+                                      <MoreHorizontal className="h-4 w-4" />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-44">
+                                    <DropdownMenuItem
+                                      onSelect={() => {
+                                        setEditFeaturesForMember(m);
+                                        setEditFeaturesDialogOpen(true);
+                                      }}
+                                    >
+                                      <Settings2 className="h-4 w-4 mr-2" />
+                                      Edit access
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      className="text-destructive focus:text-destructive"
+                                      onSelect={() => setRemovingMember(m)}
+                                    >
+                                      <Trash2 className="h-4 w-4 mr-2" />
+                                      Remove from project
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
                               </div>
                             ))}
                           </div>
@@ -398,12 +510,7 @@ export default function ProjectsPage() {
                             type="button"
                             size="sm"
                             disabled={memberRows.every(r => !r.email.trim()) || addMemberMutation.isPending}
-                            onClick={async () => {
-                              const toAdd = memberRows.filter(r => r.email.trim());
-                              for (const r of toAdd) {
-                                await addMemberMutation.mutateAsync({ email: r.email.trim(), role: r.role }).catch(() => {});
-                              }
-                            }}
+                            onClick={handleAddMembersClick}
                           >
                             <UserPlus className="h-4 w-4 mr-1" />
                             {addMemberMutation.isPending ? "Adding..." : "Add"}
@@ -459,6 +566,28 @@ export default function ProjectsPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleteProjectMutation.isPending ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Remove Member Confirmation Dialog */}
+      <AlertDialog open={!!removingMember} onOpenChange={(open) => { if (!open) setRemovingMember(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove from project?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removingMember?.name || removingMember?.email} will be removed from this project and will no longer have access.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => removingMember && removeMemberMutation.mutate(removingMember.userId)}
+              disabled={removeMemberMutation.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {removeMemberMutation.isPending ? "Removing..." : "Remove"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -532,6 +661,42 @@ export default function ProjectsPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Feature dialog — shown when adding new member(s) */}
+      <ProjectFeatureDialog
+        open={featureDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingMemberRows([]);
+            setPendingMemberIndex(0);
+          }
+          setFeatureDialogOpen(open);
+        }}
+        role={addRowRole}
+        title={pendingMemberRows.length > 1
+          ? `Set access for member ${pendingMemberIndex + 1} of ${pendingMemberRows.length}`
+          : "Set Feature Access"}
+        description={pendingMember
+          ? `Choose which project features ${pendingMember.email.trim()} may access. Their workspace role still controls what they can edit.`
+          : "Choose which project features this member may access."}
+        onSave={handleFeatureSave}
+        isSaving={addMemberMutation.isPending}
+      />
+
+      {/* Feature dialog — editing existing member's access */}
+      <ProjectFeatureDialog
+        open={editFeaturesDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) setEditFeaturesForMember(null);
+          setEditFeaturesDialogOpen(open);
+        }}
+        role={editFeaturesForMember?.role}
+        initialFeatures={editFeaturesForMember?.features}
+        title="Edit Feature Access"
+        description={`Adjust which features ${editFeaturesForMember?.name || editFeaturesForMember?.email || "this member"} can access.`}
+        onSave={handleEditFeaturesSave}
+        isSaving={updateMemberFeaturesMutation.isPending}
+      />
     </>
   );
 }

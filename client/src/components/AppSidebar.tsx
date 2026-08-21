@@ -24,62 +24,67 @@ import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { useProjectFeatureAccess } from "@/hooks/useProjectFeatureAccess";
+import type { ProjectFeatureKey } from "@shared/projectFeatures";
 
 interface NavigationItem {
   title: string;
   url: string;
   icon: typeof Home;
+  /** Feature key — if set, item is filtered by allowedFeatures. */
+  feature?: ProjectFeatureKey;
 }
 
+/**
+ * All project-area navigation entries with their corresponding feature keys.
+ * Non-project items (Account, Settings, User Guide) have no feature key and
+ * are always shown.
+ */
 const mainItems: NavigationItem[] = [
-  { title: "Dashboard", url: "/", icon: Home },
-  { title: "Projects", url: "/projects", icon: Building2 },
-  { title: "Project Cost", url: "/project-cost", icon: Receipt },
-  { title: "Project scheduling", url: "/gantt-chart", icon: GanttChart },
-  { title: "Moodboards", url: "/moodboards", icon: ImageIcon },
-  { title: "Renders", url: "/renders", icon: Sparkles },
-  { title: "Concept Drawings", url: "/concept-drawings", icon: Lightbulb },
-  { title: "Working Drawings", url: "/working-drawings", icon: PenTool },
-  { title: "Vendors by Category", url: "/vendors", icon: Users },
-  { title: "Comparative Quotes", url: "/quotes", icon: BarChart3 },
-  { title: "Unit Rate Quotes", url: "/unit-rates", icon: DollarSign },
-  { title: "Import Quotes", url: "/import", icon: Upload },
-  { title: "Quote Templates", url: "/templates", icon: FileText },
-  { title: "Works Orders", url: "/works-orders", icon: FileSignature },
-  { title: "Accounts", url: "/accounts", icon: Wallet },
-  { title: "SOPs", url: "/sops", icon: BookOpen },
-  { title: "Chat", url: "/chat", icon: MessageSquare },
-  { title: "Design Intelligence", url: "/ai-assistant", icon: BrainCircuit },
-  { title: "AI Renders", url: "/ai-renders", icon: Wand2 },
-  { title: "Asset Ingestion", url: "/asset-ingestion", icon: Camera },
-  { title: "Catalogues", url: "/catalogue", icon: BookOpen },
-  { title: "Specifications", url: "/specifications", icon: FileText },
-  { title: "Accessories Checklist", url: "/accessories-checklist", icon: PackageCheck },
-  { title: "Meeting Minutes", url: "/meeting-minutes", icon: Calendar },
-  { title: "Progress Reports", url: "/progress-reports", icon: ClipboardList },
+  { title: "Dashboard",            url: "/",                  icon: Home,          feature: "dashboard" },
+  { title: "Projects",             url: "/projects",          icon: Building2,     feature: "projects" },
+  { title: "Project Cost",         url: "/project-cost",      icon: Receipt,       feature: "project_cost" },
+  { title: "Project scheduling",   url: "/gantt-chart",       icon: GanttChart,    feature: "project_scheduling" },
+  { title: "Moodboards",           url: "/moodboards",        icon: ImageIcon,     feature: "moodboards" },
+  { title: "Renders",              url: "/renders",           icon: Sparkles,      feature: "renders" },
+  { title: "Concept Drawings",     url: "/concept-drawings",  icon: Lightbulb,     feature: "concept_drawings" },
+  { title: "Working Drawings",     url: "/working-drawings",  icon: PenTool,       feature: "working_drawings" },
+  { title: "Vendors by Category",  url: "/vendors",           icon: Users,         feature: "vendors" },
+  { title: "Comparative Quotes",   url: "/quotes",            icon: BarChart3,     feature: "comparative_quotes" },
+  { title: "Unit Rate Quotes",     url: "/unit-rates",        icon: DollarSign,    feature: "unit_rate_quotes" },
+  { title: "Import Quotes",        url: "/import",            icon: Upload,        feature: "import_quotes" },
+  { title: "Quote Templates",      url: "/templates",         icon: FileText,      feature: "quote_templates" },
+  { title: "Works Orders",         url: "/works-orders",      icon: FileSignature, feature: "works_orders" },
+  { title: "Accounts",             url: "/accounts",          icon: Wallet,        feature: "accounts" },
+  { title: "SOPs",                 url: "/sops",              icon: BookOpen,      feature: "sops" },
+  { title: "Chat",                 url: "/chat",              icon: MessageSquare, feature: "chat" },
+  { title: "Design Intelligence",  url: "/ai-assistant",      icon: BrainCircuit,  feature: "design_intelligence" },
+  { title: "AI Renders",           url: "/ai-renders",        icon: Wand2,         feature: "ai_renders" },
+  { title: "Asset Ingestion",      url: "/asset-ingestion",   icon: Camera,        feature: "asset_ingestion" },
+  { title: "Catalogues",           url: "/catalogue",         icon: BookOpen,      feature: "catalogues" },
+  { title: "Specifications",       url: "/specifications",    icon: FileText,      feature: "specifications" },
+  { title: "Accessories Checklist",url: "/accessories-checklist", icon: PackageCheck, feature: "accessories_checklist" },
+  { title: "Meeting Minutes",      url: "/meeting-minutes",   icon: Calendar,      feature: "meeting_minutes" },
+  { title: "Progress Reports",     url: "/progress-reports",  icon: ClipboardList, feature: "progress_reports" },
 ];
 
-// Reduced nav for project managers — only what pertains to their role
-const projectManagerMainItems: NavigationItem[] = [
-  { title: "Dashboard", url: "/", icon: Home },
-  { title: "Project scheduling", url: "/gantt-chart", icon: GanttChart },
-  { title: "Working Drawings", url: "/working-drawings", icon: PenTool },
-  { title: "SOPs", url: "/sops", icon: BookOpen },
-  { title: "Progress Reports", url: "/progress-reports", icon: ClipboardList },
-];
+/** Project Brief — separate group, feature-gated */
+const projectBriefItem: NavigationItem = {
+  title: "Briefs & Proposals",
+  url: "/project-brief",
+  icon: FileText,
+  feature: "project_brief",
+};
 
+/** Settings — admin/designer only, no feature key */
 const settingsItems: NavigationItem[] = [
   { title: "Settings", url: "/settings", icon: Settings },
 ];
 
+/** Account, User Guide — always visible, no feature key */
 const accountItems: NavigationItem[] = [
-  { title: "Account", url: "/account", icon: User },
+  { title: "Account",    url: "/account",    icon: User },
   { title: "User Guide", url: "/user-guide", icon: HelpCircle },
-];
-
-const projectManagerItems: NavigationItem[] = [
-  { title: "Works Orders", url: "/works-orders", icon: FileSignature },
-  { title: "Meeting Minutes", url: "/meeting-minutes", icon: Calendar },
 ];
 
 interface OrgSummary {
@@ -102,11 +107,14 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
   const orgId = (user as any)?.orgId as string | undefined;
   const userId = (user as any)?.id as string | undefined;
 
+  // Feature access — uses preview role for graceful degradation during PM preview
+  const { canAccess } = useProjectFeatureAccess(previewRole);
+
   // Poll unread message count every 60 seconds (server computes from DB read receipts)
   const { data: unreadData, refetch: refetchUnread } = useQuery<{ total: number; byProject: { projectId: string; projectName: string; count: number }[] }>({
     queryKey: ["/api/messages/unread"],
     queryFn: () => fetch("/api/messages/unread", { credentials: "include" }).then(r => r.json()),
-    enabled: !!userId,
+    enabled: !!userId && canAccess("chat"),
     refetchInterval: 60_000,
     staleTime: 0,
   });
@@ -147,17 +155,14 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
   useEffect(() => {
     setLogoError(false);
   }, [org?.logoUrl]);
-  const isAdminOrDesigner = role === 'admin' || role === 'designer';
-  const isProjectManager = role === 'project_manager';
 
-  // Choose which main items to show based on role
-  const visibleMainItems = isProjectManager ? projectManagerMainItems : mainItems;
+  const isAdminOrDesigner = role === 'admin' || role === 'designer';
 
   // Poll for client_paid payment requests — same cadence as PaymentAlertsPanel
   const { data: paymentAlerts = [] } = useQuery<unknown[]>({
     queryKey: ["/api/dashboard/payment-alerts"],
     refetchInterval: 60_000,
-    enabled: isAdminOrDesigner,
+    enabled: isAdminOrDesigner && canAccess("accounts"),
   });
 
   const pendingPaymentCount = paymentAlerts.length;
@@ -168,6 +173,10 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
       setOpenMobile(false);
     }
   };
+
+  const navBadgeCounts: Record<string, number> = {};
+  if (isAdminOrDesigner && pendingPaymentCount > 0) navBadgeCounts["/accounts"] = pendingPaymentCount;
+  if (unreadChatCount > 0) navBadgeCounts["/chat"] = unreadChatCount;
 
   const renderMenuItems = (items: NavigationItem[], badgeCounts: Record<string, number> = {}) =>
     items.map((item) => {
@@ -196,9 +205,15 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
       );
     });
 
-  const navBadgeCounts: Record<string, number> = {};
-  if (isAdminOrDesigner && pendingPaymentCount > 0) navBadgeCounts["/accounts"] = pendingPaymentCount;
-  if (unreadChatCount > 0) navBadgeCounts["/chat"] = unreadChatCount;
+  /**
+   * Filter a list of navigation items by the user's allowedFeatures.
+   * Items without a feature key are always shown.
+   */
+  const filterByFeature = (items: NavigationItem[]) =>
+    items.filter(item => !item.feature || canAccess(item.feature));
+
+  const visibleMainItems = filterByFeature(mainItems);
+  const showProjectBrief = canAccess(projectBriefItem.feature!);
 
   const orgLogo = org?.logoUrl && !logoError ? (
     <img
@@ -264,7 +279,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
         )}
       </SidebarHeader>
       <SidebarContent className="pb-4">
-        {isAdminOrDesigner && (
+        {showProjectBrief && (
           <SidebarGroup>
             <SidebarGroupLabel className="flex items-center gap-1.5">
               <ClipboardList className="h-3.5 w-3.5" />
@@ -294,6 +309,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
           </SidebarGroupContent>
         </SidebarGroup>
 
+        {/* Administration — admin/designer only, not feature-gated */}
         {isAdminOrDesigner && (
           <SidebarGroup>
             <SidebarGroupLabel>Administration</SidebarGroupLabel>
@@ -315,18 +331,6 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
             </SidebarGroupContent>
           </SidebarGroup>
         )}
-
-        {isProjectManager && (
-          <SidebarGroup>
-            <SidebarGroupLabel>Project Management</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {renderMenuItems(projectManagerItems)}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        )}
-
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>

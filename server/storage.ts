@@ -8,6 +8,7 @@ import {
   type InsertUserRole,
   type UserProjectAssignment,
   type InsertUserProjectAssignment,
+  type UserProjectFeaturePermission,
   type DesignerAllowlist,
   type InsertDesignerAllowlist,
   type Organisation,
@@ -80,6 +81,7 @@ import {
   users,
   userRoles,
   userProjectAssignments,
+  userProjectFeaturePermissions,
   designerAllowlist,
   vendorCategories,
   vendors,
@@ -169,6 +171,7 @@ export interface IStorage {
   getUserRoleForOrg(userId: string, orgId: string): Promise<UserRole | undefined>;
   createUserRole(userRole: InsertUserRole): Promise<UserRole>;
   updateUserRole(userId: string, role: string): Promise<UserRole | undefined>;
+  updateUserRoleForOrg(userId: string, orgId: string, role: string): Promise<UserRole | undefined>;
   setUserRoleLinkedVendor(userId: string, linkedVendorId: string | null): Promise<void>;
   
   // User Project Assignments - for project managers
@@ -177,6 +180,13 @@ export interface IStorage {
   assignUserToProject(assignment: InsertUserProjectAssignment): Promise<UserProjectAssignment>;
   removeUserFromProject(userId: string, projectId: string): Promise<boolean>;
   getUsersAssignedToProject(projectId: string): Promise<UserProjectAssignment[]>;
+
+  // User Project Feature Permissions
+  getProjectFeaturePermission(userId: string, projectId: string): Promise<UserProjectFeaturePermission | undefined>;
+  setProjectFeaturePermission(userId: string, projectId: string, orgId: string, features: string[]): Promise<UserProjectFeaturePermission>;
+  deleteProjectFeaturePermission(userId: string, projectId: string): Promise<boolean>;
+  getFeaturePermissionsForProject(projectId: string, orgId: string): Promise<UserProjectFeaturePermission[]>;
+  getFeaturePermissionsForUser(userId: string, orgId: string): Promise<UserProjectFeaturePermission[]>;
   
   // Organisations
   createOrganisation(org: InsertOrganisation): Promise<Organisation>;
@@ -678,8 +688,9 @@ export class MemStorage implements IStorage {
   }
 
   async getUserRoleForOrg(userId: string, orgId: string): Promise<UserRole | undefined> {
-    const orgSpecific = Array.from(this.userRoles.values()).find(r => r.userId === userId && r.orgId === orgId && r.isActive);
-    return orgSpecific ?? this.getUserRole(userId);
+    return Array.from(this.userRoles.values()).find(
+      role => role.userId === userId && role.orgId === orgId && role.isActive
+    );
   }
 
   async createUserRole(userRole: InsertUserRole): Promise<UserRole> {
@@ -707,6 +718,16 @@ export class MemStorage implements IStorage {
       return existingRole;
     }
     return undefined;
+  }
+
+  async updateUserRoleForOrg(userId: string, orgId: string, newRole: string): Promise<UserRole | undefined> {
+    const existingRole = Array.from(this.userRoles.values()).find(
+      role => role.userId === userId && role.orgId === orgId && role.isActive
+    );
+    if (!existingRole) return undefined;
+    existingRole.role = newRole;
+    this.userRoles.set(existingRole.id, existingRole);
+    return existingRole;
   }
 
   async setUserRoleLinkedVendor(userId: string, linkedVendorId: string | null): Promise<void> {
@@ -748,6 +769,23 @@ export class MemStorage implements IStorage {
 
   async getUsersAssignedToProject(projectId: string): Promise<UserProjectAssignment[]> {
     // Stub implementation for MemStorage
+    return [];
+  }
+
+  // Feature permissions stubs (MemStorage)
+  async getProjectFeaturePermission(userId: string, projectId: string): Promise<UserProjectFeaturePermission | undefined> {
+    return undefined;
+  }
+  async setProjectFeaturePermission(userId: string, projectId: string, orgId: string, features: string[]): Promise<UserProjectFeaturePermission> {
+    return { id: randomUUID(), userId, projectId, orgId, features, updatedAt: new Date() };
+  }
+  async deleteProjectFeaturePermission(userId: string, projectId: string): Promise<boolean> {
+    return true;
+  }
+  async getFeaturePermissionsForProject(projectId: string, orgId: string): Promise<UserProjectFeaturePermission[]> {
+    return [];
+  }
+  async getFeaturePermissionsForUser(userId: string, orgId: string): Promise<UserProjectFeaturePermission[]> {
     return [];
   }
 
@@ -1727,13 +1765,10 @@ export class DBStorage implements IStorage {
   }
 
   async getUserRoleForOrg(userId: string, orgId: string): Promise<UserRole | undefined> {
-    // Prefer a role row explicitly linked to this org
     const [orgSpecific] = await db.select().from(userRoles)
       .where(and(eq(userRoles.userId, userId), eq(userRoles.orgId, orgId), eq(userRoles.isActive, true)))
       .limit(1);
-    if (orgSpecific) return orgSpecific;
-    // Fall back to first active role (backwards compat when orgId wasn't stamped)
-    return this.getUserRole(userId);
+    return orgSpecific;
   }
 
   async createUserRole(userRole: InsertUserRole): Promise<UserRole> {
@@ -1745,6 +1780,18 @@ export class DBStorage implements IStorage {
     const result = await db.update(userRoles)
       .set({ role: newRole })
       .where(and(eq(userRoles.userId, userId), eq(userRoles.isActive, true)))
+      .returning();
+    return result[0];
+  }
+
+  async updateUserRoleForOrg(userId: string, orgId: string, newRole: string): Promise<UserRole | undefined> {
+    const result = await db.update(userRoles)
+      .set({ role: newRole })
+      .where(and(
+        eq(userRoles.userId, userId),
+        eq(userRoles.orgId, orgId),
+        eq(userRoles.isActive, true),
+      ))
       .returning();
     return result[0];
   }
@@ -1782,6 +1829,9 @@ export class DBStorage implements IStorage {
   }
 
   async removeUserFromProject(userId: string, projectId: string): Promise<boolean> {
+    // Also clean up feature permissions for this assignment
+    await db.delete(userProjectFeaturePermissions)
+      .where(and(eq(userProjectFeaturePermissions.userId, userId), eq(userProjectFeaturePermissions.projectId, projectId)));
     const result = await db.delete(userProjectAssignments)
       .where(and(eq(userProjectAssignments.userId, userId), eq(userProjectAssignments.projectId, projectId)));
     return result.rowCount !== null && result.rowCount > 0;
@@ -1789,6 +1839,53 @@ export class DBStorage implements IStorage {
 
   async getUsersAssignedToProject(projectId: string): Promise<UserProjectAssignment[]> {
     return await db.select().from(userProjectAssignments).where(eq(userProjectAssignments.projectId, projectId));
+  }
+
+  // User Project Feature Permissions
+  async getProjectFeaturePermission(userId: string, projectId: string): Promise<UserProjectFeaturePermission | undefined> {
+    const [row] = await db.select().from(userProjectFeaturePermissions)
+      .where(and(
+        eq(userProjectFeaturePermissions.userId, userId),
+        eq(userProjectFeaturePermissions.projectId, projectId),
+      ))
+      .limit(1);
+    return row;
+  }
+
+  async setProjectFeaturePermission(userId: string, projectId: string, orgId: string, features: string[]): Promise<UserProjectFeaturePermission> {
+    const [row] = await db.insert(userProjectFeaturePermissions)
+      .values({ userId, projectId, orgId, features, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: [userProjectFeaturePermissions.userId, userProjectFeaturePermissions.projectId],
+        set: { features, updatedAt: new Date(), orgId },
+      })
+      .returning();
+    return row;
+  }
+
+  async deleteProjectFeaturePermission(userId: string, projectId: string): Promise<boolean> {
+    const result = await db.delete(userProjectFeaturePermissions)
+      .where(and(
+        eq(userProjectFeaturePermissions.userId, userId),
+        eq(userProjectFeaturePermissions.projectId, projectId),
+      ));
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+
+  async getFeaturePermissionsForProject(projectId: string, orgId: string): Promise<UserProjectFeaturePermission[]> {
+    return await db.select().from(userProjectFeaturePermissions)
+      .where(and(
+        eq(userProjectFeaturePermissions.projectId, projectId),
+        eq(userProjectFeaturePermissions.orgId, orgId),
+      ));
+  }
+
+  async getFeaturePermissionsForUser(userId: string, orgId: string): Promise<UserProjectFeaturePermission[]> {
+    return await db.select().from(userProjectFeaturePermissions)
+      .where(and(
+        eq(userProjectFeaturePermissions.userId, userId),
+        eq(userProjectFeaturePermissions.orgId, orgId),
+      ));
   }
 
   // User Project Access - simplified implementation using existing project access control

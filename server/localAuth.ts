@@ -409,14 +409,22 @@ export const requireAuth: RequestHandler = (req, res, next) => {
   next();
 };
 
+async function getActiveWorkspaceRole(req: any) {
+  const userId = req.user.id as string;
+  const orgId = req.user.orgId ?? null;
+  req.orgId = orgId;
+  return orgId
+    ? storage.getUserRoleForOrg(userId, orgId)
+    : storage.getUserRole(userId);
+}
+
 // Require admin or designer role
 export const requireAdmin: RequestHandler = async (req, res, next) => {
   if (!req.isAuthenticated() || !req.user) {
     return res.status(401).json({ error: "Authentication required" });
   }
   try {
-    const userId = (req.user as any).id;
-    const userRole = await storage.getUserRole(userId);
+    const userRole = await getActiveWorkspaceRole(req);
     const role = userRole?.role?.toLowerCase();
     if (!userRole || (role !== "designer" && role !== "admin")) {
       return res.status(403).json({ error: "Admin or designer access required" });
@@ -433,8 +441,7 @@ export const requireAdminOnly: RequestHandler = async (req, res, next) => {
     return res.status(401).json({ error: "Authentication required" });
   }
   try {
-    const userId = (req.user as any).id;
-    const userRole = await storage.getUserRole(userId);
+    const userRole = await getActiveWorkspaceRole(req);
     const role = userRole?.role?.toLowerCase();
     if (!userRole || role !== "admin") {
       return res.status(403).json({ error: "Admin access required" });
@@ -451,8 +458,7 @@ export const requireProjectManagerOrAdmin: RequestHandler = async (req, res, nex
     return res.status(401).json({ error: "Authentication required" });
   }
   try {
-    const userId = (req.user as any).id;
-    const userRole = await storage.getUserRole(userId);
+    const userRole = await getActiveWorkspaceRole(req);
     const role = userRole?.role?.toLowerCase();
     if (!userRole || (role !== "designer" && role !== "admin" && role !== "project_manager")) {
       return res.status(403).json({ error: "Admin, designer, or project manager access required" });
