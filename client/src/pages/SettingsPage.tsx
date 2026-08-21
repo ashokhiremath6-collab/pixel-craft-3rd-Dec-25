@@ -998,7 +998,7 @@ export default function SettingsPage() {
             Team Members
           </CardTitle>
           <CardDescription>
-            Assign roles to control access levels. Admins have full access, designers can upload and manage content, clients have read-only access.
+            Accepted workspace members appear here. People who have not accepted yet remain under Pending invitations above.
           </CardDescription>
         </CardHeader>
         <CardContent>

@@ -2517,6 +2517,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const assignments = await storage.getUsersAssignedToProject(projectId);
       const featurePerms = await storage.getFeaturePermissionsForProject(projectId, orgId);
+      const pendingAssignments = await storage.getPendingProjectInviteAssignmentsForProject(projectId, orgId);
+      const orgInvitations = await storage.getInvitationsByOrg(orgId);
       const featureMap = new Map(featurePerms.map(fp => [fp.userId, fp.features]));
 
       const members = await Promise.all(assignments.map(async (a) => {
@@ -2541,7 +2543,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
           featuresExplicit: featureMap.has(a.userId),
         };
       }));
-      res.json(members);
+      const now = new Date();
+      const pendingMembers = pendingAssignments.flatMap((assignment) => {
+        const invitation = orgInvitations.find((invite) =>
+          invite.id === assignment.invitationId &&
+          !invite.acceptedAt &&
+          invite.expiresAt > now
+        );
+        if (!invitation) return [];
+        return [{
+          userId: null,
+          invitationId: invitation.id,
+          email: invitation.email,
+          name: invitation.email,
+          role: invitation.role,
+          assignedAt: assignment.createdAt,
+          features: assignment.features,
+          featuresExplicit: true,
+          pendingInvitation: true,
+        }];
+      });
+      res.json([...members, ...pendingMembers]);
     } catch (error) {
       console.error('Get project members error:', error);
       res.status(500).json({ error: "Failed to fetch project members" });

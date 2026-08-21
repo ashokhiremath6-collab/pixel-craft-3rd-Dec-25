@@ -57,11 +57,13 @@ interface QuotationsResponse {
 }
 
 interface ProjectMember {
-  userId: string;
+  userId: string | null;
+  invitationId?: string;
   email: string;
   name: string;
   role: string;
   features?: ProjectFeatureKey[];
+  pendingInvitation?: boolean;
 }
 
 const ROLE_OPTIONS = [
@@ -138,6 +140,7 @@ export default function ProjectsPage() {
       queryClient.invalidateQueries({ queryKey: ['/api/projects', editingProject?.id, 'members'] });
       // Invalidate feature access so the affected user's access is up to date
       queryClient.invalidateQueries({ queryKey: ['/api/project-feature-access/me'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/invitations'] });
       setMemberRows([{ email: "", role: "designer" }]);
       toast(data?.pendingInvitation
         ? {
@@ -260,6 +263,9 @@ export default function ProjectsPage() {
     ...project,
     vendorCount: quotationsData?.quotations[project.id]?.length || 0
   }));
+
+  const activeProjectMembers = members.filter(member => !member.pendingInvitation);
+  const pendingProjectMembers = members.filter(member => member.pendingInvitation);
 
   const handleAddProject = () => {
     if (projectsAtLimit) { setShowUpgradeDialog(true); return; }
@@ -407,15 +413,15 @@ export default function ProjectsPage() {
                       {/* Current members — shown first */}
                       <div className="space-y-1">
                         <p className="text-xs font-medium text-muted-foreground">
-                          Team members ({members.length})
+                          Team members ({activeProjectMembers.length})
                         </p>
                         <p className="text-xs text-muted-foreground">
                           Assigned members see only their projects. Unassigned designers see all projects.
                         </p>
-                        {members.length > 0 && (
+                        {activeProjectMembers.length > 0 && (
                           <div className="space-y-1 pt-1">
-                            {members.map(m => (
-                              <div key={m.userId} className="flex items-center justify-between gap-2 py-1 px-2 rounded-md bg-muted/40">
+                            {activeProjectMembers.map(m => (
+                              <div key={m.userId!} className="flex items-center justify-between gap-2 py-1 px-2 rounded-md bg-muted/40">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span className="text-sm truncate">{m.name || m.email}</span>
                                   <Badge variant={roleBadgeVariant(m.role)} className="text-xs shrink-0">
@@ -435,7 +441,7 @@ export default function ProjectsPage() {
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end" className="w-44">
                                     <DropdownMenuItem
-                                      onSelect={() => {
+                                       onSelect={() => {
                                         setEditFeaturesForMember(m);
                                         setEditFeaturesDialogOpen(true);
                                       }}
@@ -455,6 +461,32 @@ export default function ProjectsPage() {
                                 </DropdownMenu>
                               </div>
                             ))}
+                          </div>
+                        )}
+                        {pendingProjectMembers.length > 0 && (
+                          <div className="space-y-1 pt-2">
+                            <p className="text-xs font-medium text-muted-foreground">
+                              Pending invitations ({pendingProjectMembers.length})
+                            </p>
+                            {pendingProjectMembers.map(member => (
+                              <div
+                                key={member.invitationId}
+                                className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-md border border-dashed bg-muted/20"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-sm truncate">{member.email}</span>
+                                  <Badge variant={roleBadgeVariant(member.role)} className="text-xs shrink-0">
+                                    {roleLabel(member.role)}
+                                  </Badge>
+                                </div>
+                                <Badge variant="outline" className="text-xs shrink-0">
+                                  Pending acceptance
+                                </Badge>
+                              </div>
+                            ))}
+                            <p className="text-xs text-muted-foreground">
+                              Saved access activates automatically when the invitation is accepted.
+                            </p>
                           </div>
                         )}
                       </div>

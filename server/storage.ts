@@ -217,6 +217,7 @@ export interface IStorage {
     assignedBy: string;
   }): Promise<PendingProjectInviteAssignment>;
   getPendingProjectInviteAssignments(invitationId: string): Promise<PendingProjectInviteAssignment[]>;
+  getPendingProjectInviteAssignmentsForProject(projectId: string, orgId: string): Promise<PendingProjectInviteAssignment[]>;
   deletePendingProjectInviteAssignments(invitationId: string): Promise<void>;
 
   // Atomic org + admin registration (single transaction)
@@ -1664,6 +1665,7 @@ export class MemStorage implements IStorage {
     };
   }
   async getPendingProjectInviteAssignments(_invitationId: string): Promise<PendingProjectInviteAssignment[]> { return []; }
+  async getPendingProjectInviteAssignmentsForProject(_projectId: string, _orgId: string): Promise<PendingProjectInviteAssignment[]> { return []; }
   async deletePendingProjectInviteAssignments(_invitationId: string): Promise<void> {}
   async registerOrgWithAdmin(_params: {
     orgName: string; slug: string; userId: string; email: string;
@@ -4161,6 +4163,14 @@ export class DBStorage implements IStorage {
   async getPendingProjectInviteAssignments(invitationId: string): Promise<PendingProjectInviteAssignment[]> {
     return await db.select().from(pendingProjectInviteAssignments)
       .where(eq(pendingProjectInviteAssignments.invitationId, invitationId));
+  }
+
+  async getPendingProjectInviteAssignmentsForProject(projectId: string, orgId: string): Promise<PendingProjectInviteAssignment[]> {
+    return await db.select().from(pendingProjectInviteAssignments)
+      .where(and(
+        eq(pendingProjectInviteAssignments.projectId, projectId),
+        eq(pendingProjectInviteAssignments.orgId, orgId),
+      ));
   }
 
   async deletePendingProjectInviteAssignments(invitationId: string): Promise<void> {
