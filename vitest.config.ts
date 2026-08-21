@@ -2,7 +2,13 @@ import { defineConfig } from "vitest/config";
 import path from "path";
 
 export default defineConfig({
+  oxc: {
+    jsx: {
+      runtime: "automatic",
+    },
+  },
   test: {
+    include: ["test/**/*.test.{ts,tsx}"],
     environment: "node",
     globals: false,
     testTimeout: 30000,

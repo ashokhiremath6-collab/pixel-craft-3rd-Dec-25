@@ -75,7 +75,7 @@ const TRIAL_WARNING_DAYS = 3;
 
 const ELEVATED_ROLES = ['admin', 'designer', 'project_manager'];
 
-function Router({ previewRole, readOnlyPreview = false }: { previewRole?: string; readOnlyPreview?: boolean }) {
+export function Router({ previewRole, readOnlyPreview = false }: { previewRole?: string; readOnlyPreview?: boolean }) {
   return (
     <Switch>
       {/* Project feature routes — wrapped with FeatureAccessGate */}
@@ -209,7 +209,7 @@ function getPreviewMemberName(member: PreviewMember): string {
   return [member.firstName, member.lastName].filter(Boolean).join(" ") || member.email || "Team member";
 }
 
-function AuthenticatedApp({
+export function AuthenticatedApp({
   onPreviewClientPortal,
   onExitMemberPreview,
 }: {
