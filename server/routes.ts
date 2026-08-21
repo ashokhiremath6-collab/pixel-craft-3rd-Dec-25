@@ -11257,7 +11257,6 @@ If you cannot find any total amount at all, respond with:
     summary: z.string().trim().min(1, "Progress summary is required").max(10000),
     challenges: z.string().trim().max(10000).optional().default(""),
     nextSteps: z.string().trim().max(10000).optional().default(""),
-    shareWithClient: z.union([z.literal("true"), z.literal("false"), z.boolean()]).transform(v => v === true || v === "true"),
   });
 
   async function getProgressReportAccess(req: any) {
@@ -11454,7 +11453,7 @@ If you cannot find any total amount at all, respond with:
           summary: parsed.data.summary,
           challenges: parsed.data.challenges || null,
           nextSteps: parsed.data.nextSteps || null,
-          shareWithClient: parsed.data.shareWithClient,
+          shareWithClient: true,
           createdBy: access.userId,
         }).returning();
 
@@ -11513,7 +11512,7 @@ If you cannot find any total amount at all, respond with:
         summary: parsed.data.summary,
         challenges: parsed.data.challenges || null,
         nextSteps: parsed.data.nextSteps || null,
-        shareWithClient: parsed.data.shareWithClient,
+        shareWithClient: true,
         updatedAt: new Date(),
       };
 
@@ -11675,10 +11674,6 @@ If you cannot find any total amount at all, respond with:
         )).limit(1);
       if (!row || !access.projectIds.includes(row.report.projectId)) {
         return res.status(404).json({ error: "Attachment not found" });
-      }
-      const isInternalStaff = ["admin", "designer", "project_manager"].includes(access.role);
-      if (!isInternalStaff && !row.report.shareWithClient) {
-        return res.status(403).json({ error: "This report has not been shared with the client" });
       }
       const objectStorageService = new ObjectStorageService();
       const objectFile = await objectStorageService.getObjectEntityFile(row.attachment.filePath);
@@ -12933,7 +12928,6 @@ Return your response in the following JSON format only (no markdown, no code blo
         db.select().from(progressReports).where(and(
           eq(progressReports.projectId, projectId),
           eq(progressReports.orgId, project.orgId!),
-          eq(progressReports.shareWithClient, true),
           eq(progressReports.deletionPending, false),
         )).orderBy(desc(progressReports.reportDate), desc(progressReports.createdAt)),
       ]);

@@ -10,7 +10,6 @@ import {
   MoreVertical,
   Pencil,
   Plus,
-  Share2,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -23,7 +22,6 @@ import { FileViewerModal } from "@/components/FileViewerModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -67,7 +65,6 @@ interface ProgressReport {
   summary: string;
   challenges: string | null;
   nextSteps: string | null;
-  shareWithClient: boolean;
   authorName: string;
   createdAt: string;
   attachments: ReportAttachment[];
@@ -81,7 +78,6 @@ const emptyForm = () => ({
   summary: "",
   challenges: "",
   nextSteps: "",
-  shareWithClient: false,
 });
 
 const statusLabels: Record<ProgressReport["overallStatus"], string> = {
@@ -158,7 +154,6 @@ export default function ProgressReportsPage() {
       summary: report.summary,
       challenges: report.challenges || "",
       nextSteps: report.nextSteps || "",
-      shareWithClient: report.shareWithClient,
     });
     setFiles([]);
     setDialogOpen(true);
@@ -291,9 +286,6 @@ export default function ProgressReportsPage() {
                       <Badge variant="outline" className={statusClasses[report.overallStatus]}>
                         {statusLabels[report.overallStatus]}
                       </Badge>
-                      {report.shareWithClient && (
-                        <Badge variant="secondary"><Share2 className="h-3 w-3 mr-1" /> Shared with client</Badge>
-                      )}
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">{projectMap.get(report.projectId) || "Project"}</span>
@@ -378,7 +370,7 @@ export default function ProgressReportsPage() {
           <DialogHeader>
             <DialogTitle>{editing ? "Edit progress report" : "New progress report"}</DialogTitle>
             <DialogDescription>
-              Add a dated update for the project team. Turn on client sharing only when the report is ready.
+              Add a dated update for the project team and client.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
@@ -453,16 +445,6 @@ export default function ProgressReportsPage() {
                     {files.length} file{files.length === 1 ? "" : "s"} selected
                   </p>
                 )}
-              </div>
-            </div>
-            <div className="flex items-start gap-3 rounded-lg border p-3">
-              <Checkbox id="share-client" checked={form.shareWithClient}
-                onCheckedChange={checked => setForm(current => ({ ...current, shareWithClient: checked === true }))} />
-              <div>
-                <Label htmlFor="share-client" className="cursor-pointer">Share this report with the client</Label>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  The report and its attachments will appear in the client portal. Leave this off for internal drafts.
-                </p>
               </div>
             </div>
           </div>

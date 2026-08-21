@@ -869,7 +869,7 @@ export const progressReports = pgTable("progress_reports", {
   summary: text("summary").notNull(),
   challenges: text("challenges"),
   nextSteps: text("next_steps"),
-  shareWithClient: boolean("share_with_client").notNull().default(false),
+  shareWithClient: boolean("share_with_client").notNull().default(true),
   deletionPending: boolean("deletion_pending").notNull().default(false),
   createdBy: varchar("created_by").notNull().references(() => users.id),
   createdAt: timestamp("created_at").notNull().default(sql`now()`),

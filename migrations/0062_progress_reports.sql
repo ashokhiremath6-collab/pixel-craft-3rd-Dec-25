@@ -8,7 +8,7 @@ CREATE TABLE "progress_reports" (
   "summary" text NOT NULL,
   "challenges" text,
   "next_steps" text,
-  "share_with_client" boolean NOT NULL DEFAULT false,
+  "share_with_client" boolean NOT NULL DEFAULT true,
   "deletion_pending" boolean NOT NULL DEFAULT false,
   "created_by" varchar NOT NULL REFERENCES "users"("id"),
   "created_at" timestamp NOT NULL DEFAULT now(),

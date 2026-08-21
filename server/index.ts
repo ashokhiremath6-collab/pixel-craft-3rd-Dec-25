@@ -539,7 +539,7 @@ app.use((req, res, next) => {
         summary TEXT NOT NULL,
         challenges TEXT,
         next_steps TEXT,
-        share_with_client BOOLEAN NOT NULL DEFAULT FALSE,
+        share_with_client BOOLEAN NOT NULL DEFAULT TRUE,
         deletion_pending BOOLEAN NOT NULL DEFAULT FALSE,
         created_by VARCHAR NOT NULL REFERENCES users(id),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -567,6 +567,14 @@ app.use((req, res, next) => {
     await db.execute(sql`CREATE INDEX IF NOT EXISTS progress_report_attachments_org_idx ON progress_report_attachments(org_id)`);
   } catch (err) {
     console.error("Failed to create progress report tables:", err);
+  }
+
+  // Progress reports are client-facing by definition. Keep legacy rows aligned
+  // even if they were created while sharing was optional.
+  try {
+    await db.execute(sql`UPDATE progress_reports SET share_with_client = TRUE WHERE share_with_client = FALSE`);
+  } catch (err) {
+    console.warn("Progress report client-sharing backfill skipped:", err);
   }
 
   // Create project_chat_reads table — tracks who has opened Chat for each project.
