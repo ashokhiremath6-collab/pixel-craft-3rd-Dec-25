@@ -1109,8 +1109,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const orgs = await storage.getOrgsForUser(userId);
       const target = orgs.find(o => o.id === orgId);
       if (!target) return res.status(403).json({ error: "You are not a member of that organisation." });
+      const targetRole = await storage.getUserRoleForOrg(userId, orgId);
+      if (!targetRole) {
+        return res.status(403).json({ error: "You do not have an active role in that organisation." });
+      }
       (req.session as Record<string, unknown>).activeOrgId = orgId;
-      res.json({ success: true, orgId });
+      (req.user as any).orgId = orgId;
+      req.session.save((saveError) => {
+        if (saveError) {
+          console.error("Switch org session save error:", saveError);
+          return res.status(500).json({ error: "Failed to save the selected organisation." });
+        }
+        res.json({ success: true, orgId, role: targetRole.role });
+      });
     } catch (err) {
       console.error("Switch org error:", err);
       res.status(500).json({ error: "Failed to switch organisation" });

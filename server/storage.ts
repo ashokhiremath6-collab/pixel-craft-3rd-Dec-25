@@ -600,7 +600,10 @@ export class MemStorage implements IStorage {
     for (const user of this.users.values()) {
       const role = Array.from(this.userRoles.values()).find(candidate =>
         candidate.userId === user.id &&
-        candidate.orgId === orgId &&
+        (
+          candidate.orgId === orgId ||
+          (candidate.orgId == null && (user as any).orgId === orgId)
+        ) &&
         candidate.isActive &&
         candidate.role !== "vendor"
       );
@@ -725,8 +728,15 @@ export class MemStorage implements IStorage {
   }
 
   async getUserRoleForOrg(userId: string, orgId: string): Promise<UserRole | undefined> {
-    return Array.from(this.userRoles.values()).find(
+    const orgSpecific = Array.from(this.userRoles.values()).find(
       role => role.userId === userId && role.orgId === orgId && role.isActive
+    );
+    if (orgSpecific) return orgSpecific;
+
+    const user = this.users.get(userId);
+    if ((user as any)?.orgId !== orgId) return undefined;
+    return Array.from(this.userRoles.values()).find(
+      role => role.userId === userId && role.orgId == null && role.isActive
     );
   }
 
@@ -1752,7 +1762,10 @@ export class DBStorage implements IStorage {
       .from(users)
       .innerJoin(userRoles, eq(userRoles.userId, users.id))
       .where(and(
-        eq(userRoles.orgId, orgId),
+        or(
+          eq(userRoles.orgId, orgId),
+          and(isNull(userRoles.orgId), eq(users.orgId, orgId)),
+        ),
         eq(userRoles.isActive, true),
         ne(userRoles.role, "vendor"),
       ));
@@ -1868,7 +1881,23 @@ export class DBStorage implements IStorage {
     const [orgSpecific] = await db.select().from(userRoles)
       .where(and(eq(userRoles.userId, userId), eq(userRoles.orgId, orgId), eq(userRoles.isActive, true)))
       .limit(1);
-    return orgSpecific;
+    if (orgSpecific) return orgSpecific;
+
+    // Legacy workspaces stored a user's role without an org_id. That role may
+    // only be inherited by the user's own home workspace; it must never grant
+    // access to another workspace selected through a multi-org membership.
+    const [legacyHomeRole] = await db
+      .select({ role: userRoles })
+      .from(userRoles)
+      .innerJoin(users, eq(users.id, userRoles.userId))
+      .where(and(
+        eq(userRoles.userId, userId),
+        isNull(userRoles.orgId),
+        eq(userRoles.isActive, true),
+        eq(users.orgId, orgId),
+      ))
+      .limit(1);
+    return legacyHomeRole?.role;
   }
 
   async createUserRole(userRole: InsertUserRole): Promise<UserRole> {
