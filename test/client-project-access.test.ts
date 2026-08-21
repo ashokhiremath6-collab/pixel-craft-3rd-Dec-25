@@ -651,6 +651,21 @@ describe("Client portal project authorization", () => {
     expect(paymentsRes.body).toEqual([]);
   });
 
+  it("unlocks the normal client portal for an existing project with no in-app proposal", async () => {
+    await db.insert(projectClients).values({
+      projectId: projectA1Id,
+      clientEmail: clientAEmail,
+      orgId: orgAId,
+    });
+
+    const agent = await loginAsClientA();
+    const res = await agent.get(`/api/client-portal/${projectA1Id}/brief-and-proposal`);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.proposal).toBeNull();
+    expect(res.body.isUnlocked).toBe(true);
+  });
+
   it("does not treat a mapped Vendor account as a Client", async () => {
     await db.insert(projectClients).values({
       projectId: projectA1Id,

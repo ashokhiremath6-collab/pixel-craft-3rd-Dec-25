@@ -14598,7 +14598,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         .orderBy(desc(proposals.createdAt))
         .limit(1);
 
-      // For unlock: check whether ANY accepted proposal exists (same broad scope)
+      // For unlock: check whether ANY accepted proposal exists (same broad scope).
+      // Existing/legacy projects may have completed the proposal stage outside this
+      // app and therefore have no proposal record at all. Those projects should get
+      // the normal client portal; only a sent proposal awaiting acceptance stays locked.
       const [acceptedProposal] = await reqDb.select({ id: proposals.id }).from(proposals)
         .where(and(
           or(...proposalFilters),
@@ -14610,7 +14613,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       res.json({
         brief: brief || null,
         proposal: displayProposal || null,
-        isUnlocked: !!acceptedProposal,
+        isUnlocked: !!acceptedProposal || !displayProposal,
       });
     } catch (err) {
       console.error("GET brief-and-proposal error:", err);

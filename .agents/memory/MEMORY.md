@@ -21,3 +21,4 @@
 - [Legacy home-workspace roles](legacy-home-workspace-roles.md) — null-org roles may apply only to the user's home workspace; explicit workspace roles always win.
 - [Vitest DOM coverage configuration](vitest-oxc-jsx.md) — this Vitest/Vite setup needs OXC automatic JSX and first-party test globs for browser-style tests.
 - [Client access authority](client-access-authority.md) — project_clients is the only Client portal authorization source; project contact emails must never grant or restore access.
+- [Legacy client portal unlock](legacy-client-portal-unlock.md) — projects without an in-app proposal are treated as past proposal stage and receive the normal Client portal.
