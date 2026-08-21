@@ -94,7 +94,13 @@ interface OrgSummary {
   logoUrl?: string | null;
 }
 
-export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
+export function AppSidebar({
+  previewRole,
+  readOnlyPreview = false,
+}: {
+  previewRole?: string;
+  readOnlyPreview?: boolean;
+} = {}) {
   const [location] = useLocation();
   const [, navigate] = useLocation();
   const { isMobile, setOpenMobile } = useSidebar();
@@ -107,8 +113,8 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
   const orgId = (user as any)?.orgId as string | undefined;
   const userId = (user as any)?.id as string | undefined;
 
-  // Feature access — preview requests are resolved by the server as the selected member.
-  const { canAccess } = useProjectFeatureAccess(previewRole);
+  // Member previews use the selected member's server-resolved feature response.
+  const { canAccess } = useProjectFeatureAccess();
 
   // Poll unread message count every 60 seconds (server computes from DB read receipts)
   const { data: unreadData, refetch: refetchUnread } = useQuery<{ total: number; byProject: { projectId: string; projectName: string; count: number }[] }>({
@@ -136,7 +142,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
 
   const { data: userOrgs = [] } = useQuery<OrgSummary[]>({
     queryKey: ["/api/user/orgs"],
-    enabled: !!(user as any)?.id,
+    enabled: !!(user as any)?.id && !readOnlyPreview,
   });
 
   const switchOrgMutation = useMutation({
@@ -149,7 +155,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
     },
   });
 
-  const multiOrg = userOrgs.length > 1;
+  const multiOrg = !readOnlyPreview && userOrgs.length > 1;
 
   // Reset error state whenever the logo URL changes (e.g. after upload)
   useEffect(() => {
@@ -162,7 +168,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
   const { data: paymentAlerts = [] } = useQuery<unknown[]>({
     queryKey: ["/api/dashboard/payment-alerts"],
     refetchInterval: 60_000,
-    enabled: isAdminOrDesigner && canAccess("accounts"),
+    enabled: !readOnlyPreview && isAdminOrDesigner && canAccess("accounts"),
   });
 
   const pendingPaymentCount = paymentAlerts.length;
@@ -310,7 +316,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
         </SidebarGroup>
 
         {/* Administration — admin/designer only, not feature-gated */}
-        {isAdminOrDesigner && (
+        {isAdminOrDesigner && !readOnlyPreview && (
           <SidebarGroup>
             <SidebarGroupLabel>Administration</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -335,7 +341,7 @@ export function AppSidebar({ previewRole }: { previewRole?: string } = {}) {
       <SidebarFooter>
         <SidebarMenu>
           {renderMenuItems(accountItems)}
-          {isAdminOrDesigner && renderMenuItems(settingsItems)}
+          {isAdminOrDesigner && !readOnlyPreview && renderMenuItems(settingsItems)}
           <SidebarMenuItem>
             <SidebarMenuButton
               onClick={() => setBugReportOpen(true)}

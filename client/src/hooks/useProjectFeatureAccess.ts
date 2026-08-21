@@ -21,14 +21,13 @@ interface FeatureAccessResponse {
  * If the API fails, access fails closed so the UI never implies broader access
  * than the saved server-side selections.
  *
- * `previewRole` indicates that the server is applying a selected team member's
- * exact read-only access context for the current admin session.
+ * During a member preview, the server exposes the selected member as the
+ * effective user, so this hook always consumes the authoritative API response.
  */
-export function useProjectFeatureAccess(previewRole?: string) {
+export function useProjectFeatureAccess() {
   const { user } = useAuth();
 
-  // Effective role: when previewing use the preview role, otherwise the real role.
-  const effectiveRole = previewRole || user?.role || "";
+  const effectiveRole = user?.role || "";
 
   // Admin always has full access — no network call needed.
   const isAdmin = effectiveRole === "admin";
@@ -39,9 +38,7 @@ export function useProjectFeatureAccess(previewRole?: string) {
     isError,
   } = useQuery<FeatureAccessResponse>({
     queryKey: ["/api/project-feature-access/me"],
-    // In access preview, the server resolves this endpoint as the selected
-    // team member, so the saved per-project selections remain authoritative.
-    enabled: !!user && (!isAdmin || !!previewRole),
+    enabled: !!user && !isAdmin,
     staleTime: 2 * 60 * 1000, // 2-minute cache
     retry: false,
   });

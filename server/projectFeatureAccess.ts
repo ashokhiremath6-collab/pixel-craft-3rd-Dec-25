@@ -38,8 +38,11 @@ export interface EffectiveFeatureContext {
 // ─── Core helper ─────────────────────────────────────────────────────────────
 
 /**
- * Build the effective feature context for the authenticated user.
+ * Build the effective feature context for the request's effective user.
  * Reads req.orgId (set by requireAuth) so workspace-switching is respected.
+ * During a team member preview, the preview middleware replaces req.user before
+ * this runs, so project assignments and explicit feature rows belong to the
+ * selected member rather than the signed-in admin.
  */
 export async function getEffectiveFeatureContext(req: Request): Promise<EffectiveFeatureContext> {
   const user = req.user as any;

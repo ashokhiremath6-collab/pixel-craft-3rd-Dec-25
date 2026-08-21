@@ -30,7 +30,19 @@ import bcrypt from "bcrypt";
 import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
-import { setupAuth, isAuthenticated, requireAuth, requireAdmin, requireAdminOnly, requireProjectManagerOrAdmin, requireSuperAdmin, isSuperAdminUser } from "./localAuth";
+import {
+  setupAuth,
+  isAuthenticated,
+  requireAuth,
+  requireAdmin,
+  requireAdminOnly,
+  requireProjectManagerOrAdmin,
+  requireSuperAdmin,
+  isSuperAdminUser,
+  applyMemberPreviewContext,
+  enforceMemberPreviewReadOnly,
+  isEligibleMemberPreviewRole,
+} from "./localAuth";
 import { ObjectStorageService, ObjectNotFoundError, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
@@ -80,6 +92,9 @@ declare module 'express-session' {
     userRole?: string;
     impersonatingUserId?: string; // set when a super-admin is impersonating another user
     originalUserId?: string;      // the real super-admin's user id during impersonation
+    memberPreviewUserId?: string;
+    memberPreviewOrgId?: string;
+    memberPreviewOriginalUserId?: string;
   }
 }
 
@@ -177,58 +192,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
-  // Exact-access preview: an admin may temporarily view GET responses through
-  // one Designer or Project Manager's saved role, project assignments, and
-  // feature selections. The authenticated admin identity remains intact for
-  // /api/auth/user and the preview control endpoints.
-  app.use(async (req, res, next) => {
-    const sessionState = req.session as Record<string, unknown>;
-    const previewUserId = sessionState.accessPreviewUserId as string | undefined;
-    if (
-      !previewUserId ||
-      !req.user ||
-      req.path === "/api/auth/user" ||
-      req.path.startsWith("/api/access-preview")
-    ) {
-      return next();
-    }
-
-    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-      return res.status(403).json({ error: "Access preview is read-only. Exit preview to make changes." });
-    }
-
-    try {
-      const adminUser = req.user as any;
-      const orgId = adminUser.orgId as string | null;
-      const adminRole = orgId
-        ? await storage.getUserRoleForOrg(adminUser.id, orgId)
-        : await storage.getUserRole(adminUser.id);
-      if (!orgId || adminRole?.role !== "admin" || adminRole.isActive === false) {
-        delete sessionState.accessPreviewUserId;
-        return next();
-      }
-
-      const targetRole = await storage.getUserRoleForOrg(previewUserId, orgId);
-      const targetUser = await storage.getUser(previewUserId);
-      if (
-        !targetUser ||
-        !targetRole ||
-        targetRole.isActive === false ||
-        !["designer", "project_manager"].includes(targetRole.role)
-      ) {
-        delete sessionState.accessPreviewUserId;
-        return res.status(409).json({ error: "The selected access preview is no longer available." });
-      }
-
-      (req as any).accessPreviewAdminId = adminUser.id;
-      req.user = { ...targetUser, orgId } as any;
-      (req as any).orgId = orgId;
-      return next();
-    } catch (error) {
-      console.error("Access preview middleware error:", error);
-      return res.status(500).json({ error: "Failed to apply access preview." });
-    }
-  });
+  // Team-member previews must become read-only before any API route can run.
+  // The effective request user is then replaced with the selected member so all
+  // existing project, workspace-role, and feature guards resolve naturally.
+  app.use(enforceMemberPreviewReadOnly);
+  app.use(applyMemberPreviewContext);
 
   // Impersonation read-only guard — when a super-admin is acting as another user
   // via session.impersonatingUserId, block all mutating HTTP methods except for
@@ -855,6 +823,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const effectiveUser = req.user as { id: string };
       const isImpersonating = !!req.session?.impersonatingUserId;
+      const isMemberPreview = !!req.session?.memberPreviewUserId;
 
       const user = await storage.getUser(effectiveUser.id);
       if (!user) {
@@ -864,7 +833,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Prefer the session workspace, then the home org. If that org has no active
       // membership but the user has an active role elsewhere, select their highest
       // authority workspace so multi-workspace admins never fall into Client Portal.
-      let effectiveOrgId = (req.session as Record<string, unknown>)?.activeOrgId as string | undefined ?? user.orgId ?? undefined;
+      const sessionWorkspaceId = isMemberPreview
+        ? req.session.memberPreviewOrgId
+        : (req.session as Record<string, unknown>)?.activeOrgId as string | undefined;
+      let effectiveOrgId = sessionWorkspaceId ?? user.orgId ?? undefined;
       let userRole = effectiveOrgId
         ? await storage.getUserRoleForOrg(user.id, effectiveOrgId)
         : await storage.getUserRole(user.id);
@@ -901,13 +873,109 @@ export async function registerRoutes(app: Express): Promise<Server> {
         onboardingCompletedAt: user.onboardingCompletedAt || null,
         // Use the same env-fallback logic as requireSuperAdmin so a user listed
         // in SUPER_ADMIN_EMAILS can reach /superadmin even before the DB flag is set.
-        isSuperAdmin: isSuperAdminUser(user),
+        isSuperAdmin: isMemberPreview ? false : isSuperAdminUser(user),
         _impersonating: isImpersonating,
         _originalUserId: isImpersonating ? req.session.originalUserId : undefined,
+        _memberPreview: isMemberPreview,
       });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ error: "Failed to fetch user" });
+    }
+  });
+
+  app.get("/api/member-preview/members", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = (req as any).orgId as string | null;
+      const adminUserId = (req.user as any).id as string;
+      if (!orgId) return res.json([]);
+
+      const workspaceUsers = await storage.getActiveWorkspaceUsers(orgId);
+      const members = await Promise.all(
+        workspaceUsers
+          .filter(user => user.id !== adminUserId)
+          .map(async user => {
+            const role = await storage.getUserRoleForOrg(user.id, orgId);
+            if (!isEligibleMemberPreviewRole(role?.role)) return null;
+            return {
+              id: user.id,
+              email: user.email,
+              firstName: user.firstName,
+              lastName: user.lastName,
+              role: role!.role,
+            };
+          })
+      );
+
+      res.json(members.filter(Boolean));
+    } catch (error) {
+      console.error("[member-preview] Failed to list members:", error);
+      res.status(500).json({ error: "Failed to load team members" });
+    }
+  });
+
+  app.post("/api/member-preview/start", requireAdminOnly, async (req, res) => {
+    try {
+      const parsed = parseBody(
+        z.object({ userId: z.string().min(1, "userId is required") }),
+        req.body
+      );
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+
+      if (req.session.impersonatingUserId) {
+        return res.status(409).json({ error: "Exit impersonation before starting a team member preview." });
+      }
+
+      const orgId = (req as any).orgId as string | null;
+      const adminUserId = (req.user as any).id as string;
+      if (!orgId) {
+        return res.status(400).json({ error: "An active workspace is required." });
+      }
+      if (parsed.data.userId === adminUserId) {
+        return res.status(400).json({ error: "Select another team member to preview." });
+      }
+
+      const [member, memberRole] = await Promise.all([
+        storage.getUser(parsed.data.userId),
+        storage.getUserRoleForOrg(parsed.data.userId, orgId),
+      ]);
+      if (!member || !isEligibleMemberPreviewRole(memberRole?.role)) {
+        return res.status(404).json({
+          error: "That accepted project team member is not active in this workspace.",
+        });
+      }
+
+      req.session.memberPreviewUserId = member.id;
+      req.session.memberPreviewOrgId = orgId;
+      req.session.memberPreviewOriginalUserId = adminUserId;
+      await new Promise<void>((resolve, reject) => {
+        req.session.save(error => error ? reject(error) : resolve());
+      });
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[member-preview] Failed to start preview:", error);
+      res.status(500).json({ error: "Failed to start team member preview" });
+    }
+  });
+
+  app.post("/api/member-preview/exit", requireAuth, async (req, res) => {
+    try {
+      if (!req.session.memberPreviewUserId) {
+        return res.status(400).json({ error: "No team member preview is active." });
+      }
+
+      delete req.session.memberPreviewUserId;
+      delete req.session.memberPreviewOrgId;
+      delete req.session.memberPreviewOriginalUserId;
+      await new Promise<void>((resolve, reject) => {
+        req.session.save(error => error ? reject(error) : resolve());
+      });
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[member-preview] Failed to exit preview:", error);
+      res.status(500).json({ error: "Failed to exit team member preview" });
     }
   });
   
@@ -1846,86 +1914,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/access-preview/status", requireAdminOnly, async (req, res) => {
-    try {
-      const sessionState = req.session as Record<string, unknown>;
-      const previewUserId = sessionState.accessPreviewUserId as string | undefined;
-      if (!previewUserId) return res.json({ active: false });
-
-      const orgId = (req as any).orgId as string | null;
-      const targetRole = orgId
-        ? await storage.getUserRoleForOrg(previewUserId, orgId)
-        : undefined;
-      const targetUser = await storage.getUser(previewUserId);
-      if (
-        !orgId ||
-        !targetUser ||
-        !targetRole ||
-        targetRole.isActive === false ||
-        !["designer", "project_manager"].includes(targetRole.role)
-      ) {
-        delete sessionState.accessPreviewUserId;
-        return res.json({ active: false });
-      }
-
-      res.json({
-        active: true,
-        target: {
-          id: targetUser.id,
-          email: targetUser.email,
-          name: [targetUser.firstName, targetUser.lastName].filter(Boolean).join(" ") || targetUser.email,
-          role: targetRole.role,
-        },
-      });
-    } catch (error) {
-      console.error("Get access preview status error:", error);
-      res.status(500).json({ error: "Failed to fetch access preview status." });
-    }
-  });
-
-  app.post("/api/access-preview/start", requireAdminOnly, async (req, res) => {
-    try {
-      const parsed = parseBody(z.object({ userId: z.string().min(1) }), req.body);
-      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-
-      const adminUserId = (req.user as any).id as string;
-      const orgId = (req as any).orgId as string | null;
-      if (!orgId || parsed.data.userId === adminUserId) {
-        return res.status(400).json({ error: "Select another active team member to preview." });
-      }
-
-      const targetRole = await storage.getUserRoleForOrg(parsed.data.userId, orgId);
-      const targetUser = await storage.getUser(parsed.data.userId);
-      if (
-        !targetUser ||
-        !targetRole ||
-        targetRole.isActive === false ||
-        !["designer", "project_manager"].includes(targetRole.role)
-      ) {
-        return res.status(404).json({ error: "Designer or Project Manager not found in this workspace." });
-      }
-
-      (req.session as Record<string, unknown>).accessPreviewUserId = targetUser.id;
-      res.json({
-        active: true,
-        target: {
-          id: targetUser.id,
-          email: targetUser.email,
-          name: [targetUser.firstName, targetUser.lastName].filter(Boolean).join(" ") || targetUser.email,
-          role: targetRole.role,
-        },
-      });
-    } catch (error) {
-      console.error("Start access preview error:", error);
-      res.status(500).json({ error: "Failed to start access preview." });
-    }
-  });
-
-  app.post("/api/access-preview/stop", requireAdminOnly, async (req, res) => {
-    delete (req.session as Record<string, unknown>).accessPreviewUserId;
-    res.json({ active: false });
-  });
-  
   // Vendor Categories Routes (protected)
   app.get("/api/vendor-categories", requireAuth, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
@@ -6270,7 +6258,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  // ==================== MOODBOARDS ROUTES ====================
+  // -------------------- MOODBOARDS ROUTES --------------------
 
   // Helper: map moodboard asset type → feature key
   function assetTypeToFeatureKey(assetType?: string): import("@shared/projectFeatures").ProjectFeatureKey {
@@ -6791,7 +6779,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  // ==================== AI RENDER ROUTES ====================
+  // -------------------- AI RENDER ROUTES --------------------
   
   // Get available render styles
   app.get("/api/ai-renders/styles", requireAuth, requireFeatureOnAnyProject("ai_renders"), async (req, res) => {
@@ -8118,9 +8106,9 @@ If you cannot find any total amount at all, respond with:
         });
       }
 
-      // =============================================
+      // ---------------------------------------------
       // ROBUST SCHEDULE IMPORT ENGINE
-      // =============================================
+      // ---------------------------------------------
 
       // Helper: case-insensitive column value lookup with whitespace/special char normalization
       const normalizeHeader = (h: string) => h.replace(/\u00A0/g, ' ').replace(/[\r\n]+/g, ' ').trim().toLowerCase();
@@ -10581,7 +10569,7 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  // ============== Object Assets Routes (Asset Ingestion) ==============
+  // -------------- Object Assets Routes (Asset Ingestion) --------------
   // Import object asset processing functions
   const { detectObjectInImage, processObjectImage, generateTransparentVersion } = await import("./ai/gemini");
   
@@ -14683,9 +14671,9 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // =============================================
+  // ---------------------------------------------
   // VENDOR PORTAL ROUTES
-  // =============================================
+  // ---------------------------------------------
 
   // Returns the vendor record linked to the logged-in vendor user (or null if not yet linked).
   app.get("/api/vendor-portal/my-vendor", requireAuth, async (req, res) => {
@@ -15565,9 +15553,9 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // =============================================
+  // ---------------------------------------------
   // BILLING ROUTES (Stripe)
-  // =============================================
+  // ---------------------------------------------
   // Note: POST /api/billing/webhook is registered in server/index.ts
   // BEFORE express.json() so it receives the raw body required for
   // Stripe signature verification. All other billing endpoints live here.

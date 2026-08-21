@@ -9,8 +9,8 @@ interface FeatureAccessGateProps {
   /** Content to render when access is granted. */
   children: ReactNode;
   /**
-   * Optional preview role — the server applies the selected member's exact
-   * saved access context while preview mode is active.
+   * Kept for compatibility with older callers. Member previews now resolve
+   * through the server's effective-user context rather than role defaults.
    */
   previewRole?: string;
 }
@@ -24,7 +24,7 @@ interface FeatureAccessGateProps {
  * Server authorization remains authoritative; this is a UI-level guard only.
  */
 export function FeatureAccessGate({ feature, children, previewRole }: FeatureAccessGateProps) {
-  const { loading, canAccess } = useProjectFeatureAccess(previewRole);
+  const { loading, canAccess } = useProjectFeatureAccess();
 
   // While loading, render nothing (avoid flash of denied state).
   if (loading) return null;

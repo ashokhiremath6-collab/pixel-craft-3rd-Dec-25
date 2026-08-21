@@ -14,6 +14,7 @@ interface User {
   isSuperAdmin?: boolean;
   _impersonating?: boolean;
   _originalUserId?: string;
+  _memberPreview?: boolean;
 }
 
 export function useAuth() {

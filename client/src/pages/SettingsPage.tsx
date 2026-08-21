@@ -249,9 +249,9 @@ export default function SettingsPage() {
     },
   });
 
-  const startAccessPreviewMutation = useMutation({
+  const startMemberPreviewMutation = useMutation({
     mutationFn: async (userId: string) => {
-      const response = await apiRequest("POST", "/api/access-preview/start", { userId });
+      const response = await apiRequest("POST", "/api/member-preview/start", { userId });
       return response.json();
     },
     onSuccess: () => {
@@ -1138,8 +1138,8 @@ export default function SettingsPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => startAccessPreviewMutation.mutate(user.id)}
-                            disabled={startAccessPreviewMutation.isPending}
+                            onClick={() => startMemberPreviewMutation.mutate(user.id)}
+                            disabled={startMemberPreviewMutation.isPending}
                             title="Preview this person's saved project and feature access"
                           >
                             <Eye className="h-3.5 w-3.5 mr-1.5" />

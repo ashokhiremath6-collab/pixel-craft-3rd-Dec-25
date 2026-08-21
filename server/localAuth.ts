@@ -409,6 +409,97 @@ export const requireAuth: RequestHandler = (req, res, next) => {
   next();
 };
 
+export const MEMBER_PREVIEW_ROLES = ["designer", "project_manager"] as const;
+
+export function isEligibleMemberPreviewRole(role?: string | null): boolean {
+  return MEMBER_PREVIEW_ROLES.includes(
+    role?.toLowerCase() as (typeof MEMBER_PREVIEW_ROLES)[number]
+  );
+}
+
+export function shouldBlockMemberPreviewMutation(
+  previewUserId: string | undefined,
+  method: string,
+  path: string
+): boolean {
+  if (!previewUserId) return false;
+  if (path === "/api/member-preview/exit" && method.toUpperCase() === "POST") return false;
+  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
+}
+
+function clearMemberPreviewSession(req: any) {
+  delete req.session.memberPreviewUserId;
+  delete req.session.memberPreviewOrgId;
+  delete req.session.memberPreviewOriginalUserId;
+}
+
+/**
+ * Member previews are server-enforced read-only sessions. The exit endpoint is
+ * the only mutation allowed while a preview is active.
+ */
+export const enforceMemberPreviewReadOnly: RequestHandler = (req, res, next) => {
+  if (
+    shouldBlockMemberPreviewMutation(
+      req.session?.memberPreviewUserId,
+      req.method,
+      req.path
+    )
+  ) {
+    return res.status(403).json({
+      error: "This team member preview is read-only. Exit the preview to make changes.",
+    });
+  }
+  next();
+};
+
+/**
+ * Replace req.user with the selected accepted workspace member for all
+ * downstream reads. The active workspace is pinned to the org that the admin
+ * started the preview from, so role, project assignments, and feature rows are
+ * all resolved in the same workspace.
+ */
+export const applyMemberPreviewContext: RequestHandler = async (req, _res, next) => {
+  const previewUserId = req.session?.memberPreviewUserId;
+  const previewOrgId = req.session?.memberPreviewOrgId;
+  const originalUserId = req.session?.memberPreviewOriginalUserId;
+  if (!previewUserId || !previewOrgId || !originalUserId || !req.user) {
+    return next();
+  }
+
+  if (req.session?.impersonatingUserId || (req.user as any).id !== originalUserId) {
+    clearMemberPreviewSession(req);
+    return next();
+  }
+
+  try {
+    const [previewUser, previewRole, originalRole] = await Promise.all([
+      storage.getUser(previewUserId),
+      storage.getUserRoleForOrg(previewUserId, previewOrgId),
+      storage.getUserRoleForOrg(originalUserId, previewOrgId),
+    ]);
+
+    if (
+      !previewUser ||
+      !isEligibleMemberPreviewRole(previewRole?.role) ||
+      originalRole?.role?.toLowerCase() !== "admin"
+    ) {
+      clearMemberPreviewSession(req);
+      return next();
+    }
+
+    (req as any).memberPreviewOriginalUser = req.user;
+    req.user = {
+      ...previewUser,
+      orgId: previewOrgId,
+    } as Express.User;
+    next();
+  } catch (error) {
+    console.error("[member-preview] Failed to apply preview context:", error);
+    clearMemberPreviewSession(req);
+    next();
+  }
+};
+
 async function getActiveWorkspaceRole(req: any) {
   const userId = req.user.id as string;
   const orgId = req.user.orgId ?? null;
