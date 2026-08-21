@@ -792,11 +792,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "User not found" });
       }
 
-      // Use the effective orgId (session override or home org) to find the right role
-      const effectiveOrgId = (req.session as Record<string, unknown>)?.activeOrgId as string | undefined ?? user.orgId ?? undefined;
-      const userRole = effectiveOrgId
+      // Prefer the session workspace, then the home org. If that org has no active
+      // membership but the user has an active role elsewhere, select their highest
+      // authority workspace so multi-workspace admins never fall into Client Portal.
+      let effectiveOrgId = (req.session as Record<string, unknown>)?.activeOrgId as string | undefined ?? user.orgId ?? undefined;
+      let userRole = effectiveOrgId
         ? await storage.getUserRoleForOrg(user.id, effectiveOrgId)
         : await storage.getUserRole(user.id);
+      if (!userRole) {
+        const rolePriority: Record<string, number> = {
+          admin: 5,
+          designer: 4,
+          project_manager: 3,
+          vendor: 2,
+          client: 1,
+        };
+        const memberships = await storage.getOrgsForUser(user.id);
+        const candidates = await Promise.all(memberships.map(async (org) => ({
+          org,
+          role: await storage.getUserRoleForOrg(user.id, org.id),
+        })));
+        const bestMembership = candidates
+          .filter(candidate => candidate.role)
+          .sort((a, b) =>
+            (rolePriority[b.role!.role] ?? 0) - (rolePriority[a.role!.role] ?? 0)
+          )[0];
+        if (bestMembership?.role) {
+          effectiveOrgId = bestMembership.org.id;
+          userRole = bestMembership.role;
+          (req.session as Record<string, unknown>).activeOrgId = effectiveOrgId;
+          (req.user as any).orgId = effectiveOrgId;
+        }
+      }
 
       res.json({
         ...sanitizeUser(user),
@@ -854,25 +881,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "User not found" });
       }
 
-      // Strict org boundary: org admins can only manage users in their own org.
-      // Legacy admins (no orgId) retain unrestricted access for backward compat.
-      const caller = await storage.getUser((req.user as any).id);
-      if (caller?.orgId && user.orgId !== caller.orgId) {
-        return res.status(403).json({ error: "You can only manage users within your own workspace." });
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+      const workspaceRole = await storage.getUserRoleForOrg(userId, orgId);
+      if (!workspaceRole) {
+        return res.status(404).json({ error: "User is not an active member of this workspace." });
       }
-
-      // Update user role
-      const updatedRole = await storage.updateUserRole(userId, role);
-      if (!updatedRole) {
-        // Create new role if none exists
-        const currentUserId = (req.user as any).id;
-        await storage.createUserRole({
-          userId,
-          role,
-          isActive: true,
-          assignedBy: currentUserId
-        });
-      }
+      await storage.updateUserRoleForOrg(userId, orgId, role);
       
       res.json({ message: "Role updated successfully" });
     } catch (error) {
@@ -884,19 +899,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // User management routes (admin only)
   app.get("/api/users", requireAdminOnly, async (req, res) => {
     try {
-      const caller = await storage.getUser((req.user as any).id);
-      // Org-scoped: if caller belongs to an org, only return org members.
-      // Backward-compat: legacy admins without an org still get all users.
-      const userList = caller?.orgId
-        ? await storage.getUsersByOrg(caller.orgId)
+      const activeOrgId = (req as any).orgId as string | null;
+      // Active user_roles membership is the source of truth. users.orgId is only
+      // a home-org field and can contain accounts that never joined this workspace.
+      const userList = activeOrgId
+        ? await storage.getActiveWorkspaceUsers(activeOrgId)
         : await storage.getAllUsers();
 
       const usersWithRoles = await Promise.all(
         userList.map(async (user) => {
-          // Reflect each member's role within the caller's org (the workspace being
-          // viewed), not their home-org role; fall back to org-agnostic when no org.
-          const role = caller?.orgId
-            ? await storage.getUserRoleForOrg(user.id, caller.orgId)
+          const role = activeOrgId
+            ? await storage.getUserRoleForOrg(user.id, activeOrgId)
             : await storage.getUserRole(user.id);
           return {
             ...sanitizeUser(user),
@@ -922,7 +935,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (userId === callerId) {
         return res.status(400).json({ error: "You cannot remove yourself from the organisation." });
       }
-      await storage.removeUserFromOrg(userId);
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "No active workspace found." });
+      const targetRole = await storage.getUserRoleForOrg(userId, orgId);
+      if (!targetRole) {
+        return res.status(404).json({ error: "User is not an active member of this workspace." });
+      }
+      await storage.removeUserFromOrg(userId, orgId);
       res.json({ success: true });
     } catch (error) {
       console.error("Remove user error:", error);

@@ -147,6 +147,7 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getAllUsers(): Promise<User[]>;
   getUsersByOrg(orgId: string): Promise<User[]>;
+  getActiveWorkspaceUsers(orgId: string): Promise<User[]>;
   upsertUser(userData: UpsertUser): Promise<User>;
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserByResetToken(token: string): Promise<User | undefined>;
@@ -162,7 +163,7 @@ export interface IStorage {
   getOrCreateUnsubscribeToken(userId: string): Promise<string>;
   updateTrialBannerSnooze(userId: string, snoozedUntil: Date | null, snoozeDuration?: string | null): Promise<void>;
   getTrialBannerSnooze(userId: string): Promise<{ snoozedUntil: Date | null; snoozeDuration: string | null }>;
-  removeUserFromOrg(userId: string): Promise<void>;
+  removeUserFromOrg(userId: string, orgId?: string): Promise<void>;
   
   // User Project Access (for client role project assignment)
   createUserProjectAccess(access: { userId: string; projectId: string }): Promise<{ userId: string; projectId: string }>;
@@ -594,7 +595,29 @@ export class MemStorage implements IStorage {
     return Array.from(this.users.values()).filter(u => (u as any).orgId === orgId);
   }
 
-  async removeUserFromOrg(userId: string): Promise<void> {
+  async getActiveWorkspaceUsers(orgId: string): Promise<User[]> {
+    const members: User[] = [];
+    for (const user of this.users.values()) {
+      const role = Array.from(this.userRoles.values()).find(candidate =>
+        candidate.userId === user.id &&
+        candidate.orgId === orgId &&
+        candidate.isActive &&
+        candidate.role !== "vendor"
+      );
+      if (role) members.push(user);
+    }
+    return members;
+  }
+
+  async removeUserFromOrg(userId: string, orgId?: string): Promise<void> {
+    if (orgId) {
+      for (const [id, role] of this.userRoles.entries()) {
+        if (role.userId === userId && role.orgId === orgId) {
+          this.userRoles.set(id, { ...role, isActive: false });
+        }
+      }
+      return;
+    }
     const user = this.users.get(userId);
     if (user) {
       (user as any).orgId = null;
@@ -1715,7 +1738,43 @@ export class DBStorage implements IStorage {
     return result;
   }
 
-  async removeUserFromOrg(userId: string): Promise<void> {
+  async getActiveWorkspaceUsers(orgId: string): Promise<User[]> {
+    const rows = await db
+      .select({ user: getTableColumns(users) })
+      .from(users)
+      .innerJoin(userRoles, eq(userRoles.userId, users.id))
+      .where(and(
+        eq(userRoles.orgId, orgId),
+        eq(userRoles.isActive, true),
+        ne(userRoles.role, "vendor"),
+      ));
+    const unique = new Map<string, User>();
+    for (const row of rows) unique.set(row.user.id, row.user);
+    return Array.from(unique.values());
+  }
+
+  async removeUserFromOrg(userId: string, orgId?: string): Promise<void> {
+    if (orgId) {
+      const orgProjects = await db.select({ id: projects.id }).from(projects)
+        .where(eq(projects.orgId, orgId));
+      const projectIds = orgProjects.map(project => project.id);
+      if (projectIds.length > 0) {
+        await db.delete(userProjectFeaturePermissions)
+          .where(and(
+            eq(userProjectFeaturePermissions.userId, userId),
+            inArray(userProjectFeaturePermissions.projectId, projectIds),
+          ));
+        await db.delete(userProjectAssignments)
+          .where(and(
+            eq(userProjectAssignments.userId, userId),
+            inArray(userProjectAssignments.projectId, projectIds),
+          ));
+      }
+      await db.update(userRoles)
+        .set({ isActive: false })
+        .where(and(eq(userRoles.userId, userId), eq(userRoles.orgId, orgId)));
+      return;
+    }
     await db.update(users).set({ orgId: null }).where(eq(users.id, userId));
     await db.update(userRoles).set({ isActive: false }).where(eq(userRoles.userId, userId));
   }
