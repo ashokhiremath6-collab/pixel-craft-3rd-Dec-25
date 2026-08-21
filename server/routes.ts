@@ -1376,6 +1376,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  const applyPendingInvitationProjectAccess = async (invitationId: string, userId: string) => {
+    const pendingAssignments = await storage.getPendingProjectInviteAssignments(invitationId);
+    for (const pending of pendingAssignments) {
+      const project = await storage.getProject(pending.projectId);
+      if (!project || project.orgId !== pending.orgId) {
+        throw new Error("Pending project assignment is no longer valid");
+      }
+      await storage.assignUserToProject({
+        userId,
+        projectId: pending.projectId,
+        assignedBy: pending.assignedBy,
+        orgId: pending.orgId,
+      });
+      await storage.setProjectFeaturePermission(
+        userId,
+        pending.projectId,
+        pending.orgId,
+        pending.features,
+      );
+    }
+    if (pendingAssignments.length > 0) {
+      await storage.deletePendingProjectInviteAssignments(invitationId);
+    }
+  };
+
   // POST /api/invitations/token/:token/accept — accept invite and create account
   app.post("/api/invitations/token/:token/accept", async (req, res) => {
     try {
@@ -1398,18 +1423,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (existing.orgId !== invite.orgId) {
           await storage.setUserOrgId(existing.id, invite.orgId);
         }
-        const existingRole = await storage.getUserRole(existing.id);
+        const existingRole = await storage.getUserRoleForOrg(existing.id, invite.orgId);
         if (!existingRole) {
           await storage.createUserRole({ userId: existing.id, role: invite.role, isActive: true, assignedBy: invite.invitedBy, linkedVendorId: invite.linkedVendorId ?? null, orgId: invite.orgId });
         } else {
-          // Stamp the orgId on the role row so getOrgsForUser can find it later
-          await db.update(userRoles)
-            .set({ role: invite.role, orgId: invite.orgId })
-            .where(eq(userRoles.id, existingRole.id));
+          await storage.updateUserRoleForOrg(existing.id, invite.orgId, invite.role);
           if (invite.linkedVendorId) {
             await storage.setUserRoleLinkedVendor(existing.id, invite.linkedVendorId);
           }
         }
+        await applyPendingInvitationProjectAccess(invite.id, existing.id);
         await storage.acceptInvitation(req.params.token);
 
         // Notify the inviter (if non-admin and opted in) that their invitation was accepted
@@ -1458,7 +1481,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         orgId: invite.orgId,
       });
 
-      await storage.createUserRole({ userId: newUser.id, role: invite.role, isActive: true, assignedBy: invite.invitedBy, linkedVendorId: invite.linkedVendorId ?? null });
+      await storage.createUserRole({
+        userId: newUser.id,
+        role: invite.role,
+        isActive: true,
+        assignedBy: invite.invitedBy,
+        linkedVendorId: invite.linkedVendorId ?? null,
+        orgId: invite.orgId,
+      });
+      await applyPendingInvitationProjectAccess(invite.id, newUser.id);
       await storage.acceptInvitation(req.params.token);
 
       // Notify the inviter (if non-admin and opted in) that their invitation was accepted
@@ -2524,21 +2555,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!orgId || !project || project.orgId !== orgId) {
         return res.status(404).json({ error: "Project not found" });
       }
-      const allUsers = await storage.getUsersByOrg(orgId);
-      const target = allUsers.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
-      if (!target) {
-        // Check for a pending invitation so we can give a clearer message
-        const invitations = await storage.getInvitationsByOrg(orgId);
-        const hasPending = invitations.some((inv: any) =>
-          inv.email?.toLowerCase() === email.toLowerCase() &&
-          !inv.acceptedAt &&
-          new Date(inv.expiresAt) > new Date()
-        );
-        if (hasPending) {
-          return res.status(404).json({ error: `${email} has been invited but hasn't accepted yet. Ask them to accept the invitation email first, then add them to the project.` });
-        }
-        return res.status(404).json({ error: "No user with that email found in your organisation" });
-      }
       if (features != null) {
         if (!Array.isArray(features)) {
           return res.status(400).json({ error: "features must be an array" });
@@ -2548,6 +2564,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (invalidKeys.length > 0) {
           return res.status(400).json({ error: `Invalid feature keys: ${invalidKeys.join(", ")}` });
         }
+      }
+      const allUsers = await storage.getUsersByOrg(orgId);
+      const target = allUsers.find((u: any) => u.email?.toLowerCase() === email.toLowerCase());
+      if (!target) {
+        // Save access against a pending invitation and apply it automatically on acceptance.
+        const invitations = await storage.getInvitationsByOrg(orgId);
+        const pendingInvitation = invitations.find((inv: any) =>
+          inv.email?.toLowerCase() === email.toLowerCase() &&
+          !inv.acceptedAt &&
+          new Date(inv.expiresAt) > new Date()
+        );
+        if (pendingInvitation) {
+          if (role && pendingInvitation.role !== role) {
+            return res.status(409).json({
+              error: `${email} was invited as ${pendingInvitation.role.replace(/_/g, " ")}. Use the same role when saving project access.`,
+            });
+          }
+          const { defaultProjectFeaturesForRole } = await import("@shared/projectFeatures");
+          const pendingFeatures = Array.isArray(features)
+            ? features
+            : defaultProjectFeaturesForRole(pendingInvitation.role);
+          await storage.setPendingProjectInviteAssignment({
+            invitationId: pendingInvitation.id,
+            projectId,
+            orgId,
+            features: pendingFeatures,
+            assignedBy: adminUser.id,
+          });
+          return res.status(202).json({
+            pendingInvitation: true,
+            email: pendingInvitation.email,
+            role: pendingInvitation.role,
+            features: pendingFeatures,
+            featuresExplicit: true,
+          });
+        }
+        return res.status(404).json({ error: "No user with that email found in your organisation" });
       }
       await storage.assignUserToProject({ userId: target.id, projectId, assignedBy: adminUser.id, orgId });
       // Optionally update the user's org-level role if one was specified

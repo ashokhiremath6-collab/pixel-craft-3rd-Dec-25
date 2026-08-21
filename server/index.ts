@@ -550,6 +550,33 @@ app.use((req, res, next) => {
     console.error("Failed to create user_project_feature_permissions table:", err);
   }
 
+  // Store project access selected before a workspace invitation is accepted.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS pending_project_invite_assignments (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        invitation_id VARCHAR NOT NULL REFERENCES invitations(id) ON DELETE CASCADE,
+        project_id VARCHAR NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        org_id VARCHAR NOT NULL,
+        features JSONB NOT NULL,
+        assigned_by VARCHAR REFERENCES users(id),
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
+      CREATE UNIQUE INDEX IF NOT EXISTS unique_pending_invite_project
+        ON pending_project_invite_assignments (invitation_id, project_id)
+    `);
+    await db.execute(sql`
+      CREATE INDEX IF NOT EXISTS ppia_org_id_idx
+        ON pending_project_invite_assignments (org_id)
+    `);
+    console.log("[startup] pending_project_invite_assignments table ensured.");
+  } catch (err) {
+    console.error("Failed to create pending_project_invite_assignments table:", err);
+  }
+
   // Create progress-report tables. The production migration runner can skip
   // migrations after 0038, so keep this idempotent startup safeguard in sync
   // with migration 0062.

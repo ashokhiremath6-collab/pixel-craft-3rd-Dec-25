@@ -449,6 +449,13 @@
       "when": 1753700000000,
       "tag": "0063_project_feature_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1753800000000,
+      "tag": "0064_pending_project_invite_assignments",
+      "breakpoints": true
     }
   ]
 }

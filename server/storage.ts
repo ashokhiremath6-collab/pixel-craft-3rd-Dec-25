@@ -15,6 +15,7 @@ import {
   type InsertOrganisation,
   type Invitation,
   type InsertInvitation,
+  type PendingProjectInviteAssignment,
   type SuperadminAuditLog,
   type InsertSuperadminAuditLog,
   type VendorCategory,
@@ -78,6 +79,7 @@ import {
   superadminAuditLog,
   organisations,
   invitations,
+  pendingProjectInviteAssignments,
   users,
   userRoles,
   userProjectAssignments,
@@ -205,6 +207,15 @@ export interface IStorage {
   revokeInvitation(id: string): Promise<boolean>;
   acceptInvitation(token: string): Promise<Invitation | undefined>;
   updateInvitationToken(id: string, token: string, expiresAt: Date): Promise<Invitation | undefined>;
+  setPendingProjectInviteAssignment(params: {
+    invitationId: string;
+    projectId: string;
+    orgId: string;
+    features: string[];
+    assignedBy: string;
+  }): Promise<PendingProjectInviteAssignment>;
+  getPendingProjectInviteAssignments(invitationId: string): Promise<PendingProjectInviteAssignment[]>;
+  deletePendingProjectInviteAssignments(invitationId: string): Promise<void>;
 
   // Atomic org + admin registration (single transaction)
   registerOrgWithAdmin(params: {
@@ -1634,6 +1645,22 @@ export class MemStorage implements IStorage {
   async revokeInvitation(id: string): Promise<boolean> { return false; }
   async acceptInvitation(token: string): Promise<Invitation | undefined> { return undefined; }
   async updateInvitationToken(id: string, token: string, expiresAt: Date): Promise<Invitation | undefined> { return undefined; }
+  async setPendingProjectInviteAssignment(params: {
+    invitationId: string;
+    projectId: string;
+    orgId: string;
+    features: string[];
+    assignedBy: string;
+  }): Promise<PendingProjectInviteAssignment> {
+    return {
+      id: randomUUID(),
+      ...params,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  }
+  async getPendingProjectInviteAssignments(_invitationId: string): Promise<PendingProjectInviteAssignment[]> { return []; }
+  async deletePendingProjectInviteAssignments(_invitationId: string): Promise<void> {}
   async registerOrgWithAdmin(_params: {
     orgName: string; slug: string; userId: string; email: string;
     firstName: string | null; lastName: string | null;
@@ -4077,6 +4104,41 @@ export class DBStorage implements IStorage {
       .where(eq(invitations.id, id))
       .returning();
     return result[0];
+  }
+
+  async setPendingProjectInviteAssignment(params: {
+    invitationId: string;
+    projectId: string;
+    orgId: string;
+    features: string[];
+    assignedBy: string;
+  }): Promise<PendingProjectInviteAssignment> {
+    const [row] = await db.insert(pendingProjectInviteAssignments)
+      .values(params)
+      .onConflictDoUpdate({
+        target: [
+          pendingProjectInviteAssignments.invitationId,
+          pendingProjectInviteAssignments.projectId,
+        ],
+        set: {
+          orgId: params.orgId,
+          features: params.features,
+          assignedBy: params.assignedBy,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return row;
+  }
+
+  async getPendingProjectInviteAssignments(invitationId: string): Promise<PendingProjectInviteAssignment[]> {
+    return await db.select().from(pendingProjectInviteAssignments)
+      .where(eq(pendingProjectInviteAssignments.invitationId, invitationId));
+  }
+
+  async deletePendingProjectInviteAssignments(invitationId: string): Promise<void> {
+    await db.delete(pendingProjectInviteAssignments)
+      .where(eq(pendingProjectInviteAssignments.invitationId, invitationId));
   }
 
   // User onboarding

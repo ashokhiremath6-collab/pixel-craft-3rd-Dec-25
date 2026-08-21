@@ -1091,6 +1091,24 @@ export const invitations = pgTable("invitations", {
   rfqDocumentName: text("rfq_document_name"), // Original file name for display/download
 });
 
+// Project access selected before an invite is accepted.
+// Applied to the user account automatically when the invitation is accepted.
+export const pendingProjectInviteAssignments = pgTable("pending_project_invite_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  invitationId: varchar("invitation_id").notNull().references(() => invitations.id, { onDelete: "cascade" }),
+  projectId: varchar("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  orgId: varchar("org_id").notNull(),
+  features: jsonb("features").$type<string[]>().notNull(),
+  assignedBy: varchar("assigned_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+  updatedAt: timestamp("updated_at").notNull().default(sql`now()`),
+}, (table) => ({
+  uniqueInviteProject: uniqueIndex("unique_pending_invite_project").on(table.invitationId, table.projectId),
+  orgIdx: index("ppia_org_id_idx").on(table.orgId),
+}));
+
+export type PendingProjectInviteAssignment = typeof pendingProjectInviteAssignments.$inferSelect;
+
 export const insertInvitationSchema = createInsertSchema(invitations).omit({
   id: true,
   createdAt: true,

@@ -134,12 +134,17 @@ export default function ProjectsPage() {
       const res = await apiRequest('POST', `/api/projects/${editingProject!.id}/members`, { email, role, features });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['/api/projects', editingProject?.id, 'members'] });
       // Invalidate feature access so the affected user's access is up to date
       queryClient.invalidateQueries({ queryKey: ['/api/project-feature-access/me'] });
       setMemberRows([{ email: "", role: "designer" }]);
-      toast({ title: "Member added" });
+      toast(data?.pendingInvitation
+        ? {
+            title: "Access saved",
+            description: "This project access will be applied automatically when the invitation is accepted.",
+          }
+        : { title: "Member added" });
     },
     onError: (err: any) => {
       toast({ variant: "destructive", title: err?.message || "User not found in your organisation" });
