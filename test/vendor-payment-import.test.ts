@@ -474,15 +474,19 @@ describe("vendor payment import API", () => {
       invalidCount: 0,
     });
     expect(preview.body.rows[0]).toMatchObject({
-      paymentReference: "HIST-20220228-15000000-1",
       notes: "Historical import — no bank reference provided.",
     });
+    expect(preview.body.rows[0].paymentReference).toBeUndefined();
 
     const confirmed = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
       .field("mode", "confirm")
       .attach("file", historicalFile, "historical-payments.xlsx");
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(201);
     expect(confirmed.body.importedCount).toBe(2);
+    expect(await db.select().from(vendorPayments)
+      .where(eq(vendorPayments.vendorId, vendorCId))).toEqual(expect.arrayContaining([
+        expect.objectContaining({ paymentReference: "HIST-20220228-15000000-1" }),
+      ]));
 
     const repeated = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
       .field("mode", "confirm")

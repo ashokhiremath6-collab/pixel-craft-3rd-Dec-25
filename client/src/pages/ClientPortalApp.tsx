@@ -75,6 +75,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { displayPaymentReference } from "@/lib/paymentReference";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -621,7 +622,7 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
   type LedgerRow = { id: string; date: Date; type: 'invoice' | 'payment'; reference: string; description: string; debit: number; credit: number; balance: number; };
   const entries: LedgerRow[] = [];
   invoices.forEach(inv => entries.push({ id: inv.id, date: new Date(inv.invoiceDate), type: 'invoice', reference: inv.invoiceNumber, description: inv.description, debit: Number(inv.amount), credit: 0, balance: 0 }));
-  payments.forEach(pay => entries.push({ id: pay.id, date: new Date(pay.paymentDate), type: 'payment', reference: pay.paymentReference, description: pay.notes || 'Payment', debit: 0, credit: Number(pay.amount), balance: 0 }));
+  payments.forEach(pay => entries.push({ id: pay.id, date: new Date(pay.paymentDate), type: 'payment', reference: displayPaymentReference(pay.paymentReference), description: pay.notes || 'Payment', debit: 0, credit: Number(pay.amount), balance: 0 }));
   entries.sort((a, b) => a.date.getTime() - b.date.getTime());
   let running = 0;
   entries.forEach(e => { running += e.debit - e.credit; e.balance = running; });
@@ -834,7 +835,7 @@ function PaymentsSummaryTab({ projectId }: { projectId: string }) {
                           {payments.map(p => (
                             <TableRow key={p.id}>
                               <TableCell className="text-sm whitespace-nowrap">{formatDate(p.paymentDate)}</TableCell>
-                              <TableCell className="font-mono text-xs">{p.paymentReference}</TableCell>
+                              <TableCell className="font-mono text-xs">{displayPaymentReference(p.paymentReference)}</TableCell>
                               <TableCell className="text-sm capitalize">{p.paymentMethod?.replace('_', ' ')}</TableCell>
                               <TableCell className="text-sm text-muted-foreground">{p.notes || '—'}</TableCell>
                               <TableCell className="text-right text-sm font-medium">{fmtInr(Number(p.amount))}</TableCell>

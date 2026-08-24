@@ -30,6 +30,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import * as XLSX from "xlsx";
 import { indianFinancialYearFor, isDateInIndianFinancialYear } from "@shared/financialYear";
+import { displayPaymentReference } from "@/lib/paymentReference";
 
 const INDIAN_BANKS = [
   "State Bank of India (SBI)",
@@ -684,7 +685,14 @@ export default function AccountsPage() {
   const editPaymentMutation = useMutation({
     mutationFn: async (data: PaymentFormData) => {
       if (!editingPayment) throw new Error("No payment selected");
-      return await apiRequest('PUT', `/api/payments/${editingPayment.id}`, data);
+      const paymentReference = data.paymentReference
+        || (!displayPaymentReference(editingPayment.paymentReference)
+          ? editingPayment.paymentReference
+          : data.paymentReference);
+      return await apiRequest('PUT', `/api/payments/${editingPayment.id}`, {
+        ...data,
+        paymentReference,
+      });
     },
     onSuccess: () => {
       toast({
@@ -754,7 +762,7 @@ export default function AccountsPage() {
       setEditingPayment(payment);
       paymentForm.reset({
         paymentDate: payment.paymentDate,
-        paymentReference: payment.paymentReference,
+        paymentReference: displayPaymentReference(payment.paymentReference),
         amount: payment.amount,
         paymentMethod: payment.paymentMethod as "cash" | "cheque" | "upi" | "bank_transfer",
         notes: payment.notes ?? undefined,
@@ -814,7 +822,7 @@ export default function AccountsPage() {
         id: payment.id,
         date: new Date(payment.paymentDate),
         type: 'payment',
-        reference: payment.paymentReference,
+        reference: displayPaymentReference(payment.paymentReference),
         description: payment.notes || 'Payment',
         debit: 0,
         credit: Number(payment.amount),
@@ -2183,7 +2191,7 @@ export default function AccountsPage() {
                             </Badge>
                           </TableCell>
                           <TableCell>{row.paymentDate || "—"}</TableCell>
-                          <TableCell className="font-mono text-xs">{row.paymentReference || "—"}</TableCell>
+                          <TableCell className="font-mono text-xs">{displayPaymentReference(row.paymentReference)}</TableCell>
                           <TableCell>{row.projectName || row.projectValue || "—"}</TableCell>
                           <TableCell className="capitalize">{row.paymentMethod?.replace("_", " ") || "—"}</TableCell>
                           <TableCell className="text-right">
@@ -2761,7 +2769,7 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
       Project: payment.projectId ? (projectNameMap[payment.projectId] || 'Unknown') : '-',
       Vendor: payment.vendorName,
       Date: format(new Date(payment.paymentDate), 'dd-MMM-yyyy'),
-      Reference: payment.paymentReference,
+      Reference: displayPaymentReference(payment.paymentReference),
       'Amount (₹)': Number(payment.amount).toFixed(2),
       Method: payment.paymentMethod,
       Notes: payment.notes || '',
@@ -2885,7 +2893,7 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
                           {payments.map(payment => (
                             <TableRow key={payment.id} data-testid={`row-payment-${payment.id}`}>
                               <TableCell>{format(new Date(payment.paymentDate), 'dd-MMM-yyyy')}</TableCell>
-                              <TableCell>{payment.paymentReference}</TableCell>
+                              <TableCell>{displayPaymentReference(payment.paymentReference)}</TableCell>
                               {!projectId && (
                                 <TableCell className="text-muted-foreground text-sm">
                                   {payment.projectId ? (projectNameMap[payment.projectId] || '—') : '—'}

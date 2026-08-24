@@ -10090,6 +10090,15 @@ If you cannot find any total amount at all, respond with:
         const seenFileReferences = new Set<string>();
         const historicalReferenceOccurrences = new Map<string, number>();
 
+        const isGeneratedHistoricalReference = (reference?: string) =>
+          /^HIST-\d{8}-\d+-\d+$/i.test(reference ?? "");
+        const toResponseRow = ({ paymentData: _paymentData, ...row }: any) => ({
+          ...row,
+          paymentReference: isGeneratedHistoricalReference(row.paymentReference)
+            ? undefined
+            : row.paymentReference,
+        });
+
         const rows = parsed.rows.map((row) => {
           let generatedHistoricalReference: string | undefined;
           if (!isPdfImport && !row.paymentReference && row.paymentDate && row.amount) {
@@ -10179,7 +10188,7 @@ If you cannot find any total amount at all, respond with:
           validCount: validRows.length,
           duplicateCount,
           invalidCount,
-          rows: rows.map(({ paymentData: _paymentData, ...row }) => row),
+          rows: rows.map(toResponseRow),
         };
 
         if (mode === "preview") return res.json({ mode, ...responseBase });
@@ -10216,7 +10225,7 @@ If you cannot find any total amount at all, respond with:
         const finalValidCount = rows.filter((row) => row.errors.length === 0).length;
         const finalDuplicateCount = rows.filter((row) => row.status === "duplicate").length;
         const finalInvalidCount = rows.length - finalValidCount - finalDuplicateCount;
-        const finalRows = rows.map(({ paymentData: _paymentData, ...row }) => row);
+        const finalRows = rows.map(toResponseRow);
 
         if (importResult.inserted.length > 0) try {
           const user = await storage.getUser(userId);
