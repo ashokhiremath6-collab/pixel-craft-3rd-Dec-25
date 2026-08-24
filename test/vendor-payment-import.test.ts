@@ -109,18 +109,26 @@ describe("vendor payment spreadsheet parsing", () => {
     expect(parsed.rows[2].errors).toEqual(expect.arrayContaining([
       "Enter a valid payment date.",
       "Enter a positive payment amount.",
-      "Enter a payment reference or UTR.",
       "Use Cash, Cheque, UPI, or Bank Transfer as the payment method.",
     ]));
   });
 
-  it("reports missing required columns before import", () => {
+  it("accepts historical spreadsheets with only date and payment columns", () => {
     const parsed = parseVendorPaymentSpreadsheet(spreadsheetBuffer([
-      ["Date", "Amount", "Notes"],
-      ["2026-05-12", 100, "Missing reference"],
+      ["Date", "Payment"],
+      ["FY 2025-2026"],
+      ["2026-05-12", 100],
+      ["A", "(I)"],
+      ["Total Paid", 100],
     ]));
-    expect(parsed.rows).toEqual([]);
-    expect(parsed.fileErrors[0]).toMatch(/Reference \/ UTR/);
+    expect(parsed.fileErrors).toEqual([]);
+    expect(parsed.rows).toEqual([expect.objectContaining({
+      paymentDate: "2026-05-12",
+      amount: "100.00",
+      paymentReference: undefined,
+      paymentMethod: "bank_transfer",
+      errors: [],
+    })]);
   });
 });
 
@@ -446,6 +454,41 @@ describe("vendor payment import API", () => {
     expect(repeated.status).toBe(400);
     expect(repeated.body.validCount).toBe(0);
     expect(await db.select().from(vendorPayments).where(eq(vendorPayments.vendorId, vendorAId))).toHaveLength(1);
+  });
+
+  it("generates stable internal references for historical date-and-payment imports", async () => {
+    const agent = await login(adminEmail);
+    const historicalFile = spreadsheetBuffer([
+      ["Date", "Payment"],
+      ["28-02-2022", 150000],
+      ["9/3/22", 100000],
+    ]);
+    const preview = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
+      .field("mode", "preview")
+      .attach("file", historicalFile, "historical-payments.xlsx");
+
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({
+      validCount: 2,
+      duplicateCount: 0,
+      invalidCount: 0,
+    });
+    expect(preview.body.rows[0]).toMatchObject({
+      paymentReference: "HIST-20220228-15000000-1",
+      notes: "Historical import — no bank reference provided.",
+    });
+
+    const confirmed = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
+      .field("mode", "confirm")
+      .attach("file", historicalFile, "historical-payments.xlsx");
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(201);
+    expect(confirmed.body.importedCount).toBe(2);
+
+    const repeated = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
+      .field("mode", "confirm")
+      .attach("file", historicalFile, "historical-payments.xlsx");
+    expect(repeated.status).toBe(400);
+    expect(repeated.body.validCount).toBe(0);
   });
 
   it("serialises simultaneous imports so only one payment is written", async () => {

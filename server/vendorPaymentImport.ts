@@ -20,7 +20,7 @@ export interface VendorPaymentSpreadsheetParse {
 
 const HEADER_ALIASES: Record<string, string[]> = {
   paymentDate: ["date", "paymentdate", "transactiondate", "valuedate"],
-  amount: ["amount", "paymentamount", "paidamount", "debit", "debitamount", "withdrawalamount"],
+  amount: ["amount", "payment", "paymentamount", "paidamount", "debit", "debitamount", "withdrawalamount"],
   paymentReference: [
     "reference", "paymentreference", "transactionreference", "transactionid",
     "referenceid", "utr", "utrnumber", "chequenumber", "chequeno",
@@ -109,8 +109,13 @@ function findHeaderRow(
 function validateRequiredColumns(
   sourceRows: unknown[][],
   header: { rowIndex: number; columns: Record<string, number> },
+  requirePaymentReference = false,
 ): VendorPaymentSpreadsheetParse | undefined {
-  const requiredFields = ["paymentDate", "amount", "paymentReference"];
+  const requiredFields = [
+    "paymentDate",
+    "amount",
+    ...(requirePaymentReference ? ["paymentReference"] : []),
+  ];
   const missingRequired = requiredFields
     .filter((field) => header.columns[field] === undefined)
     .map((field) => field === "paymentDate" ? "Date" : field === "paymentReference" ? "Reference / UTR" : "Amount");
@@ -126,7 +131,7 @@ function validateRequiredColumns(
   return undefined;
 }
 
-function rowLooksLikeRepeatedHeader(row: unknown[]): boolean {
+function rowLooksLikeRepeatedHeader(row: unknown[], requirePaymentReference = false): boolean {
   const matchedFields = new Set<string>();
   for (const value of row) {
     const header = normalizeHeader(value);
@@ -136,7 +141,7 @@ function rowLooksLikeRepeatedHeader(row: unknown[]): boolean {
   }
   return matchedFields.has("paymentDate")
     && matchedFields.has("amount")
-    && matchedFields.has("paymentReference");
+    && (!requirePaymentReference || matchedFields.has("paymentReference"));
 }
 
 function rowHeaderFieldCount(row: unknown[]): number {
@@ -176,9 +181,20 @@ function rowLooksLikeStatementSummary(row: unknown[]): boolean {
     "balancecarriedforward",
     "totaldebit",
     "totalcredit",
+    "totalpaid",
     "totalpayment",
     "totaltransaction",
   ].some((prefix) => compact.startsWith(prefix));
+}
+
+function rowLooksLikeSpreadsheetSectionMarker(
+  row: unknown[],
+  columns: Record<string, number>,
+): boolean {
+  const dateCell = normalizeHeader(row[columns.paymentDate]);
+  const amountCell = normalizeHeader(row[columns.amount]);
+  return /^fy\d{8}$/.test(dateCell)
+    || (amountCell === "i" && /^[a-z]+$/.test(dateCell));
 }
 
 function rowLooksLikePageFooter(row: unknown[]): boolean {
@@ -228,8 +244,11 @@ function parseRowsBelowHeader(
     .filter(({ row }) => row.some((value) => String(value ?? "").trim() !== ""));
 
   let indexedRows = allIndexedRows
-    .filter(({ row }) => !rowLooksLikeRepeatedHeader(row))
-    .filter(({ row }) => sourceLabel !== "PDF" || !rowLooksLikeStatementSummary(row));
+    .filter(({ row }) => !rowLooksLikeRepeatedHeader(row, sourceLabel === "PDF"))
+    .filter(({ row }) => !rowLooksLikeStatementSummary(row))
+    .filter(({ row }) =>
+      sourceLabel !== "spreadsheet" || !rowLooksLikeSpreadsheetSectionMarker(row, header.columns)
+    );
 
   if (sourceLabel === "PDF") {
     const paymentRows: typeof indexedRows = [];
@@ -251,7 +270,7 @@ function parseRowsBelowHeader(
           continue;
         }
       }
-      if (rowLooksLikeRepeatedHeader(entry.row)) {
+      if (rowLooksLikeRepeatedHeader(entry.row, true)) {
         if (!repeatedHeaderMatches(entry.row, header.columns)) {
           ambiguous = true;
           break;
@@ -361,7 +380,9 @@ function parseRowsBelowHeader(
       const errors: string[] = [];
       if (!paymentDate) errors.push("Enter a valid payment date.");
       if (!amount) errors.push("Enter a positive payment amount.");
-      if (!paymentReference) errors.push("Enter a payment reference or UTR.");
+      if (sourceLabel === "PDF" && !paymentReference) {
+        errors.push("Enter a payment reference or UTR.");
+      }
       if (!paymentMethod) errors.push("Use Cash, Cheque, UPI, or Bank Transfer as the payment method.");
 
       return {
@@ -530,7 +551,7 @@ export async function parseVendorPaymentPdf(buffer: Buffer): Promise<VendorPayme
       ],
     };
   }
-  const columnError = validateRequiredColumns(pdfRows, header);
+  const columnError = validateRequiredColumns(pdfRows, header, true);
   const allowedRepeatedHeadings = new Set(
     pdfRows
       .slice(0, header.rowIndex)

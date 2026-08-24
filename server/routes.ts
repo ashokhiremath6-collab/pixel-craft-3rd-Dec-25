@@ -10071,6 +10071,7 @@ If you cannot find any total amount at all, respond with:
         }
 
         const extension = path.extname(req.file.originalname).toLowerCase();
+        const isPdfImport = extension === ".pdf";
         const parsed = extension === ".pdf"
           ? await parseVendorPaymentPdf(req.file.buffer)
           : parseVendorPaymentSpreadsheet(req.file.buffer);
@@ -10087,10 +10088,22 @@ If you cannot find any total amount at all, respond with:
           existingRows.map((row) => row.paymentReference.trim().toLowerCase()),
         );
         const seenFileReferences = new Set<string>();
+        const historicalReferenceOccurrences = new Map<string, number>();
 
         const rows = parsed.rows.map((row) => {
+          let generatedHistoricalReference: string | undefined;
+          if (!isPdfImport && !row.paymentReference && row.paymentDate && row.amount) {
+            const referenceBase = `${row.paymentDate.replaceAll("-", "")}-${row.amount.replace(".", "")}`;
+            const occurrence = (historicalReferenceOccurrences.get(referenceBase) ?? 0) + 1;
+            historicalReferenceOccurrences.set(referenceBase, occurrence);
+            generatedHistoricalReference = `HIST-${referenceBase}-${occurrence}`;
+          }
+          const paymentReference = row.paymentReference || generatedHistoricalReference;
+          const notes = row.notes || (generatedHistoricalReference
+            ? "Historical import — no bank reference provided."
+            : undefined);
           const errors = [...row.errors];
-          const referenceKey = row.paymentReference?.trim().toLowerCase();
+          const referenceKey = paymentReference?.trim().toLowerCase();
           let status: "valid" | "invalid" | "duplicate" = errors.length > 0 ? "invalid" : "valid";
           let projectId: string | undefined;
           let projectName: string | undefined;
@@ -10128,10 +10141,10 @@ If you cannot find any total amount at all, respond with:
             vendorId,
             projectId,
             paymentDate: row.paymentDate,
-            paymentReference: row.paymentReference,
+            paymentReference,
             amount: row.amount,
             paymentMethod: row.paymentMethod,
-            notes: row.notes,
+            notes,
             createdBy: userId,
             orgId,
           };
@@ -10145,6 +10158,8 @@ If you cannot find any total amount at all, respond with:
 
           return {
             ...row,
+            paymentReference,
+            notes,
             projectId,
             projectName,
             errors,

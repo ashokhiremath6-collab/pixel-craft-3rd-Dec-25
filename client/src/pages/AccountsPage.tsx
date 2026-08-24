@@ -2119,7 +2119,7 @@ export default function AccountsPage() {
                 data-testid="input-vendor-payment-import"
               />
               <p className="text-xs text-muted-foreground">
-                Required columns: Date, Amount, and Reference/UTR. Optional columns: Payment Method, Project, and Notes. Scanned or image-only PDFs are not supported.
+                Required columns: Date and Amount (or Payment). Reference/UTR is optional for Excel and CSV historical imports. Optional columns: Payment Method, Project, and Notes. Text-based PDFs still require Reference/UTR; scanned or image-only PDFs are not supported.
               </p>
             </div>
 
