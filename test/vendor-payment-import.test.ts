@@ -4,10 +4,11 @@ import { randomUUID } from "crypto";
 import { inArray, eq } from "drizzle-orm";
 import supertest, { type SuperAgentTest } from "supertest";
 import * as XLSX from "xlsx";
+import PDFDocument from "pdfkit";
 import type { Express } from "express";
 import type { Server } from "http";
 import { db } from "../server/db";
-import { parseVendorPaymentSpreadsheet } from "../server/vendorPaymentImport";
+import { parseVendorPaymentPdf, parseVendorPaymentSpreadsheet } from "../server/vendorPaymentImport";
 import {
   backfillConfirmedPaymentRequestPayments,
   backfillVendorPaymentProjectIds,
@@ -33,6 +34,51 @@ function spreadsheetBuffer(rows: unknown[][]): Buffer {
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), "Payments");
   return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+}
+
+function paymentPdfBuffer(lines: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const document = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
+    const chunks: Buffer[] = [];
+    document.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    document.on("end", () => resolve(Buffer.concat(chunks)));
+    document.on("error", reject);
+    document.font("Courier").fontSize(8);
+    if (lines.length > 0) {
+      document.text(lines.join("\n"), { width: 760 });
+    } else {
+      document.rect(36, 36, 200, 100).stroke();
+    }
+    document.end();
+  });
+}
+
+function positionedPaymentPdfBuffer(pages: string[][][]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const document = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
+    const chunks: Buffer[] = [];
+    const columnX = [36, 145, 250, 385, 475, 610];
+    const columnWidths = [100, 95, 125, 80, 125, 190];
+    document.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    document.on("end", () => resolve(Buffer.concat(chunks)));
+    document.on("error", reject);
+    document.font("Courier").fontSize(8);
+    pages.forEach((rows, pageIndex) => {
+      if (pageIndex > 0) document.addPage({ size: "A4", layout: "landscape", margin: 36 });
+      let y = 50;
+      for (const row of rows) {
+        row.forEach((cell, columnIndex) => {
+          if (!cell) return;
+          document.text(cell, columnX[columnIndex], y, {
+            width: columnWidths[columnIndex],
+            lineBreak: false,
+          });
+        });
+        y += 18;
+      }
+    });
+    document.end();
+  });
 }
 
 describe("vendor payment spreadsheet parsing", () => {
@@ -75,6 +121,92 @@ describe("vendor payment spreadsheet parsing", () => {
     ]));
     expect(parsed.rows).toEqual([]);
     expect(parsed.fileErrors[0]).toMatch(/Reference \/ UTR/);
+  });
+});
+
+describe("vendor payment PDF parsing", () => {
+  it("extracts visually positioned columns across pages and ignores balances", async () => {
+    const header = ["Payment Date", "Paid Amount", "UTR Number", "Mode", "Project Name", "Narration"];
+    const parsed = await parseVendorPaymentPdf(await positionedPaymentPdfBuffer([
+      [
+        ["Vendor payment statement", "", "", "", "", ""],
+        header,
+        ["Opening Balance", "5000.00", "", "", "", ""],
+        ["12/05/2026", "1,250.50", "PDF-UTR-1001", "NEFT", "Coonoor", "First instalment"],
+        ["", "", "", "", "", "continued narration"],
+        ["", "", "", "", "", "Page 1 of 2"],
+      ],
+      [
+        ["Vendor payment statement", "", "", "", "", ""],
+        header,
+        ["31-03-2026", "400", "PDF-UPI-1002", "Google Pay", "", "Final payment"],
+        ["Closing Balance", "3350.00", "", "", "", ""],
+      ],
+    ]));
+
+    expect(parsed.fileErrors).toEqual([]);
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]).toMatchObject({
+      paymentDate: "2026-05-12",
+      amount: "1250.50",
+      paymentReference: "PDF-UTR-1001",
+      paymentMethod: "bank_transfer",
+      projectValue: "Coonoor",
+      notes: "First instalment continued narration",
+      errors: [],
+    });
+    expect(parsed.rows[1]).toMatchObject({
+      paymentDate: "2026-03-31",
+      amount: "400.00",
+      paymentReference: "PDF-UPI-1002",
+      paymentMethod: "upi",
+      notes: "Final payment",
+      errors: [],
+    });
+  });
+
+  it("blocks an interrupted PDF with a second payment table", async () => {
+    const header = ["Date", "Amount", "Reference", "Method", "Project", "Notes"];
+    const parsed = await parseVendorPaymentPdf(await positionedPaymentPdfBuffer([[
+      header,
+      ["2026-05-12", "100", "TABLE-ONE-UTR", "NEFT", "", ""],
+      ["Other payment section", "", "", "", "", ""],
+      header,
+      ["2026-05-13", "200", "TABLE-TWO-UTR", "UPI", "", ""],
+    ]]));
+
+    expect(parsed.rows).toEqual([]);
+    expect(parsed.fileErrors[0]).toMatch(/multiple or interrupted payment tables/i);
+  });
+
+  it("blocks a differently titled payment table on a later page", async () => {
+    const header = ["Date", "Amount", "Reference", "Method", "Project", "Notes"];
+    const parsed = await parseVendorPaymentPdf(await positionedPaymentPdfBuffer([
+      [
+        ["Vendor payment statement", "", "", "", "", ""],
+        header,
+        ["2026-05-12", "100", "FIRST-PAGE-UTR", "NEFT", "", ""],
+        ["", "", "", "", "", "Page 1 of 2"],
+      ],
+      [
+        ["Refunds and reversals", "", "", "", "", ""],
+        header,
+        ["2026-05-13", "200", "SECOND-PAGE-UTR", "UPI", "", ""],
+      ],
+    ]));
+
+    expect(parsed.rows).toEqual([]);
+    expect(parsed.fileErrors[0]).toMatch(/multiple or interrupted payment tables/i);
+  });
+
+  it("reports image-only and invalid PDF files without guessing rows", async () => {
+    const imageOnly = await parseVendorPaymentPdf(await paymentPdfBuffer([]));
+    expect(imageOnly.rows).toEqual([]);
+    expect(imageOnly.fileErrors[0]).toMatch(/No readable text/i);
+
+    const malformed = await parseVendorPaymentPdf(Buffer.from("%PDF-not-a-document"));
+    expect(malformed.rows).toEqual([]);
+    expect(malformed.fileErrors[0]).toMatch(/damaged|could not be read/i);
   });
 });
 
@@ -266,6 +398,12 @@ describe("vendor payment import API", () => {
     ["not a date", "zero", "IMPORT-UTR-2", "Cash", projectName, "Invalid row"],
   ]);
 
+  const pdfImportFile = () => positionedPaymentPdfBuffer([[
+    ["Date", "Amount", "Reference", "Payment Method", "Project", "Notes"],
+    ["2026-07-01", "825.50", "PDF-IMPORT-UTR", "NEFT", projectName, "PDF payment"],
+    ["2026-07-02", "900.00", "PDF-IMPORT-UTR", "UPI", projectName, "Repeated reference"],
+  ]]);
+
   it("previews valid, duplicate, and invalid rows without writing", async () => {
     const agent = await login(adminEmail);
     const response = await agent.post(`/api/vendors/${vendorAId}/payments/import`)
@@ -326,6 +464,53 @@ describe("vendor payment import API", () => {
     const rows = await db.select().from(vendorPayments)
       .where(eq(vendorPayments.paymentReference, "CONCURRENT-IMPORT-UTR"));
     expect(rows).toHaveLength(1);
+  });
+
+  it("previews and confirms a text-based PDF through the existing safeguards", async () => {
+    const agent = await login(adminEmail);
+    const preview = await agent.post(`/api/vendors/${vendorAId}/payments/import`)
+      .field("mode", "preview")
+      .attach("file", await pdfImportFile(), "vendor-payments.pdf");
+
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({
+      totalRows: 2,
+      validCount: 1,
+      duplicateCount: 1,
+      invalidCount: 0,
+    });
+    expect(preview.body.rows[0]).toMatchObject({
+      projectName,
+      paymentReference: "PDF-IMPORT-UTR",
+      status: "valid",
+    });
+    expect(await db.select().from(vendorPayments)
+      .where(eq(vendorPayments.paymentReference, "PDF-IMPORT-UTR"))).toHaveLength(0);
+
+    const confirmed = await agent.post(`/api/vendors/${vendorAId}/payments/import`)
+      .field("mode", "confirm")
+      .attach("file", await pdfImportFile(), "vendor-payments.pdf");
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(201);
+    expect(confirmed.body.importedCount).toBe(1);
+
+    const repeated = await agent.post(`/api/vendors/${vendorAId}/payments/import`)
+      .field("mode", "confirm")
+      .attach("file", await pdfImportFile(), "vendor-payments.pdf");
+    expect(repeated.status).toBe(400);
+    expect(repeated.body.validCount).toBe(0);
+    expect(await db.select().from(vendorPayments)
+      .where(eq(vendorPayments.paymentReference, "PDF-IMPORT-UTR"))).toHaveLength(1);
+  });
+
+  it("reports an image-only PDF during preview and writes no payments", async () => {
+    const agent = await login(adminEmail);
+    const response = await agent.post(`/api/vendors/${vendorAId}/payments/import`)
+      .field("mode", "preview")
+      .attach("file", await paymentPdfBuffer([]), "scanned-statement.pdf");
+
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.validCount).toBe(0);
+    expect(response.body.fileErrors[0]).toMatch(/No readable text/i);
   });
 
   it("does not allow an import into another workspace's vendor", async () => {

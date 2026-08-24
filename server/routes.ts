@@ -18,7 +18,6 @@ import { withRequestOrg } from "./tenantContext";
 import multer from "multer";
 import * as XLSX from "xlsx";
 import Papa from "papaparse";
-import pdfParse from "pdf-parse";
 import PDFDocument from "pdfkit";
 import ExcelJS from "exceljs";
 import fs from "fs";
@@ -85,9 +84,10 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import { parseBody } from "./lib/parseBody";
-import { parseVendorPaymentSpreadsheet } from "./vendorPaymentImport";
+import { parseVendorPaymentPdf, parseVendorPaymentSpreadsheet } from "./vendorPaymentImport";
 import { lockVendorPaymentLedger, vendorPaymentReferenceExists } from "./vendorPaymentDedup";
 import { dateOnlyInIndia } from "@shared/financialYear";
+import { extractPdfText } from "./pdfText";
 
 // Session configuration types
 declare module 'express-session' {
@@ -4003,10 +4003,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     },
     fileFilter: (_req, file, cb) => {
       const extension = path.extname(file.originalname).toLowerCase();
-      if ([".xlsx", ".xls", ".csv"].includes(extension)) {
+      if ([".xlsx", ".xls", ".csv", ".pdf"].includes(extension)) {
         cb(null, true);
       } else {
-        cb(new Error("Only Excel (.xlsx, .xls) and CSV files are supported."));
+        cb(new Error("Only Excel (.xlsx, .xls), CSV, and PDF files are supported."));
       }
     },
   });
@@ -4014,10 +4014,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     vendorPaymentImportUpload.single("file")(req, res, (error: any) => {
       if (!error) return next();
       if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
-        return res.status(400).json({ error: "The spreadsheet must be 15 MB or smaller." });
+        return res.status(400).json({ error: "The import file must be 15 MB or smaller." });
       }
       return res.status(400).json({
-        error: error?.message || "The spreadsheet could not be uploaded.",
+        error: error?.message || "The payment file could not be uploaded.",
       });
     });
   };
@@ -4458,8 +4458,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         };
       } else if (mimeType.includes('pdf') || (fileName && fileName.toLowerCase().endsWith('.pdf'))) {
         // Parse PDF file from buffer
-        const pdfData = await pdfParse(fileBuffer);
-        const text = pdfData.text;
+        const text = await extractPdfText(fileBuffer);
         
         // Extract quote information using pattern matching
         const result = extractQuoteDataFromPDF(text);
@@ -10063,7 +10062,7 @@ If you cannot find any total amount at all, respond with:
         const userId = req.user?.id;
         const orgId = req.orgId ?? req.user?.orgId ?? null;
         const mode = req.body?.mode === "confirm" ? "confirm" : "preview";
-        if (!req.file?.buffer) return res.status(400).json({ error: "Choose an Excel or CSV file to import." });
+        if (!req.file?.buffer) return res.status(400).json({ error: "Choose an Excel, CSV, or PDF file to import." });
         if (!orgId) return res.status(400).json({ error: "Select a workspace before importing payments." });
 
         const vendor = await storage.getVendor(vendorId);
@@ -10071,7 +10070,10 @@ If you cannot find any total amount at all, respond with:
           return res.status(404).json({ error: "Vendor not found." });
         }
 
-        const parsed = parseVendorPaymentSpreadsheet(req.file.buffer);
+        const extension = path.extname(req.file.originalname).toLowerCase();
+        const parsed = extension === ".pdf"
+          ? await parseVendorPaymentPdf(req.file.buffer)
+          : parseVendorPaymentSpreadsheet(req.file.buffer);
         const role = await getActiveRequestRole(req);
         const featureContext = await getEffectiveFeatureContext(req);
         const accessibleProjects = (await storage.getProjectsForUser(userId, role, orgId))
@@ -15266,8 +15268,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         try {
           const buf = await downloadObjectBuffer(file.filePath);
           if (!buf) { console.warn(`Portal submit: could not download ${file.fileName}`); return { total: null, subject: null }; }
-          const parsed = await pdfParse(buf);
-          const text = parsed.text;
+          const text = await extractPdfText(buf);
           console.log(`Portal submit: extracted ${text.length} chars from ${file.fileName}`);
 
           // Extract total

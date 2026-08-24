@@ -521,7 +521,7 @@ export default function AccountsPage() {
 
   const paymentImportMutation = useMutation({
     mutationFn: async (mode: "preview" | "confirm") => {
-      if (!selectedVendorId || !paymentImportFile) throw new Error("Choose a vendor and spreadsheet first.");
+      if (!selectedVendorId || !paymentImportFile) throw new Error("Choose a vendor and payment file first.");
       const formData = new FormData();
       formData.append("file", paymentImportFile);
       formData.append("mode", mode);
@@ -530,7 +530,7 @@ export default function AccountsPage() {
         body: formData,
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Failed to process the spreadsheet.");
+      if (!response.ok) throw new Error(result.error || "Failed to process the payment file.");
       return result as PaymentImportPreview;
     },
     onSuccess: (result, mode) => {
@@ -2101,17 +2101,17 @@ export default function AccountsPage() {
           <DialogHeader>
             <DialogTitle>Import payments for {selectedVendor?.name}</DialogTitle>
             <DialogDescription>
-              Upload an Excel or CSV file, review the detected payments, then add only the valid rows to this vendor ledger.
+              Upload an Excel, CSV, or text-based PDF file, review the detected payments, then add only the valid rows to this vendor ledger.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="vendor-payment-import-file">Payment spreadsheet</Label>
+              <Label htmlFor="vendor-payment-import-file">Payment file</Label>
               <Input
                 id="vendor-payment-import-file"
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.xls,.csv,.pdf"
                 onChange={(event) => {
                   setPaymentImportFile(event.target.files?.[0] || null);
                   setPaymentImportPreview(null);
@@ -2119,7 +2119,7 @@ export default function AccountsPage() {
                 data-testid="input-vendor-payment-import"
               />
               <p className="text-xs text-muted-foreground">
-                Required columns: Date, Amount, and Reference/UTR. Optional columns: Payment Method, Project, and Notes.
+                Required columns: Date, Amount, and Reference/UTR. Optional columns: Payment Method, Project, and Notes. Scanned or image-only PDFs are not supported.
               </p>
             </div>
 

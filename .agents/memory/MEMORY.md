@@ -24,3 +24,4 @@
 - [Legacy client portal unlock](legacy-client-portal-unlock.md) — projects without an in-app proposal are treated as past proposal stage and receive the normal Client portal.
 - [Client portal saved project IDs](client-portal-saved-project-ids.md) — revalidate persisted preview selections against current access or stale IDs make valid clients appear locked.
 - [Vendor payment reference serialization](vendor-payment-reference-serialization.md) — serialize ledger writers per vendor; legacy duplicates make a unique reference index unsafe.
+- [PDF.js needs exact-size byte arrays](pdfjs-exact-buffer.md) — copy pooled Node Buffers before parsing; older PDF.js may read bytes outside the file and report false xref corruption.
