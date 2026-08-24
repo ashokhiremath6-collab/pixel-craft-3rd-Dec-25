@@ -5,6 +5,10 @@ import { runMigrations } from "./migrate";
 import { WebhookHandlers } from "./webhookHandlers";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
+import {
+  backfillConfirmedPaymentRequestPayments,
+  backfillVendorPaymentProjectIds,
+} from "./vendorPaymentBackfill";
 
 const app = express();
 
@@ -424,32 +428,9 @@ app.use((req, res, next) => {
   }
 
   // Backfill vendor_payments for confirmed payment requests that never got a payment entry.
-  // Matches by payment_reference (UTR or PR-{id}) to avoid duplicates.
+  // Uses the same per-vendor lock and normalized reference check as request-time writers.
   try {
-    await db.execute(sql`
-      INSERT INTO vendor_payments (
-        id, vendor_id, payment_date, payment_reference, amount,
-        payment_method, notes, created_by, org_id, created_at
-      )
-      SELECT
-        gen_random_uuid(),
-        pr.vendor_id,
-        COALESCE(pr.client_paid_at::date, pr.confirmed_at::date, CURRENT_DATE),
-        COALESCE(pr.client_utr, 'PR-' || UPPER(SUBSTRING(pr.id::text, 1, 8))),
-        pr.amount::numeric,
-        'bank_transfer',
-        'Payment received from client. UTR: ' || COALESCE(pr.client_utr, 'N/A') || '. ' || pr.description,
-        COALESCE(pr.confirmed_by, pr.requested_by),
-        pr.org_id,
-        COALESCE(pr.confirmed_at, NOW())
-      FROM payment_requests pr
-      WHERE pr.status = 'confirmed'
-        AND COALESCE(pr.confirmed_by, pr.requested_by) IS NOT NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM vendor_payments vp
-          WHERE vp.payment_reference = COALESCE(pr.client_utr, 'PR-' || UPPER(SUBSTRING(pr.id::text, 1, 8)))
-        )
-    `);
+    await backfillConfirmedPaymentRequestPayments();
   } catch (err) {
     console.error("Failed to backfill vendor_payments for confirmed payment requests:", err);
   }
@@ -823,18 +804,9 @@ app.use((req, res, next) => {
 
   // ── Backfill project_id on vendor_payments entries created from payment request confirmations.
   // All historical confirmed payment requests had project_id omitted from the vendorPayments insert.
-  // Match by payment_reference = client_utr and copy the project_id across. Idempotent.
+  // Match by vendor, workspace, and normalized reference before copying the project. Idempotent.
   try {
-    await db.execute(sql`
-      UPDATE vendor_payments vp
-      SET project_id = pr.project_id
-      FROM payment_requests pr
-      WHERE pr.client_utr IS NOT NULL
-        AND pr.status = 'confirmed'
-        AND pr.project_id IS NOT NULL
-        AND vp.payment_reference = pr.client_utr
-        AND vp.project_id IS NULL
-    `);
+    await backfillVendorPaymentProjectIds();
     console.log("[startup] vendor_payments project_id backfill: completed.");
   } catch (err) {
     console.warn("[startup] vendor_payments project_id backfill skipped:", err);

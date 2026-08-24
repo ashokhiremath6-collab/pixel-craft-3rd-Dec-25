@@ -75,6 +75,7 @@ const PROJECT_MANAGER_DEFAULTS: ProjectFeatureKey[] = [
   "project_scheduling",
   "working_drawings",
   "works_orders",
+  "accounts",
   "sops",
   "meeting_minutes",
   "progress_reports",

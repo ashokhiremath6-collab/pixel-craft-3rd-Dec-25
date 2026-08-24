@@ -135,6 +135,7 @@ import {
   type InsertProjectMessage,
   type ProjectMessage,
 } from "@shared/schema";
+import { lockVendorPaymentLedger, vendorPaymentReferenceExists } from "./vendorPaymentDedup";
 import { randomUUID } from "crypto";
 import { db } from "./db";
 import { eq, inArray, isNull, and, or, desc, sql, asc, getTableColumns, gt, ne } from "drizzle-orm";
@@ -3348,13 +3349,26 @@ export class DBStorage implements IStorage {
 
   async createVendorPayment(payment: InsertVendorPayment): Promise<VendorPayment> {
     try {
-      const result = await db.insert(vendorPayments).values(payment).returning();
-      return result[0];
+      return await db.transaction(async (tx) => {
+        await lockVendorPaymentLedger(tx, payment.vendorId);
+        if (await vendorPaymentReferenceExists(tx, payment.vendorId, payment.paymentReference)) {
+          throw Object.assign(new Error("DUPLICATE_VENDOR_PAYMENT"), { code: "PAYMENT_DUPLICATE" });
+        }
+        const result = await tx.insert(vendorPayments).values(payment).returning();
+        return result[0];
+      });
     } catch (err: any) {
+      if (err?.code === "PAYMENT_DUPLICATE") throw err;
       if (err.message?.includes('column') && err.message?.includes('project_id')) {
         const { projectId, ...paymentWithoutProject } = payment as any;
-        const result = await db.insert(vendorPayments).values(paymentWithoutProject).returning();
-        return result[0];
+        return await db.transaction(async (tx) => {
+          await lockVendorPaymentLedger(tx, payment.vendorId);
+          if (await vendorPaymentReferenceExists(tx, payment.vendorId, payment.paymentReference)) {
+            throw Object.assign(new Error("DUPLICATE_VENDOR_PAYMENT"), { code: "PAYMENT_DUPLICATE" });
+          }
+          const result = await tx.insert(vendorPayments).values(paymentWithoutProject).returning();
+          return result[0];
+        });
       }
       throw err;
     }

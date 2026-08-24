@@ -29,6 +29,7 @@ import { format } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import * as XLSX from "xlsx";
+import { indianFinancialYearFor, isDateInIndianFinancialYear } from "@shared/financialYear";
 
 const INDIAN_BANKS = [
   "State Bank of India (SBI)",
@@ -131,6 +132,31 @@ interface PaymentRequestRow {
   ledgerAdded?: boolean | null;
 }
 
+interface PaymentImportRow {
+  rowNumber: number;
+  paymentDate?: string;
+  paymentReference?: string;
+  amount?: string;
+  paymentMethod?: string;
+  projectValue?: string;
+  projectName?: string;
+  notes?: string;
+  status: "valid" | "invalid" | "duplicate" | "imported";
+  errors: string[];
+}
+
+interface PaymentImportPreview {
+  mode: "preview" | "confirm";
+  fileName: string;
+  fileErrors: string[];
+  totalRows: number;
+  validCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  importedCount?: number;
+  rows: PaymentImportRow[];
+}
+
 const paymentRequestFormSchema = z.object({
   vendorId: z.string().min(1, "Select a vendor"),
   projectId: z.string().min(1, "Select a project"),
@@ -191,6 +217,9 @@ export default function AccountsPage() {
   const [paymentRequestVendorId, setPaymentRequestVendorId] = useState<string>("");
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null);
   const [isUploadingInvoice, setIsUploadingInvoice] = useState(false);
+  const [paymentImportDialogOpen, setPaymentImportDialogOpen] = useState(false);
+  const [paymentImportFile, setPaymentImportFile] = useState<File | null>(null);
+  const [paymentImportPreview, setPaymentImportPreview] = useState<PaymentImportPreview | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -199,6 +228,7 @@ export default function AccountsPage() {
 
   // Check if user has permission to add invoices/payments (admin or designer)
   const canManageAccounts = user?.role === 'admin' || user?.role === 'designer';
+  const canManagePaymentRequests = canManageAccounts || user?.role === 'project_manager';
 
   // Fetch all vendors
   const { data: vendors = [] } = useQuery<Vendor[]>({
@@ -297,7 +327,7 @@ export default function AccountsPage() {
   // Fetch payment requests (all)
   const { data: paymentRequestsList = [] } = useQuery<PaymentRequestRow[]>({
     queryKey: ['/api/payment-requests'],
-    enabled: canManageAccounts,
+    enabled: canManagePaymentRequests,
   });
 
   // Filter payment requests by selected project, then split recent vs history
@@ -481,6 +511,48 @@ export default function AccountsPage() {
       setDirectConfirmNotes("");
     },
     onError: () => toast({ variant: "destructive", title: "Failed to confirm payment" }),
+  });
+
+  const closePaymentImportDialog = () => {
+    setPaymentImportDialogOpen(false);
+    setPaymentImportFile(null);
+    setPaymentImportPreview(null);
+  };
+
+  const paymentImportMutation = useMutation({
+    mutationFn: async (mode: "preview" | "confirm") => {
+      if (!selectedVendorId || !paymentImportFile) throw new Error("Choose a vendor and spreadsheet first.");
+      const formData = new FormData();
+      formData.append("file", paymentImportFile);
+      formData.append("mode", mode);
+      const response = await fetch(`/api/vendors/${selectedVendorId}/payments/import`, {
+        method: "POST",
+        body: formData,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to process the spreadsheet.");
+      return result as PaymentImportPreview;
+    },
+    onSuccess: (result, mode) => {
+      if (mode === "preview") {
+        setPaymentImportPreview(result);
+        return;
+      }
+      toast({
+        title: "Payments imported",
+        description: `${result.importedCount ?? result.validCount} payment${(result.importedCount ?? result.validCount) === 1 ? "" : "s"} added to ${selectedVendor?.name || "the vendor ledger"}.`,
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
+      closePaymentImportDialog();
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: "Payment import failed",
+        description: error.message,
+      });
+    },
   });
 
   // Add invoice mutation
@@ -902,7 +974,7 @@ export default function AccountsPage() {
         <TabsList>
           <TabsTrigger value="ledger" data-testid="tab-vendor-ledger">Vendor Ledger</TabsTrigger>
           <TabsTrigger value="summary" data-testid="tab-payments-summary">Payments Summary</TabsTrigger>
-          {canManageAccounts && (
+          {canManagePaymentRequests && (
             <TabsTrigger value="requests">
               Payment Requests
               {recentRequests.length > 0 && (
@@ -912,7 +984,7 @@ export default function AccountsPage() {
               )}
             </TabsTrigger>
           )}
-          {canManageAccounts && historyRequests.length > 0 && (
+          {canManagePaymentRequests && historyRequests.length > 0 && (
             <TabsTrigger value="history">
               <Archive className="h-3.5 w-3.5 mr-1.5" />
               History
@@ -1372,6 +1444,20 @@ export default function AccountsPage() {
               </DialogContent>
             </Dialog>
 
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setPaymentImportFile(null);
+                setPaymentImportPreview(null);
+                setPaymentImportDialogOpen(true);
+              }}
+              data-testid="button-import-vendor-payments"
+            >
+              <Upload className="h-4 w-4 mr-2" />
+              Import Payments
+            </Button>
+
             {/* Edit Invoice Dialog */}
             <Dialog open={editInvoiceDialogOpen} onOpenChange={(open) => !open && handleCloseEditInvoice()}>
               <DialogContent className="max-w-[95vw] sm:max-w-lg max-h-[90vh] overflow-y-auto">
@@ -1775,7 +1861,7 @@ export default function AccountsPage() {
           />
         </TabsContent>
 
-        {canManageAccounts && (
+        {canManagePaymentRequests && (
           <TabsContent value="requests" className="space-y-3">
             {/* Vendor picker + action */}
             <Card>
@@ -1951,7 +2037,7 @@ export default function AccountsPage() {
           </TabsContent>
         )}
 
-        {canManageAccounts && historyRequests.length > 0 && (
+        {canManagePaymentRequests && historyRequests.length > 0 && (
           <TabsContent value="history" className="space-y-3">
             <Card>
               <CardHeader>
@@ -2006,6 +2092,147 @@ export default function AccountsPage() {
           </TabsContent>
         )}
       </Tabs>
+
+      <Dialog open={paymentImportDialogOpen} onOpenChange={(open) => {
+        if (!open) closePaymentImportDialog();
+        else setPaymentImportDialogOpen(true);
+      }}>
+        <DialogContent className="max-w-[95vw] sm:max-w-5xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Import payments for {selectedVendor?.name}</DialogTitle>
+            <DialogDescription>
+              Upload an Excel or CSV file, review the detected payments, then add only the valid rows to this vendor ledger.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="vendor-payment-import-file">Payment spreadsheet</Label>
+              <Input
+                id="vendor-payment-import-file"
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={(event) => {
+                  setPaymentImportFile(event.target.files?.[0] || null);
+                  setPaymentImportPreview(null);
+                }}
+                data-testid="input-vendor-payment-import"
+              />
+              <p className="text-xs text-muted-foreground">
+                Required columns: Date, Amount, and Reference/UTR. Optional columns: Payment Method, Project, and Notes.
+              </p>
+            </div>
+
+            {paymentImportPreview && (
+              <>
+                {paymentImportPreview.fileErrors.map((error) => (
+                  <Alert key={error} variant="destructive">
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertDescription>{error}</AlertDescription>
+                  </Alert>
+                ))}
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">Rows read</p>
+                      <p className="text-xl font-semibold">{paymentImportPreview.totalRows}</p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">Ready to import</p>
+                      <p className="text-xl font-semibold text-green-600">{paymentImportPreview.validCount}</p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">Duplicates</p>
+                      <p className="text-xl font-semibold">{paymentImportPreview.duplicateCount}</p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-3">
+                      <p className="text-xs text-muted-foreground">Invalid</p>
+                      <p className="text-xl font-semibold text-destructive">{paymentImportPreview.invalidCount}</p>
+                    </CardContent>
+                  </Card>
+                </div>
+
+                <div className="border rounded-md overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Row</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Reference / UTR</TableHead>
+                        <TableHead>Project</TableHead>
+                        <TableHead>Method</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                        <TableHead>Notes / issue</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {paymentImportPreview.rows.slice(0, 100).map((row) => (
+                        <TableRow key={`${row.rowNumber}-${row.paymentReference || "payment"}`}>
+                          <TableCell>{row.rowNumber}</TableCell>
+                          <TableCell>
+                            <Badge variant={row.status === "valid" || row.status === "imported" ? "default" : row.status === "invalid" ? "destructive" : "outline"}>
+                              {row.status === "valid" ? "Ready" : row.status === "duplicate" ? "Duplicate" : row.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{row.paymentDate || "—"}</TableCell>
+                          <TableCell className="font-mono text-xs">{row.paymentReference || "—"}</TableCell>
+                          <TableCell>{row.projectName || row.projectValue || "—"}</TableCell>
+                          <TableCell className="capitalize">{row.paymentMethod?.replace("_", " ") || "—"}</TableCell>
+                          <TableCell className="text-right">
+                            {row.amount ? `₹${Number(row.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}` : "—"}
+                          </TableCell>
+                          <TableCell className={row.errors.length > 0 ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
+                            {row.errors.join(" ") || row.notes || "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                {paymentImportPreview.rows.length > 100 && (
+                  <p className="text-xs text-muted-foreground">
+                    Showing the first 100 of {paymentImportPreview.rows.length} rows. All valid rows will be imported.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={closePaymentImportDialog}>Cancel</Button>
+            <Button
+              type="button"
+              variant={paymentImportPreview ? "outline" : "default"}
+              disabled={!paymentImportFile || paymentImportMutation.isPending}
+              onClick={() => paymentImportMutation.mutate("preview")}
+            >
+              {paymentImportMutation.isPending && !paymentImportPreview ? "Reading..." : paymentImportPreview ? "Review Again" : "Upload & Review"}
+            </Button>
+            {paymentImportPreview && (
+              <Button
+                type="button"
+                disabled={
+                  paymentImportPreview.validCount === 0
+                  || paymentImportPreview.fileErrors.length > 0
+                  || paymentImportMutation.isPending
+                }
+                onClick={() => paymentImportMutation.mutate("confirm")}
+                data-testid="button-confirm-vendor-payment-import"
+              >
+                {paymentImportMutation.isPending ? "Importing..." : `Import ${paymentImportPreview.validCount} Valid Payment${paymentImportPreview.validCount === 1 ? "" : "s"}`}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Request Payment Dialog (outside Tabs so it renders on any tab) ── */}
       <Dialog open={requestPaymentOpen} onOpenChange={setRequestPaymentOpen}>
@@ -2479,6 +2706,8 @@ interface PaymentsSummaryProps {
 function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, confirmedRequestRefs }: PaymentsSummaryProps) {
   const { toast } = useToast();
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
+  const financialYear = indianFinancialYearFor();
+  const financialYearPeriod = `1 Apr ${financialYear.startDate.slice(0, 4)} – 31 Mar ${financialYear.endDate.slice(0, 4)}`;
 
   // Build project name lookup
   const projectNameMap = projects.reduce((acc, p) => {
@@ -2488,13 +2717,16 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
 
   // Filter payments by project: match via vendor-project junction table, projectId stamped on the payment,
   // or UTR matching a confirmed payment request for this project (backward-compat for pre-fix entries)
-  const filteredPayments = projectVendorIds === null
+  const projectPayments = projectVendorIds === null
     ? allPayments
     : allPayments.filter(p =>
         projectVendorIds.has(p.vendorId) ||
         (p as any).projectId === projectId ||
         (confirmedRequestRefs && p.paymentReference && confirmedRequestRefs.has(p.paymentReference))
       );
+  const filteredPayments = projectPayments.filter((payment) =>
+    isDateInIndianFinancialYear(payment.paymentDate, financialYear),
+  );
 
   // Group filtered payments by vendor
   const vendorPayments = filteredPayments.reduce((acc, payment) => {
@@ -2556,6 +2788,13 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
   return (
     <div className="space-y-3">
       {/* Summary Cards and Export */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-sm font-medium">Current financial year</p>
+          <p className="text-xs text-muted-foreground">{financialYear.label} · {financialYearPeriod}</p>
+        </div>
+        <Badge variant="outline">{financialYear.label}</Badge>
+      </div>
       <div className="flex items-end justify-between gap-3">
         <div className="grid gap-3 md:grid-cols-2 flex-1">
           <Card>
@@ -2594,7 +2833,9 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
             <div className="text-center text-muted-foreground">
               <Banknote className="h-10 w-10 mx-auto mb-2 opacity-50" />
               <p className="text-sm">
-                {projectId ? "No payments recorded for this project" : "No payment records found"}
+                {projectId
+                  ? `No payments recorded for this project in ${financialYear.label}`
+                  : `No payment records found in ${financialYear.label}`}
               </p>
             </div>
           </CardContent>

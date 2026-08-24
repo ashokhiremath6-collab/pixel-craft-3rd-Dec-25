@@ -85,6 +85,9 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import { parseBody } from "./lib/parseBody";
+import { parseVendorPaymentSpreadsheet } from "./vendorPaymentImport";
+import { lockVendorPaymentLedger, vendorPaymentReferenceExists } from "./vendorPaymentDedup";
+import { dateOnlyInIndia } from "@shared/financialYear";
 
 // Session configuration types
 declare module 'express-session' {
@@ -3991,6 +3994,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     }
   });
+
+  const vendorPaymentImportUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 15 * 1024 * 1024,
+      files: 1,
+    },
+    fileFilter: (_req, file, cb) => {
+      const extension = path.extname(file.originalname).toLowerCase();
+      if ([".xlsx", ".xls", ".csv"].includes(extension)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only Excel (.xlsx, .xls) and CSV files are supported."));
+      }
+    },
+  });
+  const uploadVendorPaymentImport: express.RequestHandler = (req, res, next) => {
+    vendorPaymentImportUpload.single("file")(req, res, (error: any) => {
+      if (!error) return next();
+      if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+        return res.status(400).json({ error: "The spreadsheet must be 15 MB or smaller." });
+      }
+      return res.status(400).json({
+        error: error?.message || "The spreadsheet could not be uploaded.",
+      });
+    });
+  };
 
   // Configure multer for moodboard uploads (using memoryStorage for object storage)
   const uploadMoodboard = multer({
@@ -10022,18 +10052,217 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
-  app.post("/api/vendors/:vendorId/payments", requireAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
+  app.post(
+    "/api/vendors/:vendorId/payments/import",
+    requireAdmin,
+    requireFeatureOnAnyProject("accounts"),
+    uploadVendorPaymentImport,
+    async (req: any, res) => {
+      try {
+        const { vendorId } = req.params;
+        const userId = req.user?.id;
+        const orgId = req.orgId ?? req.user?.orgId ?? null;
+        const mode = req.body?.mode === "confirm" ? "confirm" : "preview";
+        if (!req.file?.buffer) return res.status(400).json({ error: "Choose an Excel or CSV file to import." });
+        if (!orgId) return res.status(400).json({ error: "Select a workspace before importing payments." });
+
+        const vendor = await storage.getVendor(vendorId);
+        if (!vendor || vendor.orgId !== orgId) {
+          return res.status(404).json({ error: "Vendor not found." });
+        }
+
+        const parsed = parseVendorPaymentSpreadsheet(req.file.buffer);
+        const role = await getActiveRequestRole(req);
+        const featureContext = await getEffectiveFeatureContext(req);
+        const accessibleProjects = (await storage.getProjectsForUser(userId, role, orgId))
+          .filter((project: any) => hasFeatureOnProject(featureContext, project.id, "accounts"));
+
+        const { vendorPayments: vp } = await import("@shared/schema");
+        const existingRows = await db.select({ paymentReference: vp.paymentReference })
+          .from(vp)
+          .where(eq(vp.vendorId, vendorId));
+        const existingReferences = new Set(
+          existingRows.map((row) => row.paymentReference.trim().toLowerCase()),
+        );
+        const seenFileReferences = new Set<string>();
+
+        const rows = parsed.rows.map((row) => {
+          const errors = [...row.errors];
+          const referenceKey = row.paymentReference?.trim().toLowerCase();
+          let status: "valid" | "invalid" | "duplicate" = errors.length > 0 ? "invalid" : "valid";
+          let projectId: string | undefined;
+          let projectName: string | undefined;
+
+          if (referenceKey) {
+            if (existingReferences.has(referenceKey) || seenFileReferences.has(referenceKey)) {
+              errors.push(existingReferences.has(referenceKey)
+                ? "This payment reference already exists in the vendor ledger."
+                : "This payment reference is repeated in the uploaded file.");
+              status = "duplicate";
+            } else {
+              seenFileReferences.add(referenceKey);
+            }
+          }
+
+          if (row.projectValue) {
+            const projectValue = row.projectValue.trim().toLowerCase();
+            const matches = accessibleProjects.filter((project: any) =>
+              project.id.toLowerCase() === projectValue
+              || project.projectName?.trim().toLowerCase() === projectValue,
+            );
+            if (matches.length === 0) {
+              errors.push(`Project "${row.projectValue}" was not found or Accounts access is not enabled.`);
+              status = "invalid";
+            } else if (matches.length > 1) {
+              errors.push(`Project "${row.projectValue}" matches more than one project.`);
+              status = "invalid";
+            } else {
+              projectId = matches[0].id;
+              projectName = matches[0].projectName;
+            }
+          }
+
+          const paymentData = {
+            vendorId,
+            projectId,
+            paymentDate: row.paymentDate,
+            paymentReference: row.paymentReference,
+            amount: row.amount,
+            paymentMethod: row.paymentMethod,
+            notes: row.notes,
+            createdBy: userId,
+            orgId,
+          };
+          if (errors.length === 0) {
+            const validation = insertVendorPaymentSchema.safeParse(paymentData);
+            if (!validation.success) {
+              errors.push("The payment data failed validation.");
+              status = "invalid";
+            }
+          }
+
+          return {
+            ...row,
+            projectId,
+            projectName,
+            errors,
+            status: errors.length === 0 ? "valid" as const : status,
+            paymentData,
+          };
+        });
+
+        const validRows = rows.filter((row) => row.errors.length === 0);
+        const duplicateCount = rows.filter((row) => row.status === "duplicate").length;
+        const invalidCount = rows.length - validRows.length - duplicateCount;
+        const responseBase = {
+          fileName: req.file.originalname,
+          columns: parsed.columns,
+          fileErrors: parsed.fileErrors,
+          totalRows: rows.length,
+          validCount: validRows.length,
+          duplicateCount,
+          invalidCount,
+          rows: rows.map(({ paymentData: _paymentData, ...row }) => row),
+        };
+
+        if (mode === "preview") return res.json({ mode, ...responseBase });
+        if (parsed.fileErrors.length > 0) {
+          return res.status(400).json({ error: parsed.fileErrors[0], ...responseBase });
+        }
+        if (validRows.length === 0) {
+          return res.status(400).json({ error: "There are no valid payments to import.", ...responseBase });
+        }
+
+        const importResult = await db.transaction(async (tx) => {
+          await lockVendorPaymentLedger(tx, vendorId);
+          const insertableRows = [];
+          const racedReferences: string[] = [];
+          for (const row of validRows) {
+            if (await vendorPaymentReferenceExists(tx, vendorId, row.paymentData.paymentReference!)) {
+              racedReferences.push(row.paymentData.paymentReference!);
+            } else {
+              insertableRows.push(row);
+            }
+          }
+          const inserted = insertableRows.length > 0
+            ? await tx.insert(vp).values(insertableRows.map((row) => row.paymentData as any)).returning()
+            : [];
+          return { inserted, racedReferences };
+        });
+        const racedReferenceKeys = new Set(importResult.racedReferences.map((reference) => reference.trim().toLowerCase()));
+        rows.forEach((row) => {
+          if (row.paymentReference && racedReferenceKeys.has(row.paymentReference.trim().toLowerCase())) {
+            row.errors.push("This payment reference was added to the vendor ledger while the import was being confirmed.");
+            row.status = "duplicate";
+          }
+        });
+        const finalValidCount = rows.filter((row) => row.errors.length === 0).length;
+        const finalDuplicateCount = rows.filter((row) => row.status === "duplicate").length;
+        const finalInvalidCount = rows.length - finalValidCount - finalDuplicateCount;
+        const finalRows = rows.map(({ paymentData: _paymentData, ...row }) => row);
+
+        if (importResult.inserted.length > 0) try {
+          const user = await storage.getUser(userId);
+          await storage.createActivity({
+            userId,
+            userName: user?.firstName && user?.lastName
+              ? `${user.firstName} ${user.lastName}`
+              : user?.email || "Unknown User",
+            userEmail: user?.email || "",
+            orgId,
+            projectId: null,
+            activityType: "vendor_payment",
+            fileName: `Imported payments for ${vendor.name}`,
+            description: `Imported ${importResult.inserted.length} payment${importResult.inserted.length === 1 ? "" : "s"} into ${vendor.name}'s ledger`,
+            metadata: {
+              vendorId,
+              vendorName: vendor.name,
+              importedCount: importResult.inserted.length,
+              skippedCount: rows.length - importResult.inserted.length,
+              sourceFileName: req.file.originalname,
+            },
+          });
+        } catch (activityError) {
+          console.error("Vendor payment import activity error:", activityError);
+        }
+
+        res.status(importResult.inserted.length > 0 ? 201 : 200).json({
+          mode,
+          ...responseBase,
+          validCount: finalValidCount,
+          duplicateCount: finalDuplicateCount,
+          invalidCount: finalInvalidCount,
+          importedCount: importResult.inserted.length,
+          rows: finalRows.map((row) => ({
+            ...row,
+            status: row.errors.length === 0 ? "imported" : row.status,
+          })),
+        });
+      } catch (error: any) {
+        console.error("Vendor payment import error:", error);
+        if (error instanceof z.ZodError) {
+          return res.status(400).json({ error: "Invalid payment data", details: error.errors });
+        }
+        if (error?.code === "LIMIT_FILE_SIZE") {
+          return res.status(400).json({ error: "The spreadsheet must be 15 MB or smaller." });
+        }
+        res.status(500).json({ error: error?.message || "Failed to import vendor payments." });
+      }
+    },
+  );
+
+  app.post("/api/vendors/:vendorId/payments", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
-      const sessionOrgId = (req.user as any).orgId;
+      const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId;
 
       // Resolve orgId: prefer vendor's own orgId so the payment is correctly scoped
       const vendor = await storage.getVendor(vendorId);
-      if (vendor?.orgId && sessionOrgId && vendor.orgId !== sessionOrgId) {
+      if (!vendor || !sessionOrgId || vendor.orgId !== sessionOrgId) {
         return res.status(404).json({ error: "Vendor not found" });
       }
-      const paymentOrgId = vendor?.orgId || sessionOrgId;
+      const paymentOrgId = sessionOrgId;
 
       const paymentData = insertVendorPaymentSchema.parse({
         ...req.body,
@@ -10041,10 +10270,14 @@ If you cannot find any total amount at all, respond with:
         createdBy: userId,
         orgId: paymentOrgId,
       });
+      if (paymentData.projectId) {
+        if (!await checkProjectFeature(req, res, paymentData.projectId, "accounts")) return;
+      }
 
       // Resolve a matching open payment request so recording a ledger payment
       // also closes the request (no separate "Mark as Paid" step needed).
       let matchedRequest: any = null;
+      let linkedRequest: any = null;
       try {
         const { eq, and, inArray } = await import("drizzle-orm");
         const explicitId = typeof req.body?.paymentRequestId === "string" ? req.body.paymentRequestId : null;
@@ -10055,7 +10288,9 @@ If you cannot find any total amount at all, respond with:
               eq(paymentRequests.vendorId, vendorId),
               eq(paymentRequests.orgId, paymentOrgId),
             )).limit(1);
-          if (pr && pr.status !== "confirmed") matchedRequest = pr;
+          if (!pr) return res.status(404).json({ error: "Payment request not found." });
+          linkedRequest = pr;
+          if (pr.status !== "confirmed") matchedRequest = pr;
         } else {
           // Auto-match: exactly one open request for this vendor with the same amount
           // (and same project when both sides specify one).
@@ -10069,14 +10304,17 @@ If you cannot find any total amount at all, respond with:
             Number(pr.amount) === Number(paymentData.amount) &&
             (!paymentData.projectId || !pr.projectId || pr.projectId === paymentData.projectId)
           );
-          if (candidates.length === 1) matchedRequest = candidates[0];
+          if (candidates.length === 1) {
+            matchedRequest = candidates[0];
+            linkedRequest = candidates[0];
+          }
         }
         // Canonicalize the reference so the ledgerAdded EXISTS check always matches:
         // a linked payment must carry the request's UTR (or PR- fallback) as reference.
-        if (matchedRequest) {
-          const canonicalRef = matchedRequest.clientUtr
+        if (linkedRequest) {
+          const canonicalRef = linkedRequest.clientUtr
             || paymentData.paymentReference
-            || `PR-${matchedRequest.id.substring(0, 8).toUpperCase()}`;
+            || `PR-${linkedRequest.id.substring(0, 8).toUpperCase()}`;
           if (paymentData.paymentReference && paymentData.paymentReference !== canonicalRef) {
             paymentData.notes = [paymentData.notes, `Entered reference: ${paymentData.paymentReference}`]
               .filter(Boolean).join(" | ");
@@ -10085,6 +10323,10 @@ If you cannot find any total amount at all, respond with:
         }
       } catch (matchErr) {
         console.error("Vendor payment → payment request match error:", matchErr);
+      }
+      if (linkedRequest?.projectId) {
+        if (!await checkProjectFeature(req, res, linkedRequest.projectId, "accounts")) return;
+        paymentData.projectId = linkedRequest.projectId;
       }
 
       // Dedup guard: reject if same vendor + same reference already exists
@@ -10107,6 +10349,13 @@ If you cannot find any total amount at all, respond with:
       let payment: any;
       try {
         payment = await db.transaction(async (tx) => {
+          await lockVendorPaymentLedger(tx, vendorId);
+          if (
+            paymentData.paymentReference
+            && await vendorPaymentReferenceExists(tx, vendorId, paymentData.paymentReference)
+          ) {
+            throw Object.assign(new Error("DUPLICATE_VENDOR_PAYMENT"), { code: "PAYMENT_DUPLICATE" });
+          }
           if (matchedRequest) {
             const [claimed] = await tx.update(paymentRequests)
               .set({
@@ -10130,6 +10379,9 @@ If you cannot find any total amount at all, respond with:
           return created;
         });
       } catch (txErr: any) {
+        if (txErr?.code === "PAYMENT_DUPLICATE") {
+          return res.status(409).json({ error: "A payment with this reference already exists for this vendor." });
+        }
         if (txErr?.code === "PR_CONFLICT") {
           return res.status(409).json({ error: "This payment request was already confirmed. Refresh and check the ledger before recording again." });
         }
@@ -18283,7 +18535,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // Create a payment request (admin + designer)
+  // Create a payment request (admin + designer + project manager with Accounts access)
   app.post("/api/payment-requests", requireAuth, async (req: any, res) => {
     try {
       // Use the ACTIVE workspace org (req.orgId is stamped by requireAuth) — never the
@@ -18301,10 +18553,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(400).json({ error: "A project must be selected so the client can be notified." });
       }
 
-      // Only admin and designer roles (in the ACTIVE workspace) can send payment requests
+      // Only staff finance roles in the ACTIVE workspace can send payment requests.
       const userRoleName = await getActiveRequestRole(req);
-      if (userRoleName !== 'admin' && userRoleName !== 'designer') {
-        return res.status(403).json({ error: "Only admins and designers can send payment requests." });
+      if (!["admin", "designer", "project_manager"].includes(userRoleName)) {
+        return res.status(403).json({ error: "Only admins, designers, and project managers can send payment requests." });
       }
 
       // Verify project exists + belongs to the ACTIVE org before inserting
@@ -18405,8 +18657,8 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // List payment requests (designer/admin view) — filtered to accessible projects
-  app.get("/api/payment-requests", requireAdmin, async (req: any, res) => {
+  // List payment requests for staff — filtered to accessible Accounts projects
+  app.get("/api/payment-requests", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.orgId ?? req.user?.orgId;
       const userId = req.user?.id;
@@ -18657,7 +18909,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Designer acknowledges client payment and marks confirmed (only from client_paid state)
-  app.patch("/api/payment-requests/:id/confirm", requireAdmin, async (req: any, res) => {
+  app.patch("/api/payment-requests/:id/confirm", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
       const confirmedBy = req.user?.id;
@@ -18666,47 +18918,56 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { paymentDate, notes } = req.body || {};
 
       // Active role + active-org ownership + concrete accounts feature enforcement.
-      if (!await loadPaymentRequestForStaff(req, res, id)) return;
+      const existingRequest = await loadPaymentRequestForStaff(req, res, id);
+      if (!existingRequest) return;
+      const resolvedDate = paymentDate
+        || (existingRequest.clientPaidAt
+          ? dateOnlyInIndia(existingRequest.clientPaidAt)
+          : dateOnlyInIndia());
+      const resolvedReference = existingRequest.clientUtr || `PR-${existingRequest.id.substring(0, 8).toUpperCase()}`;
+      const resolvedNotes = notes || `Payment received from client. UTR: ${existingRequest.clientUtr || "N/A"}. ${existingRequest.description}`;
+      const { vendorPayments: vp } = await import("@shared/schema");
 
-      // Enforce state machine: only client_paid -> confirmed is valid; scope to org
-      const [pr] = await db.update(paymentRequests)
-        .set({ status: "confirmed", confirmedAt: new Date(), confirmedBy })
-        .where(and(
-          eq(paymentRequests.id, id),
-          eq(paymentRequests.orgId, orgId),
-          eq(paymentRequests.status, "client_paid")
-        ))
-        .returning();
-
-      if (!pr) return res.status(404).json({ error: "Not found or not in client_paid state" });
-
-      // Auto-create only the payment (credit) entry — no invoice, invoices are entered manually
       try {
-        const resolvedDate = paymentDate
-          || (pr.clientPaidAt ? pr.clientPaidAt.toISOString().substring(0, 10) : new Date().toISOString().substring(0, 10));
-        const resolvedReference = pr.clientUtr || `PR-${pr.id.substring(0, 8).toUpperCase()}`;
-        const resolvedNotes = notes || `Payment received from client. UTR: ${pr.clientUtr || "N/A"}. ${pr.description}`;
-        const { vendorPayments: vp } = await import("@shared/schema");
-        const { eq: eqP } = await import("drizzle-orm");
-        const existing = await db.select({ id: vp.id }).from(vp).where(eqP(vp.paymentReference, resolvedReference)).limit(1);
-        if (existing.length === 0) {
-          await storage.createVendorPayment({
-            vendorId: pr.vendorId,
-            projectId: pr.projectId || undefined,
+        const pr = await db.transaction(async (tx) => {
+          await lockVendorPaymentLedger(tx, existingRequest.vendorId);
+          if (await vendorPaymentReferenceExists(tx, existingRequest.vendorId, resolvedReference)) {
+            throw Object.assign(new Error("DUPLICATE_VENDOR_PAYMENT"), { code: "PAYMENT_DUPLICATE" });
+          }
+          const [updated] = await tx.update(paymentRequests)
+            .set({ status: "confirmed", confirmedAt: new Date(), confirmedBy })
+            .where(and(
+              eq(paymentRequests.id, id),
+              eq(paymentRequests.orgId, orgId),
+              eq(paymentRequests.status, "client_paid"),
+            ))
+            .returning();
+          if (!updated) {
+            throw Object.assign(new Error("PAYMENT_REQUEST_STATE_CONFLICT"), { code: "PR_CONFLICT" });
+          }
+          await tx.insert(vp).values({
+            vendorId: updated.vendorId,
+            projectId: updated.projectId || undefined,
             paymentDate: resolvedDate,
-            amount: pr.amount,
+            amount: updated.amount,
             paymentReference: resolvedReference,
             paymentMethod: "bank_transfer",
             notes: resolvedNotes,
             createdBy: confirmedBy,
-            orgId: pr.orgId || orgId,
+            orgId: updated.orgId || orgId,
           });
+          return updated;
+        });
+        res.json(pr);
+      } catch (transactionError: any) {
+        if (transactionError?.code === "PAYMENT_DUPLICATE") {
+          return res.status(409).json({ error: "A ledger payment with this reference already exists. The request was not confirmed." });
         }
-      } catch (payErr) {
-        console.error("PATCH /api/payment-requests/:id/confirm — payment entry error:", payErr);
+        if (transactionError?.code === "PR_CONFLICT") {
+          return res.status(409).json({ error: "This payment request is no longer awaiting confirmation." });
+        }
+        throw transactionError;
       }
-
-      res.json(pr);
     } catch (err) {
       console.error("PATCH /api/payment-requests/:id/confirm error:", err);
       res.status(500).json({ error: "Failed to confirm payment request" });
@@ -18714,7 +18975,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // Direct confirm: designer marks a pending/acknowledged request as paid without client portal
-  app.patch("/api/payment-requests/:id/direct-confirm", requireAdmin, async (req: any, res) => {
+  app.patch("/api/payment-requests/:id/direct-confirm", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
       const confirmedBy = req.user?.id;
@@ -18722,61 +18983,69 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and, inArray } = await import("drizzle-orm");
       const { paymentDate, utr, notes } = req.body || {};
 
+      const resolvedDate = paymentDate || dateOnlyInIndia();
+
       // Active role + active-org ownership + concrete accounts feature enforcement.
-      if (!await loadPaymentRequestForStaff(req, res, id)) return;
+      const existingRequest = await loadPaymentRequestForStaff(req, res, id);
+      if (!existingRequest) return;
+      const resolvedReference = utr || existingRequest.clientUtr || `PR-${existingRequest.id.substring(0, 8).toUpperCase()}`;
+      const resolvedNotes = notes || `Payment recorded directly by studio. UTR: ${utr || "N/A"}. ${existingRequest.description}`;
+      const { vendorPayments: vp } = await import("@shared/schema");
 
-      const resolvedDate = paymentDate || new Date().toISOString().substring(0, 10);
-
-      const [pr] = await db.update(paymentRequests)
-        .set({
-          status: "confirmed",
-          confirmedAt: new Date(),
-          confirmedBy,
-          ...(utr ? { clientUtr: utr } : {}),
-          clientPaidAt: new Date(resolvedDate),
-        })
-        .where(and(
-          eq(paymentRequests.id, id),
-          eq(paymentRequests.orgId, orgId),
-          inArray(paymentRequests.status, ["pending", "acknowledged", "client_paid"])
-        ))
-        .returning();
-
-      if (!pr) return res.status(404).json({ error: "Not found or already confirmed" });
-
-      // Auto-create only the payment (credit) entry — no invoice, invoices are entered manually
       try {
-        const resolvedReference = utr || pr.clientUtr || `PR-${pr.id.substring(0, 8).toUpperCase()}`;
-        const resolvedNotes = notes || `Payment recorded directly by studio. UTR: ${utr || "N/A"}. ${pr.description}`;
-        const { vendorPayments: vp } = await import("@shared/schema");
-        const { eq: eqP } = await import("drizzle-orm");
-        const existing = await db.select({ id: vp.id }).from(vp).where(eqP(vp.paymentReference, resolvedReference)).limit(1);
-        if (existing.length === 0) {
-          await storage.createVendorPayment({
-            vendorId: pr.vendorId,
-            projectId: pr.projectId || undefined,
+        const pr = await db.transaction(async (tx) => {
+          await lockVendorPaymentLedger(tx, existingRequest.vendorId);
+          if (await vendorPaymentReferenceExists(tx, existingRequest.vendorId, resolvedReference)) {
+            throw Object.assign(new Error("DUPLICATE_VENDOR_PAYMENT"), { code: "PAYMENT_DUPLICATE" });
+          }
+          const [updated] = await tx.update(paymentRequests)
+            .set({
+              status: "confirmed",
+              confirmedAt: new Date(),
+              confirmedBy,
+              ...(utr ? { clientUtr: utr } : {}),
+              clientPaidAt: new Date(resolvedDate),
+            })
+            .where(and(
+              eq(paymentRequests.id, id),
+              eq(paymentRequests.orgId, orgId),
+              inArray(paymentRequests.status, ["pending", "acknowledged", "client_paid"]),
+            ))
+            .returning();
+          if (!updated) {
+            throw Object.assign(new Error("PAYMENT_REQUEST_STATE_CONFLICT"), { code: "PR_CONFLICT" });
+          }
+          await tx.insert(vp).values({
+            vendorId: updated.vendorId,
+            projectId: updated.projectId || undefined,
             paymentDate: resolvedDate,
-            amount: pr.amount,
+            amount: updated.amount,
             paymentReference: resolvedReference,
             paymentMethod: "bank_transfer",
             notes: resolvedNotes,
             createdBy: confirmedBy,
-            orgId: pr.orgId || orgId,
+            orgId: updated.orgId || orgId,
           });
+          return updated;
+        });
+        res.json(pr);
+      } catch (transactionError: any) {
+        if (transactionError?.code === "PAYMENT_DUPLICATE") {
+          return res.status(409).json({ error: "A ledger payment with this reference already exists. The request was not confirmed." });
         }
-      } catch (payErr) {
-        console.error("PATCH /api/payment-requests/:id/direct-confirm — payment entry error:", payErr);
+        if (transactionError?.code === "PR_CONFLICT") {
+          return res.status(409).json({ error: "This payment request is no longer awaiting confirmation." });
+        }
+        throw transactionError;
       }
-
-      res.json(pr);
     } catch (err) {
       console.error("PATCH /api/payment-requests/:id/direct-confirm error:", err);
       res.status(500).json({ error: "Failed to confirm payment request" });
     }
   });
 
-  // Delete a payment request (admin only)
-  app.delete("/api/payment-requests/:id", requireAdmin, async (req: any, res) => {
+  // Delete a payment request for an accessible Accounts project
+  app.delete("/api/payment-requests/:id", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
       const orgId = req.orgId ?? req.user?.orgId;
@@ -18800,8 +19069,8 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // Cancel a payment request (admin only, pending or client_paid → cancelled)
-  app.patch("/api/payment-requests/:id/cancel", requireAdmin, async (req: any, res) => {
+  // Cancel a payment request for an accessible Accounts project
+  app.patch("/api/payment-requests/:id/cancel", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const { id } = req.params;
       const orgId = req.orgId ?? req.user?.orgId;
