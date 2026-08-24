@@ -2205,6 +2205,20 @@ export default function AccountsPage() {
                     </TableBody>
                   </Table>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-4 py-3 text-sm">
+                  <span className="font-medium">
+                    Total of ready payments
+                    <span className="ml-2 text-muted-foreground">
+                      ({paymentImportPreview.rows.filter((row) => row.status === "valid").length} payment{paymentImportPreview.rows.filter((row) => row.status === "valid").length === 1 ? "" : "s"})
+                    </span>
+                  </span>
+                  <span className="text-base font-semibold tabular-nums">
+                    ₹{paymentImportPreview.rows
+                      .filter((row) => row.status === "valid")
+                      .reduce((total, row) => total + (Number(row.amount) || 0), 0)
+                      .toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
                 {paymentImportPreview.rows.length > 100 && (
                   <p className="text-xs text-muted-foreground">
                     Showing the first 100 of {paymentImportPreview.rows.length} rows. All valid rows will be imported.
