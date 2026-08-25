@@ -120,6 +120,7 @@ export default function MoodboardsPage() {
   const [description, setDescription] = useState("");
   const [tags, setTags] = useState("");
   const [canvaLink, setCanvaLink] = useState("");
+  const [externalLinkTitle, setExternalLinkTitle] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [selectedFolder, setSelectedFolder] = useState<string>(""); // For working drawings folder
   const [selectedRoomType, setSelectedRoomType] = useState<string>(""); // For renders room type
@@ -168,7 +169,7 @@ export default function MoodboardsPage() {
         title: "Working Drawings",
         description: "Upload and manage your technical drawings for client presentations",
         uploadButton: "Upload Working Drawing",
-        linkLabel: "Upload Link",
+        linkLabel: "Link CAD Drawing",
         emptyState: "No working drawings yet",
         emptyStateDescription: "Upload your first working drawing to get started",
         successTitle: "Working drawing uploaded",
@@ -178,17 +179,17 @@ export default function MoodboardsPage() {
         uploadFailedTitle: "Upload failed",
         deleteFailedTitle: "Delete failed",
         dropzoneText: "Drop your working drawing here, or click to browse",
-        linkOnlyError: "Please enter a link",
-        linkAddedTitle: "Success",
-        linkAddedDescription: "Link added to working drawing",
+        linkOnlyError: "Please enter a valid CAD platform link",
+        linkAddedTitle: "CAD drawing linked",
+        linkAddedDescription: "The external CAD drawing has been added to Working Drawings.",
         updateFailedTitle: "Error",
         updateFailedDescription: "Failed to update working drawing",
-        linkFieldLabel: "Upload Link",
-        linkFieldPlaceholder: "https://...",
-        linkFieldDescription: "Paste your design link here",
-        saveOnlyLinkButton: "Save Link Only",
+        linkFieldLabel: "External CAD Platform Link",
+        linkFieldPlaceholder: "https://acc.autodesk.com/...",
+        linkFieldDescription: "Paste a link from Autodesk Docs, AutoCAD Web, BIM 360, or another CAD platform. Access remains controlled by that platform.",
+        saveOnlyLinkButton: "Link CAD Drawing",
         listMetadataText: "Design",
-        viewLinkText: "View Design",
+        viewLinkText: "Open in CAD Platform",
         loadingText: "Loading your working drawings...",
         uploadDescription: "Upload images (JPEG, PNG, SVG, WebP), PDFs, or CAD files (DXF, DWG)",
         invalidFileTypeTitle: "Invalid file type",
@@ -625,6 +626,7 @@ export default function MoodboardsPage() {
       setDescription("");
       setTags("");
       setCanvaLink("");
+      setExternalLinkTitle("");
       setSelectedProjectId("");
       setSelectedFolder("");
       setSelectedRoomType("");
@@ -955,6 +957,15 @@ export default function MoodboardsPage() {
       return;
     }
 
+    if (assetType === "working_drawing" && !externalLinkTitle.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Drawing Title Required",
+        description: "Please enter a title for the linked CAD drawing.",
+      });
+      return;
+    }
+
     // Validate that a project is selected
     if (!selectedProjectId || selectedProjectId === "general") {
       toast({
@@ -977,6 +988,9 @@ export default function MoodboardsPage() {
 
     const formData = new FormData();
     formData.append("canvaLink", canvaLink.trim());
+    if (externalLinkTitle.trim()) {
+      formData.append("name", externalLinkTitle.trim());
+    }
     formData.append("linkOnly", "true");
     formData.append("assetType", assetType); // Add asset type
     formData.append("projectId", selectedProjectId);
@@ -1149,10 +1163,21 @@ export default function MoodboardsPage() {
             {labels.uploadButton}
           </Button>
           {assetType === "working_drawing" && (
-            <Button variant="outline" onClick={() => setCadImportOpen(true)} className="shrink-0" data-testid="button-import-cad">
-              <FileCode2 className="h-4 w-4 mr-2" />
-              Import AutoCAD Drawing
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                onClick={() => { setSelectedProjectId(filterProjectId); setSelectedFile(null); setUploadOpen(true); }}
+                className="shrink-0"
+                data-testid="button-link-cad"
+              >
+                <ExternalLink className="h-4 w-4 mr-2" />
+                Link CAD Drawing
+              </Button>
+              <Button variant="outline" onClick={() => setCadImportOpen(true)} className="shrink-0" data-testid="button-import-cad">
+                <FileCode2 className="h-4 w-4 mr-2" />
+                Import AutoCAD Drawing
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -1871,7 +1896,7 @@ export default function MoodboardsPage() {
       
 
       {/* Upload Sheet */}
-      <Sheet open={uploadOpen} onOpenChange={(open) => { setUploadOpen(open); if (!open) { setSelectedFile(null); setDescription(""); setTags(""); setCanvaLink(""); } }}>
+      <Sheet open={uploadOpen} onOpenChange={(open) => { setUploadOpen(open); if (!open) { setSelectedFile(null); setDescription(""); setTags(""); setCanvaLink(""); setExternalLinkTitle(""); } }}>
         <SheetContent side="right" className="w-[440px] flex flex-col gap-0 p-0">
           <SheetHeader className="px-6 py-4 border-b">
             <SheetTitle>{labels.uploadButton}</SheetTitle>
@@ -1935,6 +1960,18 @@ export default function MoodboardsPage() {
               {/* Show save/create options when there's a Canva link but no file selected */}
               {canvaLink.trim() && !selectedFile && (
                 <div className="pt-3 space-y-3 border-t">
+                  {assetType === "working_drawing" && (
+                    <div className="space-y-2">
+                      <Label htmlFor="external-link-title">Drawing Title <span className="text-red-500">*</span></Label>
+                      <Input
+                        id="external-link-title"
+                        placeholder="e.g., Bedford Survey Drawing"
+                        value={externalLinkTitle}
+                        onChange={(e) => setExternalLinkTitle(e.target.value)}
+                        data-testid="input-external-link-title"
+                      />
+                    </div>
+                  )}
                   <div className="space-y-2">
                     <Label htmlFor="project-for-link">Select Project <span className="text-red-500">*</span></Label>
                     <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>

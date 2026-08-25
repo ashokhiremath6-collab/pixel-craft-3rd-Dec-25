@@ -6715,7 +6715,7 @@ If you cannot find any total amount at all, respond with:
     });
   }, async (req, res) => {
     try {
-      const { description, tags, projectId, canvaLink, linkOnly, assetType, folder, roomType } = req.body;
+      const { name, description, tags, projectId, canvaLink, linkOnly, assetType, folder, roomType } = req.body;
       
       // Check if this is a Canva link-only upload (no file)
       const isLinkOnly = linkOnly === 'true';
@@ -6725,7 +6725,21 @@ If you cannot find any total amount at all, respond with:
       }
       
       if (isLinkOnly && !canvaLink) {
-        return res.status(400).json({ error: "Canva link is required for link-only uploads" });
+        return res.status(400).json({ error: "External link is required for link-only uploads" });
+      }
+
+      if (isLinkOnly) {
+        try {
+          const externalUrl = new URL(canvaLink);
+          if (!["http:", "https:"].includes(externalUrl.protocol)) {
+            return res.status(400).json({ error: "External link must use http or https" });
+          }
+        } catch {
+          return res.status(400).json({ error: "Please enter a valid external link" });
+        }
+        if (assetType === "working_drawing" && (!name || typeof name !== "string" || !name.trim())) {
+          return res.status(400).json({ error: "Drawing title is required for linked working drawings" });
+        }
       }
       
       // Parse tags if provided
@@ -6777,7 +6791,9 @@ If you cannot find any total amount at all, respond with:
       const moodboardData = isLinkOnly ? {
         projectId: validatedProjectId,
         assetType: assetType || 'moodboard',
-        name: `Canva Design - ${new Date().toLocaleDateString()}`,
+        name: name && typeof name === "string" && name.trim()
+          ? name.trim()
+          : `Linked Design - ${new Date().toLocaleDateString()}`,
         description: description || null,
         folder: folder && typeof folder === 'string' ? folder.trim() : null,
         roomType: roomType && typeof roomType === 'string' ? roomType.trim() : null,
