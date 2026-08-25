@@ -454,6 +454,7 @@ export default function MoodboardsPage() {
     "Plumbing Layouts",
     "Shop Drawings",
     "Site Measurements",
+    "Survey Drawings",
     "Wall Finishes",
     "Wardrobe Details",
     "Other"
