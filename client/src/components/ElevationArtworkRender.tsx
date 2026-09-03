@@ -112,6 +112,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
   const [showClearDraft, setShowClearDraft] = useState(false);
   const [initialRoomInstructions, setInitialRoomInstructions] = useState("");
   const [stageOneDataUrl, setStageOneDataUrl] = useState<string | null>(null);
+  const [elevationCanvasSize, setElevationCanvasSize] = useState({ width: 1, height: 1 });
   const inputRevisionRef = useRef(0);
   const clearingDraftRef = useRef(false);
   const imagesRef = useRef<{ elevation: typeof elevation; room: typeof room; artworks: Artwork[] }>({ elevation: null, room: null, artworks: [] });
@@ -214,54 +215,17 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
 
   useEffect(() => {
     const revision = ++canvasDrawRevision.current;
-    const draw = async (canvas: HTMLCanvasElement | null, source: { url: string } | null, points: Point[], showRects: boolean) => {
+    const draw = async (canvas: HTMLCanvasElement | null, source: { url: string } | null, points: Point[]) => {
       if (!canvas || !source) return;
       const image = await loadImage(source.url);
       if (revision !== canvasDrawRevision.current) return;
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
+      if (canvas === elevationCanvas.current) {
+        setElevationCanvasSize({ width: image.naturalWidth, height: image.naturalHeight });
+      }
       const context = canvas.getContext("2d")!;
       context.drawImage(image, 0, 0);
-      if (showRects && elevationPoints.length === 4 && wallWidth > 0 && wallHeight > 0) {
-        const canonicalToElevation = solveHomography(
-          rectangleQuad(0, 0, wallWidth, wallHeight),
-          elevationPoints as Quad,
-        );
-        artworks.forEach((art, index) => {
-          if (!art.center) return;
-          const width = convertLength(art.width, art.unit, wallUnit);
-          const height = convertLength(art.height, art.unit, wallUnit);
-          const [topLeft, topRight, bottomRight, bottomLeft] = physicalArtworkQuad(art.center, width, height)
-            .map(point => projectPoint(canonicalToElevation, point)) as Quad;
-          const markerColor = "#f97316";
-          context.strokeStyle = markerColor;
-          context.lineWidth = Math.max(3, canvas.width / 300);
-          context.beginPath();
-          context.moveTo(topLeft.x, topLeft.y);
-          context.lineTo(topRight.x, topRight.y);
-          context.lineTo(bottomRight.x, bottomRight.y);
-          context.lineTo(bottomLeft.x, bottomLeft.y);
-          context.closePath();
-          context.stroke();
-          const centre = projectPoint(canonicalToElevation, art.center);
-          const radius = Math.max(7, canvas.width / 90);
-          context.beginPath();
-          context.arc(centre.x, centre.y, radius, 0, Math.PI * 2);
-          context.fillStyle = markerColor;
-          context.fill();
-          context.strokeStyle = "white";
-          context.lineWidth = Math.max(2, canvas.width / 500);
-          context.beginPath();
-          context.moveTo(centre.x - radius / 2, centre.y);
-          context.lineTo(centre.x + radius / 2, centre.y);
-          context.moveTo(centre.x, centre.y - radius / 2);
-          context.lineTo(centre.x, centre.y + radius / 2);
-          context.stroke();
-          context.fillStyle = markerColor;
-          context.font = `${Math.max(14, canvas.width / 45)}px sans-serif`;
-          context.fillText(`${index + 1}`, topLeft.x + 5, topLeft.y + 22);
-        });
-      }
       points.forEach((point, index) => {
         context.beginPath();
         context.arc(point.x, point.y, Math.max(6, canvas.width / 100), 0, Math.PI * 2);
@@ -272,9 +236,9 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         context.fillText(String(index + 1), point.x - 4, point.y + 5);
       });
     };
-    void draw(elevationCanvas.current, elevation, elevationPoints, true);
-    void draw(roomCanvas.current, room, roomPoints, false);
-  }, [elevation, room, elevationPoints, roomPoints, artworks, wallWidth, wallHeight, wallUnit]);
+    void draw(elevationCanvas.current, elevation, elevationPoints);
+    void draw(roomCanvas.current, room, roomPoints);
+  }, [elevation, room, elevationPoints, roomPoints]);
 
   const addArtwork = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -461,6 +425,62 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     }
   };
 
+  const elevationArtworkOverlay = () => {
+    if (elevationPoints.length !== 4 || wallWidth <= 0 || wallHeight <= 0) return null;
+    try {
+      const canonicalToElevation = solveHomography(
+        rectangleQuad(0, 0, wallWidth, wallHeight),
+        elevationPoints as Quad,
+      );
+      return (
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          viewBox={`0 0 ${elevationCanvasSize.width} ${elevationCanvasSize.height}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {artworks.map((artwork, index) => {
+            if (!artwork.center) return null;
+            const width = convertLength(artwork.width, artwork.unit, wallUnit);
+            const height = convertLength(artwork.height, artwork.unit, wallUnit);
+            const quad = physicalArtworkQuad(artwork.center, width, height)
+              .map(point => projectPoint(canonicalToElevation, point)) as Quad;
+            const centre = projectPoint(canonicalToElevation, artwork.center);
+            const radius = Math.max(7, elevationCanvasSize.width / 90);
+            return (
+              <g key={artwork.id}>
+                <polygon
+                  points={quad.map(point => `${point.x},${point.y}`).join(" ")}
+                  fill="none"
+                  stroke="#f97316"
+                  strokeWidth={Math.max(3, elevationCanvasSize.width / 300)}
+                />
+                <circle cx={centre.x} cy={centre.y} r={radius} fill="#f97316" />
+                <path
+                  d={`M ${centre.x - radius / 2} ${centre.y} H ${centre.x + radius / 2} M ${centre.x} ${centre.y - radius / 2} V ${centre.y + radius / 2}`}
+                  fill="none"
+                  stroke="white"
+                  strokeWidth={Math.max(2, elevationCanvasSize.width / 500)}
+                />
+                <text
+                  x={quad[0].x + 5}
+                  y={quad[0].y + 22}
+                  fill="#f97316"
+                  fontSize={Math.max(14, elevationCanvasSize.width / 45)}
+                  fontWeight="bold"
+                >
+                  {index + 1}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      );
+    } catch {
+      return null;
+    }
+  };
+
   return <div className="space-y-4">
     <div>
       <Label>Project</Label>
@@ -488,7 +508,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     </div>
     <p className="text-xs text-muted-foreground">Mark corners in this order on both images: top-left, top-right, bottom-right, bottom-left. Points remaining: elevation {4 - elevationPoints.length}, room {4 - roomPoints.length}.</p>
     <div className="grid grid-cols-1 gap-3">
-      {elevation && <div><Label>Elevation {elevationPoints.length === 4 && "— select artwork, then click its centre"}</Label><canvas ref={elevationCanvas} onClick={elevationClick} className="mt-1 w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" /></div>}
+      {elevation && <div><Label>Elevation {elevationPoints.length === 4 && "— select artwork, then click its centre"}</Label><div className="relative mt-1"><canvas ref={elevationCanvas} onClick={elevationClick} className="block w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" />{elevationArtworkOverlay()}</div></div>}
       {room && <div><Label>Room wall</Label><canvas ref={roomCanvas} onClick={roomClick} className="mt-1 w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" /></div>}
     </div>
     <label className="inline-flex items-center cursor-pointer text-sm font-medium"><Plus className="h-4 w-4 mr-1" />Add artwork images<input hidden multiple type="file" accept="image/*" onChange={addArtwork} /></label>
