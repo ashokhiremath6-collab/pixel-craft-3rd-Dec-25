@@ -58,3 +58,20 @@ export function physicalArtworkQuad(center: Point, width: number, height: number
 export function quadFitsWithinWall(quad: Quad, wallWidth: number, wallHeight: number): boolean {
   return quad.every(point => point.x >= 0 && point.y >= 0 && point.x <= wallWidth && point.y <= wallHeight);
 }
+
+/** Keeps an artwork centre within the nearest valid position on the physical wall. */
+export function clampArtworkCenterToWall(
+  center: Point,
+  artworkWidth: number,
+  artworkHeight: number,
+  wallWidth: number,
+  wallHeight: number,
+): Point {
+  if (artworkWidth > wallWidth || artworkHeight > wallHeight) {
+    throw new Error("Artwork dimensions exceed the physical wall dimensions.");
+  }
+  return {
+    x: Math.min(Math.max(center.x, artworkWidth / 2), wallWidth - artworkWidth / 2),
+    y: Math.min(Math.max(center.y, artworkHeight / 2), wallHeight - artworkHeight / 2),
+  };
+}

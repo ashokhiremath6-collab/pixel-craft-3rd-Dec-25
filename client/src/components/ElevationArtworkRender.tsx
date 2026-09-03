@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Upload, Plus, Trash2, RotateCcw, Wand2, Loader2 } from "lucide-react";
-import { convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
+import { clampArtworkCenterToWall, convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
 import { clearArtworkDraft, deleteDraftBlob, getDraftBlob, loadDraftMetadata, putDraftBlob, reinterpretMeasurementUnit, saveDraftMetadata } from "@/lib/elevationArtworkDraft";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import type { Project } from "@shared/schema";
@@ -309,15 +309,13 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         elevationPoints as Quad,
         rectangleQuad(0, 0, wallWidth, wallHeight),
       );
-      const center = projectPoint(elevationToCanonical, point);
+      const requestedCenter = projectPoint(elevationToCanonical, point);
       const artwork = artworks.find(item => item.id === activeArtwork)!;
       const width = convertLength(artwork.width, artwork.unit, wallUnit);
       const height = convertLength(artwork.height, artwork.unit, wallUnit);
-      if (!quadFitsWithinWall(physicalArtworkQuad(center, width, height), wallWidth, wallHeight)) {
-        setError(`${artwork.file.name} was not placed because it would extend outside the physical wall. Check that wall corners 1–4 were marked in the required order, then click a centre farther from the wall edge.`);
-        return;
-      }
-      setError("");
+      const center = clampArtworkCenterToWall(requestedCenter, width, height, wallWidth, wallHeight);
+      const wasAdjusted = Math.abs(center.x - requestedCenter.x) > 1e-6 || Math.abs(center.y - requestedCenter.y) > 1e-6;
+      setError(wasAdjusted ? `${artwork.file.name} was moved slightly to keep it within the physical wall.` : "");
       setArtworks(items => items.map(item => item.id === activeArtwork ? { ...item, center } : item));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not place artwork on this wall.");

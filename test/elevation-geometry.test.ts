@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampArtworkCenterToWall,
   projectPoint,
   physicalArtworkQuad,
   rectangleQuad,
@@ -10,6 +11,18 @@ import {
 import { parseDraftMetadata, reinterpretMeasurementUnit } from "../client/src/lib/elevationArtworkDraft";
 
 describe("elevation geometry", () => {
+  it("clamps a slightly inaccurate artwork centre inside the wall", () => {
+    expect(clampArtworkCenterToWall({ x: 140, y: 90 }, 33, 43, 145, 99)).toEqual({
+      x: 128.5,
+      y: 77.5,
+    });
+  });
+
+  it("rejects artwork that is genuinely larger than the wall", () => {
+    expect(() => clampArtworkCenterToWall({ x: 50, y: 50 }, 146, 43, 145, 99))
+      .toThrow(/exceed/);
+  });
+
   it("maps all four calibration corners exactly", () => {
     const source: Quad = [
       { x: 0, y: 0 },
