@@ -3,8 +3,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Upload, Plus, Trash2, RotateCcw, Wand2, Loader2 } from "lucide-react";
 import { convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
+import { clearArtworkDraft, deleteDraftBlob, getDraftBlob, loadDraftMetadata, putDraftBlob, reinterpretMeasurementUnit, saveDraftMetadata } from "@/lib/elevationArtworkDraft";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import type { Project } from "@shared/schema";
 
@@ -21,6 +23,7 @@ type Artwork = {
 type Props = {
   projects: Project[];
   projectId: string;
+  draftScope: string;
   onProjectChange: (id: string) => void;
   onPreview: (render: { imageData: string; mimeType: string; styleId: string; styleName: string }) => void;
 };
@@ -88,7 +91,7 @@ function drawPerspective(context: CanvasRenderingContext2D, image: HTMLImageElem
   }
 }
 
-export function ElevationArtworkRender({ projects, projectId, onProjectChange, onPreview }: Props) {
+export function ElevationArtworkRender({ projects, projectId, draftScope, onProjectChange, onPreview }: Props) {
   const elevationCanvas = useRef<HTMLCanvasElement>(null);
   const roomCanvas = useRef<HTMLCanvasElement>(null);
   const [elevation, setElevation] = useState<{ file: File; url: string } | null>(null);
@@ -102,14 +105,95 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
   const [wallUnit, setWallUnit] = useState<LengthUnit>("cm");
   const [error, setError] = useState("");
   const [finishing, setFinishing] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [showClearDraft, setShowClearDraft] = useState(false);
+  const clearingDraftRef = useRef(false);
+  const imagesRef = useRef<{ elevation: typeof elevation; room: typeof room; artworks: Artwork[] }>({ elevation: null, room: null, artworks: [] });
 
-  const upload = (setter: typeof setElevation) => (event: React.ChangeEvent<HTMLInputElement>) => {
+  useEffect(() => {
+    let cancelled = false;
+    const restore = async () => {
+      const draft = loadDraftMetadata(draftScope);
+      if (!draft) {
+        if (!cancelled) setDraftReady(true);
+        return;
+      }
+      const [elevationBlob, roomBlob, ...artworkBlobs] = await Promise.all([
+        getDraftBlob(draftScope, "elevation"),
+        getDraftBlob(draftScope, "room"),
+        ...draft.artworks.map(item => getDraftBlob(draftScope, `artwork:${item.id}`)),
+      ]);
+      if (cancelled) return;
+      if (draft.elevationFile && elevationBlob) {
+        const file = new File([elevationBlob], draft.elevationFile.fileName, { type: draft.elevationFile.fileType, lastModified: draft.elevationFile.lastModified });
+        setElevation({ file, url: URL.createObjectURL(file) });
+      }
+      if (draft.roomFile && roomBlob) {
+        const file = new File([roomBlob], draft.roomFile.fileName, { type: draft.roomFile.fileType, lastModified: draft.roomFile.lastModified });
+        setRoom({ file, url: URL.createObjectURL(file) });
+      }
+      setArtworks(draft.artworks.flatMap((item, index) => {
+        const blob = artworkBlobs[index];
+        if (!blob) return [];
+        const file = new File([blob], item.fileName, { type: item.fileType, lastModified: item.lastModified });
+        return [{ id: item.id, file, url: URL.createObjectURL(file), width: item.width, height: item.height, unit: item.unit, center: item.center }];
+      }));
+      setActiveArtwork(draft.artworks[0]?.id || "");
+      setWallWidth(draft.wallWidth);
+      setWallHeight(draft.wallHeight);
+      setWallUnit(draft.wallUnit);
+      setElevationPoints(draft.elevationPoints);
+      setRoomPoints(draft.roomPoints);
+      if (draft.projectId) onProjectChange(draft.projectId);
+      setDraftReady(true);
+    };
+    void restore().catch(() => setDraftReady(true));
+    return () => { cancelled = true; };
+  // Restore once for the authenticated user's scoped draft.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftScope]);
+
+  useEffect(() => {
+    if (!draftReady || clearingDraftRef.current) return;
+    try {
+      saveDraftMetadata(draftScope, {
+        projectId,
+        wallWidth,
+        wallHeight,
+        wallUnit,
+        elevationPoints,
+        roomPoints,
+        elevationFile: elevation ? { fileName: elevation.file.name, fileType: elevation.file.type, lastModified: elevation.file.lastModified } : undefined,
+        roomFile: room ? { fileName: room.file.name, fileType: room.file.type, lastModified: room.file.lastModified } : undefined,
+        artworks: artworks.map(item => ({
+          id: item.id, fileName: item.file.name, fileType: item.file.type, lastModified: item.file.lastModified,
+          width: item.width, height: item.height, unit: item.unit, center: item.center,
+        })),
+      });
+    } catch {
+      setError("Could not save artwork draft metadata in this browser.");
+    }
+  }, [draftReady, draftScope, projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks]);
+
+  useEffect(() => {
+    imagesRef.current = { elevation, room, artworks };
+  }, [elevation, room, artworks]);
+
+  useEffect(() => () => {
+    const current = imagesRef.current;
+    if (current.elevation) URL.revokeObjectURL(current.elevation.url);
+    if (current.room) URL.revokeObjectURL(current.room.url);
+    current.artworks.forEach(item => URL.revokeObjectURL(item.url));
+  }, []);
+
+  const upload = (kind: "elevation" | "room", setter: typeof setElevation) => (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     setter(previous => {
       if (previous) URL.revokeObjectURL(previous.url);
       return { file, url: URL.createObjectURL(file) };
     });
+    void putDraftBlob(draftScope, kind, file).catch(() => setError("Could not store this image draft in your browser."));
     setElevationPoints([]);
     setRoomPoints([]);
     setError("");
@@ -173,6 +257,7 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
       unit: "cm" as const,
     }));
     setArtworks(previous => [...previous, ...added]);
+    added.forEach(item => void putDraftBlob(draftScope, `artwork:${item.id}`, item.file).catch(() => setError("Could not store an artwork image draft in your browser.")));
     if (!activeArtwork && added[0]) setActiveArtwork(added[0].id);
     event.target.value = "";
   };
@@ -272,14 +357,35 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
 
   const changeWallUnit = (unit: LengthUnit) => {
     if (unit === wallUnit) return;
-    const scale = convertLength(1, wallUnit, unit);
-    setWallWidth(value => value * scale);
-    setWallHeight(value => value * scale);
-    setArtworks(items => items.map(item => item.center
-      ? { ...item, center: { x: item.center.x * scale, y: item.center.y * scale } }
-      : item,
-    ));
-    setWallUnit(unit);
+    setWallWidth(value => reinterpretMeasurementUnit(value, unit).value);
+    setWallHeight(value => reinterpretMeasurementUnit(value, unit).value);
+    setWallUnit(reinterpretMeasurementUnit(wallWidth, unit).unit);
+    setArtworks(items => items.map(item => ({ ...item, center: undefined })));
+    setError("");
+  };
+
+  const confirmClearDraft = async () => {
+    clearingDraftRef.current = true;
+    if (elevation) URL.revokeObjectURL(elevation.url);
+    if (room) URL.revokeObjectURL(room.url);
+    artworks.forEach(item => URL.revokeObjectURL(item.url));
+    setElevation(null);
+    setRoom(null);
+    setElevationPoints([]);
+    setRoomPoints([]);
+    setArtworks([]);
+    setActiveArtwork("");
+    setWallWidth(0);
+    setWallHeight(0);
+    setWallUnit("cm");
+    setError("");
+    onProjectChange("");
+    setShowClearDraft(false);
+    try {
+      await clearArtworkDraft(draftScope);
+    } finally {
+      window.setTimeout(() => { clearingDraftRef.current = false; }, 0);
+    }
   };
 
   return <div className="space-y-4">
@@ -291,8 +397,8 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
       </Select>
     </div>
     <div className="grid grid-cols-2 gap-3">
-      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Scale elevation<input hidden type="file" accept="image/*" onChange={upload(setElevation)} /></label>
-      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Current room<input hidden type="file" accept="image/*" onChange={upload(setRoom)} /></label>
+      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Scale elevation<input hidden type="file" accept="image/*" onChange={upload("elevation", setElevation)} /></label>
+      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Current room<input hidden type="file" accept="image/*" onChange={upload("room", setRoom)} /></label>
     </div>
     <div>
       <Label>Physical wall size from elevation <span className="text-destructive">*</span></Label>
@@ -322,8 +428,8 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
             <Input aria-label="Artwork width" type="number" min="0.1" value={artwork.width} onChange={e => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, width: Number(e.target.value), center: undefined } : item))} />
             <span className="self-center">×</span>
             <Input aria-label="Artwork height" type="number" min="0.1" value={artwork.height} onChange={e => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, height: Number(e.target.value), center: undefined } : item))} />
-            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, unit } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
-            <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
+            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, unit: reinterpretMeasurementUnit(item.width, unit).unit, center: undefined } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
+            <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); void deleteDraftBlob(draftScope, `artwork:${artwork.id}`).catch(() => setError("Could not remove the stored artwork draft.")); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
           </div>
         </div>
       </div>
@@ -333,7 +439,20 @@ export function ElevationArtworkRender({ projects, projectId, onProjectChange, o
       <Button onClick={() => void generate(false)}><Wand2 className="h-4 w-4 mr-2" />Build locked preview</Button>
       <Button variant="secondary" disabled={finishing} onClick={() => void generate(true)}>{finishing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}Photoreal finish</Button>
       <Button variant="outline" onClick={resetCalibration}><RotateCcw className="h-4 w-4 mr-2" />Reset marks</Button>
+      <Button variant="destructive" onClick={() => setShowClearDraft(true)}><Trash2 className="h-4 w-4 mr-2" />Clear draft</Button>
     </div>
     <p className="text-xs text-muted-foreground">Artwork dimensions are converted to the wall unit and used as absolute physical size. Click a selected artwork's centre to reposition it; placements outside the wall are rejected.</p>
+    <Dialog open={showClearDraft} onOpenChange={setShowClearDraft}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Clear artwork draft?</DialogTitle>
+          <DialogDescription>This permanently removes the uploaded images, dimensions, calibration marks, and placements stored in this browser. This cannot be undone.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setShowClearDraft(false)}>Cancel</Button>
+          <Button variant="destructive" onClick={() => void confirmClearDraft()}>Clear draft</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }

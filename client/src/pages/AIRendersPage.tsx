@@ -336,7 +336,7 @@ export default function AIRendersPage() {
   });
 
 
-  const { data: user, isLoading: userLoading, isError: userError, refetch: refetchUser } = useQuery<{ role: string }>({
+  const { data: user, isLoading: userLoading, isError: userError, refetch: refetchUser } = useQuery<{ id?: string; role: string }>({
     queryKey: ['/api/auth/user'],
   });
 
@@ -1597,6 +1597,7 @@ export default function AIRendersPage() {
                 <ElevationArtworkRender
                   projects={projects}
                   projectId={selectedProject}
+                  draftScope={user?.id || "authenticated-user"}
                   onProjectChange={setSelectedProject}
                   onPreview={setGeneratedRender}
                 />

@@ -7,6 +7,7 @@ import {
   convertLength,
   type Quad,
 } from "../client/src/lib/elevationGeometry";
+import { parseDraftMetadata, reinterpretMeasurementUnit } from "../client/src/lib/elevationArtworkDraft";
 
 describe("elevation geometry", () => {
   it("maps all four calibration corners exactly", () => {
@@ -62,5 +63,20 @@ describe("elevation geometry", () => {
       { x: 190, y: 120 },
       { x: 110, y: 120 },
     ]);
+  });
+
+  it("relabels measurements without changing user-entered numbers", () => {
+    expect(reinterpretMeasurementUnit(145, "in")).toEqual({ value: 145, unit: "in" });
+    expect(reinterpretMeasurementUnit(99, "cm")).toEqual({ value: 99, unit: "cm" });
+  });
+
+  it("parses valid lightweight draft metadata and rejects malformed storage", () => {
+    const draft = {
+      projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in" as const,
+      elevationPoints: [], roomPoints: [], artworks: [],
+    };
+    expect(parseDraftMetadata(JSON.stringify(draft))).toEqual(draft);
+    expect(parseDraftMetadata("{bad json")).toBeNull();
+    expect(parseDraftMetadata(JSON.stringify({ projectId: "missing arrays" }))).toBeNull();
   });
 });
