@@ -274,7 +274,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     };
     void draw(elevationCanvas.current, elevation, elevationPoints, true);
     void draw(roomCanvas.current, room, roomPoints, false);
-  }, [elevation, room, elevationPoints, roomPoints, artworks, activeArtwork, wallWidth, wallHeight, wallUnit]);
+  }, [elevation, room, elevationPoints, roomPoints, artworks, wallWidth, wallHeight, wallUnit]);
 
   const addArtwork = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
