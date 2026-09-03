@@ -330,7 +330,15 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     setError("");
     if (!projectId || !elevation || !room || wallWidth <= 0 || wallHeight <= 0) return setError("Choose a project, upload both images, and enter positive physical wall dimensions.");
     if (elevationPoints.length !== 4 || roomPoints.length !== 4) return setError("Mark all four matching wall corners in both images.");
-    if (!artworks.length || artworks.some(item => !item.center || item.width <= 0 || item.height <= 0)) return setError("Add dimensions and click a centre placement for every artwork.");
+    if (!artworks.length) return setError("Add at least one artwork image.");
+    const missingDimensions = artworks.filter(item => item.width <= 0 || item.height <= 0);
+    if (missingDimensions.length) {
+      return setError(`Add dimensions for: ${missingDimensions.map(item => item.file.name).join(", ")}.`);
+    }
+    const missingPlacements = artworks.filter(item => !item.center);
+    if (missingPlacements.length) {
+      return setError(`Select and click the centre position on the elevation for: ${missingPlacements.map(item => item.file.name).join(", ")}.`);
+    }
     const inputRevision = inputRevisionRef.current;
     try {
       setCreating(true);
