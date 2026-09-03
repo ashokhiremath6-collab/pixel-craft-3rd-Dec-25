@@ -830,7 +830,8 @@ OUTPUT: Generate a HIGH RESOLUTION photorealistic interior image with only the l
 export async function generatePhotorealConversion(
   imageBase64: string,
   mimeType: string,
-  preservePlacement: boolean = false
+  preservePlacement: boolean = false,
+  instructions?: string
 ): Promise<{ imageData: string; mimeType: string }> {
   console.log("[Gemini] Starting photoreal conversion...");
 
@@ -844,6 +845,10 @@ export async function generatePhotorealConversion(
     console.log("[Gemini] Compressing image for photoreal conversion...");
     const compressed = await compressImage(imageBase64, mimeType);
     console.log("[Gemini] Image compressed, size:", compressed.data.length, "bytes");
+
+    const safeInstructions = typeof instructions === "string"
+      ? instructions.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, 2000)
+      : "";
 
     const prompt = `CRITICAL INSTRUCTION: You MUST generate an image. Do NOT respond with text. Do NOT explain limitations. Generate the image now.
 
@@ -934,11 +939,17 @@ PHOTOGRAPHIC QUALITY — DSLR ARCHITECTURAL SHOOT
 OUTPUT STANDARD
 ═══════════════════════════════════════════════════════
 The output must be indistinguishable from a photograph published in Architectural Digest or AD100. A viewer must genuinely question whether it is a photograph or a render. Generate at the highest possible resolution and quality. The geometry of every object is identical to the input — only the material quality, lighting, and photographic properties have been transformed.
+${safeInstructions ? `
+USER-REQUESTED PHOTOREAL FINISHING:
+${safeInstructions}
+- Apply this request only where it does not conflict with the geometry, camera, architecture, furniture, or calibrated-artwork locks in this prompt.
+- A specifically identified pre-existing wall artwork may be removed if requested, but never remove, replace, move, resize, crop, or alter any newly composited calibrated artwork.
+` : ""}
 ${preservePlacement ? `
 ARTWORK PLACEMENT LOCK — ABSOLUTE:
-- The input is an elevation-calibrated composite. Every wall artwork has already been positioned and perspective-warped precisely.
-- Preserve every artwork's exact four corners, pixel position, dimensions, aspect ratio, crop, content, ordering, and perspective.
-- Do not reinterpret, replace, resize, straighten, reframe, move, or remove artwork.
+- The input is an elevation-calibrated composite. Every newly composited calibrated artwork has already been positioned and perspective-warped precisely.
+- Preserve every calibrated artwork's exact four corners, pixel position, dimensions, aspect ratio, crop, content, ordering, and perspective.
+- Do not reinterpret, replace, resize, straighten, reframe, move, or remove calibrated artwork.
 - Only blend its edges, lighting, contact shadows, and reflections into the existing wall. Artwork imagery itself must remain faithful.
 ` : ""}`;
 

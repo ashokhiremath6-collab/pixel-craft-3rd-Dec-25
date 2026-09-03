@@ -21,6 +21,7 @@ export type ElevationArtworkDraftMetadata = {
   elevationFile?: { fileName: string; fileType: string; lastModified: number };
   roomFile?: { fileName: string; fileType: string; lastModified: number };
   artworks: ArtworkDraftItem[];
+  photorealInstructions: string;
 };
 
 const DB_NAME = "ai-render-artwork-drafts";
@@ -43,7 +44,10 @@ export function parseDraftMetadata(stored: string | null): ElevationArtworkDraft
   try {
     const parsed = JSON.parse(stored);
     if (!parsed || !Array.isArray(parsed.artworks) || !Array.isArray(parsed.elevationPoints) || !Array.isArray(parsed.roomPoints)) return null;
-    return parsed as ElevationArtworkDraftMetadata;
+    return {
+      ...parsed,
+      photorealInstructions: typeof parsed.photorealInstructions === "string" ? parsed.photorealInstructions : "",
+    } as ElevationArtworkDraftMetadata;
   } catch {
     return null;
   }

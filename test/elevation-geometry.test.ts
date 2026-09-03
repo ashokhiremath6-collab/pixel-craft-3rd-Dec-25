@@ -73,10 +73,18 @@ describe("elevation geometry", () => {
   it("parses valid lightweight draft metadata and rejects malformed storage", () => {
     const draft = {
       projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in" as const,
-      elevationPoints: [], roomPoints: [], artworks: [],
+      elevationPoints: [], roomPoints: [], artworks: [], photorealInstructions: "Remove old artwork",
     };
     expect(parseDraftMetadata(JSON.stringify(draft))).toEqual(draft);
     expect(parseDraftMetadata("{bad json")).toBeNull();
     expect(parseDraftMetadata(JSON.stringify({ projectId: "missing arrays" }))).toBeNull();
+  });
+
+  it("restores older drafts without photoreal instructions using an empty default", () => {
+    const oldDraft = {
+      projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in",
+      elevationPoints: [], roomPoints: [], artworks: [],
+    };
+    expect(parseDraftMetadata(JSON.stringify(oldDraft))?.photorealInstructions).toBe("");
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -107,6 +108,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
   const [finishing, setFinishing] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const [showClearDraft, setShowClearDraft] = useState(false);
+  const [photorealInstructions, setPhotorealInstructions] = useState("");
   const clearingDraftRef = useRef(false);
   const imagesRef = useRef<{ elevation: typeof elevation; room: typeof room; artworks: Artwork[] }>({ elevation: null, room: null, artworks: [] });
 
@@ -144,6 +146,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
       setWallUnit(draft.wallUnit);
       setElevationPoints(draft.elevationPoints);
       setRoomPoints(draft.roomPoints);
+      setPhotorealInstructions(draft.photorealInstructions);
       if (draft.projectId) onProjectChange(draft.projectId);
       setDraftReady(true);
     };
@@ -169,11 +172,12 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
           id: item.id, fileName: item.file.name, fileType: item.file.type, lastModified: item.file.lastModified,
           width: item.width, height: item.height, unit: item.unit, center: item.center,
         })),
+        photorealInstructions,
       });
     } catch {
       setError("Could not save artwork draft metadata in this browser.");
     }
-  }, [draftReady, draftScope, projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks]);
+  }, [draftReady, draftScope, projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks, photorealInstructions]);
 
   useEffect(() => {
     imagesRef.current = { elevation, room, artworks };
@@ -329,6 +333,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         const body = new FormData();
         body.append("image", blob, "locked-artwork-composite.jpg");
         body.append("preservePlacement", "true");
+        if (photorealInstructions.trim()) body.append("instructions", photorealInstructions.trim());
         const response = await fetch("/api/ai-renders/photoreal", { method: "POST", body, credentials: "include" });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Photoreal finishing failed.");
@@ -378,6 +383,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     setWallWidth(0);
     setWallHeight(0);
     setWallUnit("cm");
+    setPhotorealInstructions("");
     setError("");
     onProjectChange("");
     setShowClearDraft(false);
@@ -435,6 +441,18 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
       </div>
     </div>)}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    <div>
+      <Label htmlFor="artwork-photoreal-instructions">Photoreal instructions (optional)</Label>
+      <Textarea
+        id="artwork-photoreal-instructions"
+        value={photorealInstructions}
+        maxLength={2000}
+        onChange={event => setPhotorealInstructions(event.target.value)}
+        className="mt-2 min-h-[90px]"
+        placeholder="E.g. Remove the existing artwork behind the new placement, while preserving all architecture, furniture, lighting, and the exact camera angle."
+      />
+      <p className="mt-1 text-xs text-muted-foreground">Used only for Photoreal finish. The geometry-locked preview ignores these instructions.</p>
+    </div>
     <div className="flex flex-wrap gap-2">
       <Button onClick={() => void generate(false)}><Wand2 className="h-4 w-4 mr-2" />Build locked preview</Button>
       <Button variant="secondary" disabled={finishing} onClick={() => void generate(true)}>{finishing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}Photoreal finish</Button>
