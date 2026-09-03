@@ -525,9 +525,12 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
               placeholder="Width"
               value={artwork.width || ""}
               onFocus={event => event.currentTarget.select()}
-              onChange={e => setArtworks(items => items.map(item => item.id === artwork.id
-                ? { ...item, width: e.target.value === "" ? 0 : Number(e.target.value), center: undefined }
-                : item))}
+              onChange={e => {
+                const width = e.target.value === "" ? 0 : Number(e.target.value);
+                setArtworks(items => items.map(item => item.id === artwork.id
+                  ? item.width === width ? item : { ...item, width, center: undefined }
+                  : item));
+              }}
             />
             <span className="self-center">×</span>
             <Input
@@ -537,11 +540,14 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
               placeholder="Height"
               value={artwork.height || ""}
               onFocus={event => event.currentTarget.select()}
-              onChange={e => setArtworks(items => items.map(item => item.id === artwork.id
-                ? { ...item, height: e.target.value === "" ? 0 : Number(e.target.value), center: undefined }
-                : item))}
+              onChange={e => {
+                const height = e.target.value === "" ? 0 : Number(e.target.value);
+                setArtworks(items => items.map(item => item.id === artwork.id
+                  ? item.height === height ? item : { ...item, height, center: undefined }
+                  : item));
+              }}
             />
-            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, unit: reinterpretMeasurementUnit(item.width, unit).unit, center: undefined } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
+            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? item.unit === unit ? item : { ...item, unit: reinterpretMeasurementUnit(item.width, unit).unit, center: undefined } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
             <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); void deleteDraftBlob(draftScope, `artwork:${artwork.id}`).catch(() => setError("Could not remove the stored artwork draft.")); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
           </div>
         </div>
