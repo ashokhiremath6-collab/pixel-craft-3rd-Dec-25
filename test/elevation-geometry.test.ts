@@ -73,18 +73,26 @@ describe("elevation geometry", () => {
   it("parses valid lightweight draft metadata and rejects malformed storage", () => {
     const draft = {
       projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in" as const,
-      elevationPoints: [], roomPoints: [], artworks: [], photorealInstructions: "Remove old artwork",
+      elevationPoints: [], roomPoints: [], artworks: [], initialRoomInstructions: "Remove old artwork",
     };
     expect(parseDraftMetadata(JSON.stringify(draft))).toEqual(draft);
     expect(parseDraftMetadata("{bad json")).toBeNull();
     expect(parseDraftMetadata(JSON.stringify({ projectId: "missing arrays" }))).toBeNull();
   });
 
-  it("restores older drafts without photoreal instructions using an empty default", () => {
+  it("restores older drafts without initial room instructions using an empty default", () => {
     const oldDraft = {
       projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in",
       elevationPoints: [], roomPoints: [], artworks: [],
     };
-    expect(parseDraftMetadata(JSON.stringify(oldDraft))?.photorealInstructions).toBe("");
+    expect(parseDraftMetadata(JSON.stringify(oldDraft))?.initialRoomInstructions).toBe("");
+  });
+
+  it("migrates the previous draft instruction field into initial room instructions", () => {
+    const previousDraft = {
+      projectId: "project-1", wallWidth: 145, wallHeight: 99, wallUnit: "in",
+      elevationPoints: [], roomPoints: [], artworks: [], photorealInstructions: "Remove old frame",
+    };
+    expect(parseDraftMetadata(JSON.stringify(previousDraft))?.initialRoomInstructions).toBe("Remove old frame");
   });
 });

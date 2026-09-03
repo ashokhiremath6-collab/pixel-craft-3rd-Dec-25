@@ -44,7 +44,7 @@ import {
 } from "./localAuth";
 import { ObjectStorageService, ObjectNotFoundError, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
-import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
+import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, generateInitialRoomEdit, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
 import { chatWithDesignAssistant, generateRenderBrief, generateFloorPlanSVG, generateElevationSVG, generateFloorPlanDXFSpec, generateElevationDXFSpec, reviewDesignFile, DesignChatMessage, DesignChatAttachment } from "./ai/claude";
 import { generateDXF } from "./utils/dxfGenerator";
 import {
@@ -7231,7 +7231,21 @@ If you cannot find any total amount at all, respond with:
       const instructions = typeof req.body?.instructions === 'string'
         ? req.body.instructions.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, 2000)
         : undefined;
-      const result = await generatePhotorealConversion(imageBase64, mimeType, preservePlacement, instructions);
+      const mode = req.body?.mode;
+      if (mode && mode !== 'initial-room-edit' && mode !== 'final-artwork-finish') {
+        return res.status(400).json({ error: "Invalid photoreal operation mode" });
+      }
+      if (mode === 'initial-room-edit' && !instructions) {
+        return res.status(400).json({ error: "Initial room-edit instructions are required" });
+      }
+      const result = mode === 'initial-room-edit'
+        ? await generateInitialRoomEdit(imageBase64, mimeType, instructions!)
+        : await generatePhotorealConversion(
+            imageBase64,
+            mimeType,
+            preservePlacement,
+            mode === 'final-artwork-finish' ? undefined : instructions,
+          );
 
       res.json({
         success: true,

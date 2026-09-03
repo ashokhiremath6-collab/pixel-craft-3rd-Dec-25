@@ -105,10 +105,13 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
   const [wallHeight, setWallHeight] = useState(0);
   const [wallUnit, setWallUnit] = useState<LengthUnit>("cm");
   const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const [showClearDraft, setShowClearDraft] = useState(false);
-  const [photorealInstructions, setPhotorealInstructions] = useState("");
+  const [initialRoomInstructions, setInitialRoomInstructions] = useState("");
+  const [stageOneDataUrl, setStageOneDataUrl] = useState<string | null>(null);
+  const inputRevisionRef = useRef(0);
   const clearingDraftRef = useRef(false);
   const imagesRef = useRef<{ elevation: typeof elevation; room: typeof room; artworks: Artwork[] }>({ elevation: null, room: null, artworks: [] });
 
@@ -146,7 +149,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
       setWallUnit(draft.wallUnit);
       setElevationPoints(draft.elevationPoints);
       setRoomPoints(draft.roomPoints);
-      setPhotorealInstructions(draft.photorealInstructions);
+      setInitialRoomInstructions(draft.initialRoomInstructions);
       if (draft.projectId) onProjectChange(draft.projectId);
       setDraftReady(true);
     };
@@ -172,12 +175,17 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
           id: item.id, fileName: item.file.name, fileType: item.file.type, lastModified: item.file.lastModified,
           width: item.width, height: item.height, unit: item.unit, center: item.center,
         })),
-        photorealInstructions,
+        initialRoomInstructions,
       });
     } catch {
       setError("Could not save artwork draft metadata in this browser.");
     }
-  }, [draftReady, draftScope, projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks, photorealInstructions]);
+  }, [draftReady, draftScope, projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks, initialRoomInstructions]);
+
+  useEffect(() => {
+    inputRevisionRef.current += 1;
+    setStageOneDataUrl(null);
+  }, [projectId, wallWidth, wallHeight, wallUnit, elevationPoints, roomPoints, elevation, room, artworks, initialRoomInstructions]);
 
   useEffect(() => {
     imagesRef.current = { elevation, room, artworks };
@@ -302,20 +310,36 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     if (roomPoints.length < 4) setRoomPoints(previous => [...previous, eventPoint(event, roomCanvas.current!)]);
   };
 
-  const generate = async (photoreal: boolean) => {
+  const createArtworkRender = async () => {
     setError("");
     if (!projectId || !elevation || !room || wallWidth <= 0 || wallHeight <= 0) return setError("Choose a project, upload both images, and enter positive physical wall dimensions.");
     if (elevationPoints.length !== 4 || roomPoints.length !== 4) return setError("Mark all four matching wall corners in both images.");
     if (!artworks.length || artworks.some(item => !item.center || item.width <= 0 || item.height <= 0)) return setError("Add dimensions and click a centre placement for every artwork.");
+    const inputRevision = inputRevisionRef.current;
     try {
-      setFinishing(photoreal);
-      const roomImage = await loadImage(room.url);
+      setCreating(true);
+      const originalRoomImage = await loadImage(room.url);
+      let preparedRoomUrl = room.url;
+      if (initialRoomInstructions.trim()) {
+        const body = new FormData();
+        body.append("image", room.file, room.file.name);
+        body.append("mode", "initial-room-edit");
+        body.append("instructions", initialRoomInstructions.trim());
+        const response = await fetch("/api/ai-renders/photoreal", { method: "POST", body, credentials: "include" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Initial room edit failed.");
+        preparedRoomUrl = `data:${result.mimeType};base64,${result.imageData}`;
+      }
+      const roomImage = preparedRoomUrl === room.url ? originalRoomImage : await loadImage(preparedRoomUrl);
       const canvas = document.createElement("canvas");
       canvas.width = roomImage.naturalWidth;
       canvas.height = roomImage.naturalHeight;
       const context = canvas.getContext("2d")!;
       context.drawImage(roomImage, 0, 0);
-      const canonicalToRoom = solveHomography(rectangleQuad(0, 0, wallWidth, wallHeight), roomPoints as Quad);
+      const scaleX = roomImage.naturalWidth / originalRoomImage.naturalWidth;
+      const scaleY = roomImage.naturalHeight / originalRoomImage.naturalHeight;
+      const preparedRoomPoints = roomPoints.map(point => ({ x: point.x * scaleX, y: point.y * scaleY })) as Quad;
+      const canonicalToRoom = solveHomography(rectangleQuad(0, 0, wallWidth, wallHeight), preparedRoomPoints);
       for (const artwork of artworks) {
         const image = await loadImage(artwork.url);
         const width = convertLength(artwork.width, artwork.unit, wallUnit);
@@ -325,29 +349,47 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         const target = physicalQuad.map(point => projectPoint(canonicalToRoom, point)) as Quad;
         drawPerspective(context, image, target);
       }
-      let dataUrl = canvas.toDataURL("image/png");
-      if (photoreal) {
-        const blob = await new Promise<Blob>((resolve, reject) =>
-          canvas.toBlob(value => value ? resolve(value) : reject(new Error("Could not encode the locked composite.")), "image/jpeg", 0.92)
-        );
-        const body = new FormData();
-        body.append("image", blob, "locked-artwork-composite.jpg");
-        body.append("preservePlacement", "true");
-        if (photorealInstructions.trim()) body.append("instructions", photorealInstructions.trim());
-        const response = await fetch("/api/ai-renders/photoreal", { method: "POST", body, credentials: "include" });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || "Photoreal finishing failed.");
-        dataUrl = `data:${result.mimeType};base64,${result.imageData}`;
-      }
+      const dataUrl = canvas.toDataURL("image/png");
+      if (inputRevision !== inputRevisionRef.current) throw new Error("Inputs changed while creating. Run Create artwork render again.");
+      setStageOneDataUrl(dataUrl);
       const [header, imageData] = dataUrl.split(",");
       onPreview({
         imageData,
         mimeType: header.match(/data:(.*);base64/)?.[1] || "image/png",
-        styleId: photoreal ? "elevation-photoreal" : "elevation-locked",
-        styleName: photoreal ? "Elevation Artwork · Photoreal" : "Elevation Artwork · Geometry Locked",
+        styleId: "elevation-locked",
+        styleName: "Elevation Artwork · Arranged",
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not build the preview.");
+      setStageOneDataUrl(null);
+      setError(cause instanceof Error ? cause.message : "Could not create the artwork render.");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const finishPhotoreal = async () => {
+    if (!stageOneDataUrl) return;
+    setError("");
+    setFinishing(true);
+    const inputRevision = inputRevisionRef.current;
+    try {
+      const blob = await (await fetch(stageOneDataUrl)).blob();
+      const body = new FormData();
+      body.append("image", blob, "arranged-artwork-render.png");
+      body.append("preservePlacement", "true");
+      body.append("mode", "final-artwork-finish");
+      const response = await fetch("/api/ai-renders/photoreal", { method: "POST", body, credentials: "include" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Final photoreal conversion failed.");
+      if (inputRevision !== inputRevisionRef.current) throw new Error("Inputs changed during conversion. Recreate the artwork render before finishing.");
+      onPreview({
+        imageData: result.imageData,
+        mimeType: result.mimeType,
+        styleId: "elevation-photoreal",
+        styleName: "Elevation Artwork · Final Photoreal",
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not complete final photoreal conversion.");
     } finally {
       setFinishing(false);
     }
@@ -383,7 +425,8 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     setWallWidth(0);
     setWallHeight(0);
     setWallUnit("cm");
-    setPhotorealInstructions("");
+    setInitialRoomInstructions("");
+    setStageOneDataUrl(null);
     setError("");
     onProjectChange("");
     setShowClearDraft(false);
@@ -442,20 +485,20 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     </div>)}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
     <div>
-      <Label htmlFor="artwork-photoreal-instructions">Photoreal instructions (optional)</Label>
+      <Label htmlFor="artwork-initial-room-instructions">Initial room-edit instructions (optional)</Label>
       <Textarea
-        id="artwork-photoreal-instructions"
-        value={photorealInstructions}
+        id="artwork-initial-room-instructions"
+        value={initialRoomInstructions}
         maxLength={2000}
-        onChange={event => setPhotorealInstructions(event.target.value)}
+        onChange={event => setInitialRoomInstructions(event.target.value)}
         className="mt-2 min-h-[90px]"
-        placeholder="E.g. Remove the existing artwork behind the new placement, while preserving all architecture, furniture, lighting, and the exact camera angle."
+        placeholder="E.g. Remove the current painting and frame, reconstruct the blank wall, and preserve all architecture, furniture, materials, lighting setup, and the exact camera angle."
       />
-      <p className="mt-1 text-xs text-muted-foreground">Used only for Photoreal finish. The geometry-locked preview ignores these instructions.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Stage 1 prepares the room from these instructions, then places your artwork at its locked calibrated size and position. Stage 2 only integrates shadows, frame depth, and lighting.</p>
     </div>
     <div className="flex flex-wrap gap-2">
-      <Button onClick={() => void generate(false)}><Wand2 className="h-4 w-4 mr-2" />Build locked preview</Button>
-      <Button variant="secondary" disabled={finishing} onClick={() => void generate(true)}>{finishing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}Photoreal finish</Button>
+      <Button disabled={creating || finishing} onClick={() => void createArtworkRender()}>{creating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}{creating ? "Creating artwork render…" : "Create artwork render"}</Button>
+      <Button variant="secondary" disabled={!stageOneDataUrl || creating || finishing} onClick={() => void finishPhotoreal()}>{finishing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}{finishing ? "Converting…" : "Final photoreal conversion"}</Button>
       <Button variant="outline" onClick={resetCalibration}><RotateCcw className="h-4 w-4 mr-2" />Reset marks</Button>
       <Button variant="destructive" onClick={() => setShowClearDraft(true)}><Trash2 className="h-4 w-4 mr-2" />Clear draft</Button>
     </div>
