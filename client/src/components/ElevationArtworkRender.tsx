@@ -1,0 +1,339 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Upload, Plus, Trash2, RotateCcw, Wand2, Loader2 } from "lucide-react";
+import { convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
+import { sortProjectsForDropdown } from "@/lib/projectSort";
+import type { Project } from "@shared/schema";
+
+type Artwork = {
+  id: string;
+  file: File;
+  url: string;
+  width: number;
+  height: number;
+  unit: "cm" | "in";
+  center?: Point;
+};
+
+type Props = {
+  projects: Project[];
+  projectId: string;
+  onProjectChange: (id: string) => void;
+  onPreview: (render: { imageData: string; mimeType: string; styleId: string; styleName: string }) => void;
+};
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("An uploaded image could not be read."));
+    image.src = url;
+  });
+}
+
+function eventPoint(event: React.MouseEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement): Point {
+  const bounds = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - bounds.left) * canvas.width / bounds.width,
+    y: (event.clientY - bounds.top) * canvas.height / bounds.height,
+  };
+}
+
+function affineTriangle(
+  context: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  source: [Point, Point, Point],
+  target: [Point, Point, Point],
+) {
+  const [s0, s1, s2] = source;
+  const [d0, d1, d2] = target;
+  const det = s0.x * (s1.y - s2.y) + s1.x * (s2.y - s0.y) + s2.x * (s0.y - s1.y);
+  if (Math.abs(det) < 1e-8) return;
+  const coefficients = (v0: number, v1: number, v2: number) => [
+    (v0 * (s1.y - s2.y) + v1 * (s2.y - s0.y) + v2 * (s0.y - s1.y)) / det,
+    (v0 * (s2.x - s1.x) + v1 * (s0.x - s2.x) + v2 * (s1.x - s0.x)) / det,
+    (v0 * (s1.x * s2.y - s2.x * s1.y) + v1 * (s2.x * s0.y - s0.x * s2.y) + v2 * (s0.x * s1.y - s1.x * s0.y)) / det,
+  ];
+  const x = coefficients(d0.x, d1.x, d2.x);
+  const y = coefficients(d0.y, d1.y, d2.y);
+  context.save();
+  context.beginPath();
+  context.moveTo(d0.x, d0.y);
+  context.lineTo(d1.x, d1.y);
+  context.lineTo(d2.x, d2.y);
+  context.closePath();
+  context.clip();
+  context.transform(x[0], y[0], x[1], y[1], x[2], y[2]);
+  context.drawImage(image, 0, 0);
+  context.restore();
+}
+
+function drawPerspective(context: CanvasRenderingContext2D, image: HTMLImageElement, quad: Quad) {
+  const source: Quad = [{ x: 0, y: 0 }, { x: image.width, y: 0 }, { x: image.width, y: image.height }, { x: 0, y: image.height }];
+  const transform = solveHomography(source, quad);
+  const divisions = 18;
+  const at = (x: number, y: number) => projectPoint(transform, { x, y });
+  for (let row = 0; row < divisions; row++) {
+    for (let col = 0; col < divisions; col++) {
+      const x0 = image.width * col / divisions, x1 = image.width * (col + 1) / divisions;
+      const y0 = image.height * row / divisions, y1 = image.height * (row + 1) / divisions;
+      const s00 = { x: x0, y: y0 }, s10 = { x: x1, y: y0 }, s11 = { x: x1, y: y1 }, s01 = { x: x0, y: y1 };
+      const d00 = at(x0, y0), d10 = at(x1, y0), d11 = at(x1, y1), d01 = at(x0, y1);
+      affineTriangle(context, image, [s00, s10, s11], [d00, d10, d11]);
+      affineTriangle(context, image, [s00, s11, s01], [d00, d11, d01]);
+    }
+  }
+}
+
+export function ElevationArtworkRender({ projects, projectId, onProjectChange, onPreview }: Props) {
+  const elevationCanvas = useRef<HTMLCanvasElement>(null);
+  const roomCanvas = useRef<HTMLCanvasElement>(null);
+  const [elevation, setElevation] = useState<{ file: File; url: string } | null>(null);
+  const [room, setRoom] = useState<{ file: File; url: string } | null>(null);
+  const [elevationPoints, setElevationPoints] = useState<Point[]>([]);
+  const [roomPoints, setRoomPoints] = useState<Point[]>([]);
+  const [artworks, setArtworks] = useState<Artwork[]>([]);
+  const [activeArtwork, setActiveArtwork] = useState<string>("");
+  const [wallWidth, setWallWidth] = useState(0);
+  const [wallHeight, setWallHeight] = useState(0);
+  const [wallUnit, setWallUnit] = useState<LengthUnit>("cm");
+  const [error, setError] = useState("");
+  const [finishing, setFinishing] = useState(false);
+
+  const upload = (setter: typeof setElevation) => (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setter(previous => {
+      if (previous) URL.revokeObjectURL(previous.url);
+      return { file, url: URL.createObjectURL(file) };
+    });
+    setElevationPoints([]);
+    setRoomPoints([]);
+    setError("");
+  };
+
+  useEffect(() => {
+    const draw = async (canvas: HTMLCanvasElement | null, source: { url: string } | null, points: Point[], showRects: boolean) => {
+      if (!canvas || !source) return;
+      const image = await loadImage(source.url);
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      if (showRects && elevationPoints.length === 4 && wallWidth > 0 && wallHeight > 0) {
+        const canonicalToElevation = solveHomography(
+          rectangleQuad(0, 0, wallWidth, wallHeight),
+          elevationPoints as Quad,
+        );
+        artworks.forEach((art, index) => {
+          if (!art.center) return;
+          const width = convertLength(art.width, art.unit, wallUnit);
+          const height = convertLength(art.height, art.unit, wallUnit);
+          const [topLeft, topRight, bottomRight, bottomLeft] = physicalArtworkQuad(art.center, width, height)
+            .map(point => projectPoint(canonicalToElevation, point)) as Quad;
+          context.strokeStyle = art.id === activeArtwork ? "#f97316" : "#22c55e";
+          context.lineWidth = Math.max(2, canvas.width / 400);
+          context.beginPath();
+          context.moveTo(topLeft.x, topLeft.y);
+          context.lineTo(topRight.x, topRight.y);
+          context.lineTo(bottomRight.x, bottomRight.y);
+          context.lineTo(bottomLeft.x, bottomLeft.y);
+          context.closePath();
+          context.stroke();
+          context.fillStyle = context.strokeStyle;
+          context.font = `${Math.max(14, canvas.width / 45)}px sans-serif`;
+          context.fillText(`${index + 1}`, topLeft.x + 5, topLeft.y + 22);
+        });
+      }
+      points.forEach((point, index) => {
+        context.beginPath();
+        context.arc(point.x, point.y, Math.max(6, canvas.width / 100), 0, Math.PI * 2);
+        context.fillStyle = "#ef4444";
+        context.fill();
+        context.fillStyle = "white";
+        context.font = `bold ${Math.max(12, canvas.width / 60)}px sans-serif`;
+        context.fillText(String(index + 1), point.x - 4, point.y + 5);
+      });
+    };
+    void draw(elevationCanvas.current, elevation, elevationPoints, true);
+    void draw(roomCanvas.current, room, roomPoints, false);
+  }, [elevation, room, elevationPoints, roomPoints, artworks, activeArtwork, wallWidth, wallHeight, wallUnit]);
+
+  const addArtwork = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    const added = files.map(file => ({
+      id: `${Date.now()}-${file.name}-${Math.random()}`,
+      file,
+      url: URL.createObjectURL(file),
+      width: 60,
+      height: 60,
+      unit: "cm" as const,
+    }));
+    setArtworks(previous => [...previous, ...added]);
+    if (!activeArtwork && added[0]) setActiveArtwork(added[0].id);
+    event.target.value = "";
+  };
+
+  const elevationClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = elevationCanvas.current!;
+    const point = eventPoint(event, canvas);
+    if (elevationPoints.length < 4) {
+      setElevationPoints(previous => [...previous, point]);
+      return;
+    }
+    if (!activeArtwork) return;
+    if (wallWidth <= 0 || wallHeight <= 0) {
+      setError("Enter positive physical wall width and height before placing artwork.");
+      return;
+    }
+    try {
+      const elevationToCanonical = solveHomography(
+        elevationPoints as Quad,
+        rectangleQuad(0, 0, wallWidth, wallHeight),
+      );
+      const center = projectPoint(elevationToCanonical, point);
+      const artwork = artworks.find(item => item.id === activeArtwork)!;
+      const width = convertLength(artwork.width, artwork.unit, wallUnit);
+      const height = convertLength(artwork.height, artwork.unit, wallUnit);
+      if (!quadFitsWithinWall(physicalArtworkQuad(center, width, height), wallWidth, wallHeight)) {
+        setError("That artwork would extend outside the physical wall. Choose a centre that keeps it within the wall.");
+        return;
+      }
+      setError("");
+      setArtworks(items => items.map(item => item.id === activeArtwork ? { ...item, center } : item));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not place artwork on this wall.");
+    }
+  };
+
+  const roomClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
+    if (roomPoints.length < 4) setRoomPoints(previous => [...previous, eventPoint(event, roomCanvas.current!)]);
+  };
+
+  const generate = async (photoreal: boolean) => {
+    setError("");
+    if (!projectId || !elevation || !room || wallWidth <= 0 || wallHeight <= 0) return setError("Choose a project, upload both images, and enter positive physical wall dimensions.");
+    if (elevationPoints.length !== 4 || roomPoints.length !== 4) return setError("Mark all four matching wall corners in both images.");
+    if (!artworks.length || artworks.some(item => !item.center || item.width <= 0 || item.height <= 0)) return setError("Add dimensions and click a centre placement for every artwork.");
+    try {
+      setFinishing(photoreal);
+      const roomImage = await loadImage(room.url);
+      const canvas = document.createElement("canvas");
+      canvas.width = roomImage.naturalWidth;
+      canvas.height = roomImage.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(roomImage, 0, 0);
+      const canonicalToRoom = solveHomography(rectangleQuad(0, 0, wallWidth, wallHeight), roomPoints as Quad);
+      for (const artwork of artworks) {
+        const image = await loadImage(artwork.url);
+        const width = convertLength(artwork.width, artwork.unit, wallUnit);
+        const height = convertLength(artwork.height, artwork.unit, wallUnit);
+        const physicalQuad = physicalArtworkQuad(artwork.center!, width, height);
+        if (!quadFitsWithinWall(physicalQuad, wallWidth, wallHeight)) throw new Error(`${artwork.file.name} does not fit within the physical wall.`);
+        const target = physicalQuad.map(point => projectPoint(canonicalToRoom, point)) as Quad;
+        drawPerspective(context, image, target);
+      }
+      let dataUrl = canvas.toDataURL("image/png");
+      if (photoreal) {
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob(value => value ? resolve(value) : reject(new Error("Could not encode the locked composite.")), "image/jpeg", 0.92)
+        );
+        const body = new FormData();
+        body.append("image", blob, "locked-artwork-composite.jpg");
+        body.append("preservePlacement", "true");
+        const response = await fetch("/api/ai-renders/photoreal", { method: "POST", body, credentials: "include" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Photoreal finishing failed.");
+        dataUrl = `data:${result.mimeType};base64,${result.imageData}`;
+      }
+      const [header, imageData] = dataUrl.split(",");
+      onPreview({
+        imageData,
+        mimeType: header.match(/data:(.*);base64/)?.[1] || "image/png",
+        styleId: photoreal ? "elevation-photoreal" : "elevation-locked",
+        styleName: photoreal ? "Elevation Artwork · Photoreal" : "Elevation Artwork · Geometry Locked",
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not build the preview.");
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  const resetCalibration = () => {
+    setElevationPoints([]);
+    setRoomPoints([]);
+    setArtworks(items => items.map(item => ({ ...item, center: undefined })));
+    setError("");
+  };
+
+  const changeWallUnit = (unit: LengthUnit) => {
+    if (unit === wallUnit) return;
+    const scale = convertLength(1, wallUnit, unit);
+    setWallWidth(value => value * scale);
+    setWallHeight(value => value * scale);
+    setArtworks(items => items.map(item => item.center
+      ? { ...item, center: { x: item.center.x * scale, y: item.center.y * scale } }
+      : item,
+    ));
+    setWallUnit(unit);
+  };
+
+  return <div className="space-y-4">
+    <div>
+      <Label>Project</Label>
+      <Select value={projectId} onValueChange={onProjectChange}>
+        <SelectTrigger className="mt-2"><SelectValue placeholder="Select project" /></SelectTrigger>
+        <SelectContent>{sortProjectsForDropdown(projects).map(project => <SelectItem key={project.id} value={project.id}>{project.projectName}</SelectItem>)}</SelectContent>
+      </Select>
+    </div>
+    <div className="grid grid-cols-2 gap-3">
+      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Scale elevation<input hidden type="file" accept="image/*" onChange={upload(setElevation)} /></label>
+      <label className="border rounded-md p-3 cursor-pointer text-sm"><Upload className="h-4 w-4 inline mr-2" />Current room<input hidden type="file" accept="image/*" onChange={upload(setRoom)} /></label>
+    </div>
+    <div>
+      <Label>Physical wall size from elevation <span className="text-destructive">*</span></Label>
+      <div className="mt-2 flex gap-2 items-center">
+        <Input aria-label="Wall width" type="number" min="0.1" placeholder="Wall width" value={wallWidth || ""} onChange={event => { setWallWidth(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
+        <span>×</span>
+        <Input aria-label="Wall height" type="number" min="0.1" placeholder="Wall height" value={wallHeight || ""} onChange={event => { setWallHeight(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
+        <Select value={wallUnit} onValueChange={changeWallUnit}>
+          <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent>
+        </Select>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">Enter the actual width and height of the wall represented by the four marked elevation corners.</p>
+    </div>
+    <p className="text-xs text-muted-foreground">Mark corners in this order on both images: top-left, top-right, bottom-right, bottom-left. Points remaining: elevation {4 - elevationPoints.length}, room {4 - roomPoints.length}.</p>
+    <div className="grid grid-cols-1 gap-3">
+      {elevation && <div><Label>Elevation {elevationPoints.length === 4 && "— select artwork, then click its centre"}</Label><canvas ref={elevationCanvas} onClick={elevationClick} className="mt-1 w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" /></div>}
+      {room && <div><Label>Room wall</Label><canvas ref={roomCanvas} onClick={roomClick} className="mt-1 w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" /></div>}
+    </div>
+    <label className="inline-flex items-center cursor-pointer text-sm font-medium"><Plus className="h-4 w-4 mr-1" />Add artwork images<input hidden multiple type="file" accept="image/*" onChange={addArtwork} /></label>
+    {artworks.map((artwork, index) => <div key={artwork.id} className={`border rounded-md p-2 ${activeArtwork === artwork.id ? "border-primary" : ""}`} onClick={() => setActiveArtwork(artwork.id)}>
+      <div className="flex gap-2 items-center">
+        <img src={artwork.url} className="h-12 w-12 object-contain bg-muted rounded" alt="" />
+        <div className="flex-1 min-w-0">
+          <div className="text-xs truncate mb-1">{index + 1}. {artwork.file.name} {artwork.center ? "✓ placed" : "— select, then click its centre on elevation"}</div>
+          <div className="flex gap-1">
+            <Input aria-label="Artwork width" type="number" min="0.1" value={artwork.width} onChange={e => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, width: Number(e.target.value), center: undefined } : item))} />
+            <span className="self-center">×</span>
+            <Input aria-label="Artwork height" type="number" min="0.1" value={artwork.height} onChange={e => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, height: Number(e.target.value), center: undefined } : item))} />
+            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? { ...item, unit } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
+            <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
+          </div>
+        </div>
+      </div>
+    </div>)}
+    {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      <Button onClick={() => void generate(false)}><Wand2 className="h-4 w-4 mr-2" />Build locked preview</Button>
+      <Button variant="secondary" disabled={finishing} onClick={() => void generate(true)}>{finishing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Wand2 className="h-4 w-4 mr-2" />}Photoreal finish</Button>
+      <Button variant="outline" onClick={resetCalibration}><RotateCcw className="h-4 w-4 mr-2" />Reset marks</Button>
+    </div>
+    <p className="text-xs text-muted-foreground">Artwork dimensions are converted to the wall unit and used as absolute physical size. Click a selected artwork's centre to reposition it; placements outside the wall are rejected.</p>
+  </div>;
+}

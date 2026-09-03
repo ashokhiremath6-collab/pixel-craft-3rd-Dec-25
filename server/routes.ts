@@ -7227,7 +7227,8 @@ If you cannot find any total amount at all, respond with:
 
       console.log("[Photoreal] Processing image, size:", imageFile.buffer.length, "bytes");
 
-      const result = await generatePhotorealConversion(imageBase64, mimeType);
+      const preservePlacement = req.body?.preservePlacement === 'true';
+      const result = await generatePhotorealConversion(imageBase64, mimeType, preservePlacement);
 
       res.json({
         success: true,

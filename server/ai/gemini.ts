@@ -829,7 +829,8 @@ OUTPUT: Generate a HIGH RESOLUTION photorealistic interior image with only the l
 
 export async function generatePhotorealConversion(
   imageBase64: string,
-  mimeType: string
+  mimeType: string,
+  preservePlacement: boolean = false
 ): Promise<{ imageData: string; mimeType: string }> {
   console.log("[Gemini] Starting photoreal conversion...");
 
@@ -932,7 +933,14 @@ PHOTOGRAPHIC QUALITY — DSLR ARCHITECTURAL SHOOT
 ═══════════════════════════════════════════════════════
 OUTPUT STANDARD
 ═══════════════════════════════════════════════════════
-The output must be indistinguishable from a photograph published in Architectural Digest or AD100. A viewer must genuinely question whether it is a photograph or a render. Generate at the highest possible resolution and quality. The geometry of every object is identical to the input — only the material quality, lighting, and photographic properties have been transformed.`;
+The output must be indistinguishable from a photograph published in Architectural Digest or AD100. A viewer must genuinely question whether it is a photograph or a render. Generate at the highest possible resolution and quality. The geometry of every object is identical to the input — only the material quality, lighting, and photographic properties have been transformed.
+${preservePlacement ? `
+ARTWORK PLACEMENT LOCK — ABSOLUTE:
+- The input is an elevation-calibrated composite. Every wall artwork has already been positioned and perspective-warped precisely.
+- Preserve every artwork's exact four corners, pixel position, dimensions, aspect ratio, crop, content, ordering, and perspective.
+- Do not reinterpret, replace, resize, straighten, reframe, move, or remove artwork.
+- Only blend its edges, lighting, contact shadows, and reflections into the existing wall. Artwork imagery itself must remain faithful.
+` : ""}`;
 
     const parts: any[] = [
       { text: prompt },

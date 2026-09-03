@@ -1,0 +1,60 @@
+export type Point = { x: number; y: number };
+export type Quad = [Point, Point, Point, Point];
+
+/** Solves the projective transform which maps four source points to four target points. */
+export function solveHomography(source: Quad, target: Quad): number[] {
+  const a: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const { x, y } = source[i];
+    const { x: u, y: v } = target[i];
+    a.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+    a.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let col = 0; col < 8; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < 8; row++) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
+    }
+    [a[col], a[pivot]] = [a[pivot], a[col]];
+    if (Math.abs(a[col][col]) < 1e-10) throw new Error("Calibration points do not define a valid wall plane.");
+    const divisor = a[col][col];
+    for (let j = col; j < 9; j++) a[col][j] /= divisor;
+    for (let row = 0; row < 8; row++) {
+      if (row === col) continue;
+      const factor = a[row][col];
+      for (let j = col; j < 9; j++) a[row][j] -= factor * a[col][j];
+    }
+  }
+  return [...a.map(row => row[8]), 1];
+}
+
+export function projectPoint(matrix: number[], point: Point): Point {
+  const denominator = matrix[6] * point.x + matrix[7] * point.y + matrix[8];
+  if (Math.abs(denominator) < 1e-10) throw new Error("Point falls outside the calibrated wall plane.");
+  return {
+    x: (matrix[0] * point.x + matrix[1] * point.y + matrix[2]) / denominator,
+    y: (matrix[3] * point.x + matrix[4] * point.y + matrix[5]) / denominator,
+  };
+}
+
+export function rectangleQuad(x: number, y: number, width: number, height: number): Quad {
+  return [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }];
+}
+
+export type LengthUnit = "cm" | "in";
+
+/** Convert a physical length while retaining its real-world size. */
+export function convertLength(value: number, from: LengthUnit, to: LengthUnit): number {
+  if (!Number.isFinite(value)) return NaN;
+  if (from === to) return value;
+  return from === "in" ? value * 2.54 : value / 2.54;
+}
+
+/** Returns an artwork quad in canonical wall coordinates from its centre and physical dimensions. */
+export function physicalArtworkQuad(center: Point, width: number, height: number): Quad {
+  return rectangleQuad(center.x - width / 2, center.y - height / 2, width, height);
+}
+
+export function quadFitsWithinWall(quad: Quad, wallWidth: number, wallHeight: number): boolean {
+  return quad.every(point => point.x >= 0 && point.y >= 0 && point.x <= wallWidth && point.y <= wallHeight);
+}

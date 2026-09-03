@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import {
+  projectPoint,
+  physicalArtworkQuad,
+  rectangleQuad,
+  solveHomography,
+  convertLength,
+  type Quad,
+} from "../client/src/lib/elevationGeometry";
+
+describe("elevation geometry", () => {
+  it("maps all four calibration corners exactly", () => {
+    const source: Quad = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ];
+    const target: Quad = [
+      { x: 20, y: 10 },
+      { x: 180, y: 30 },
+      { x: 150, y: 190 },
+      { x: 40, y: 160 },
+    ];
+    const matrix = solveHomography(source, target);
+
+    source.forEach((point, index) => {
+      const mapped = projectPoint(matrix, point);
+      expect(mapped.x).toBeCloseTo(target[index].x, 6);
+      expect(mapped.y).toBeCloseTo(target[index].y, 6);
+    });
+  });
+
+  it("preserves affine coordinates for a rectangular wall", () => {
+    const source: Quad = rectangleQuad(0, 0, 100, 50);
+    const target: Quad = rectangleQuad(10, 20, 200, 100);
+    const mapped = projectPoint(
+      solveHomography(source, target),
+      { x: 25, y: 25 },
+    );
+
+    expect(mapped.x).toBeCloseTo(60, 8);
+    expect(mapped.y).toBeCloseTo(70, 8);
+  });
+
+  it("rejects degenerate calibration points", () => {
+    const line: Quad = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+      { x: 3, y: 0 },
+    ];
+    expect(() => solveHomography(line, line)).toThrow(/valid wall plane/);
+  });
+
+  it("normalizes artwork units and sizes its physical quad from its centre", () => {
+    expect(convertLength(10, "in", "cm")).toBeCloseTo(25.4, 8);
+    expect(convertLength(254, "cm", "in")).toBeCloseTo(100, 8);
+    expect(physicalArtworkQuad({ x: 150, y: 100 }, 80, 40)).toEqual([
+      { x: 110, y: 80 },
+      { x: 190, y: 80 },
+      { x: 190, y: 120 },
+      { x: 110, y: 120 },
+    ]);
+  });
+});

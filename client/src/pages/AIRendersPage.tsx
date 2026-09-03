@@ -21,6 +21,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { AssetPicker, type SelectedAsset } from "@/components/AssetPicker";
 import { RecentBadge } from "@/components/RecentBadge";
 import { AccessDenied } from "@/components/AccessDenied";
+import { ElevationArtworkRender } from "@/components/ElevationArtworkRender";
 import type { Project, Moodboard } from "@shared/schema";
 import { 
   Upload, 
@@ -1288,7 +1289,7 @@ export default function AIRendersPage() {
           </CardHeader>
           {!leftPanelCollapsed && <CardContent className="space-y-4">
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="image" data-testid="tab-image-upload">
                   <ImageIcon className="h-4 w-4 mr-2" />
                   From Image
@@ -1296,6 +1297,10 @@ export default function AIRendersPage() {
                 <TabsTrigger value="description" data-testid="tab-description">
                   <Sparkles className="h-4 w-4 mr-2" />
                   From Description
+                </TabsTrigger>
+                <TabsTrigger value="elevation" data-testid="tab-elevation-artwork">
+                  <ScanEye className="h-4 w-4 mr-2" />
+                  Artwork
                 </TabsTrigger>
               </TabsList>
 
@@ -1588,9 +1593,17 @@ export default function AIRendersPage() {
                   />
                 </div>
               </TabsContent>
+              <TabsContent value="elevation" className="space-y-4 mt-4">
+                <ElevationArtworkRender
+                  projects={projects}
+                  projectId={selectedProject}
+                  onProjectChange={setSelectedProject}
+                  onPreview={setGeneratedRender}
+                />
+              </TabsContent>
             </Tabs>
 
-            <div>
+            {activeTab !== "elevation" && <div>
               <Label htmlFor="style-select">Design Style</Label>
               <Select value={selectedStyle} onValueChange={setSelectedStyle}>
                 <SelectTrigger className="mt-2" data-testid="select-style">
@@ -1609,9 +1622,9 @@ export default function AIRendersPage() {
                   {styles.find(s => s.id === selectedStyle)?.prompt}
                 </p>
               )}
-            </div>
+            </div>}
 
-            <div className="flex gap-2">
+            {activeTab !== "elevation" && <div className="flex gap-2">
               {isGenerating ? (
                 <>
                   <Button 
@@ -1651,7 +1664,7 @@ export default function AIRendersPage() {
                   </Button>
                 </>
               )}
-            </div>
+            </div>}
             
             {isGenerating && elapsedTime > 30 && (
               <p className="text-xs text-muted-foreground text-center">
