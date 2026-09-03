@@ -230,7 +230,8 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
           const height = convertLength(art.height, art.unit, wallUnit);
           const [topLeft, topRight, bottomRight, bottomLeft] = physicalArtworkQuad(art.center, width, height)
             .map(point => projectPoint(canonicalToElevation, point)) as Quad;
-          context.strokeStyle = art.id === activeArtwork ? "#f97316" : "#22c55e";
+          const markerColor = art.id === activeArtwork ? "#f97316" : "#22c55e";
+          context.strokeStyle = markerColor;
           context.lineWidth = Math.max(2, canvas.width / 400);
           context.beginPath();
           context.moveTo(topLeft.x, topLeft.y);
@@ -239,7 +240,21 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
           context.lineTo(bottomLeft.x, bottomLeft.y);
           context.closePath();
           context.stroke();
-          context.fillStyle = context.strokeStyle;
+          const centre = projectPoint(canonicalToElevation, art.center);
+          const radius = Math.max(7, canvas.width / 90);
+          context.beginPath();
+          context.arc(centre.x, centre.y, radius, 0, Math.PI * 2);
+          context.fillStyle = markerColor;
+          context.fill();
+          context.strokeStyle = "white";
+          context.lineWidth = Math.max(2, canvas.width / 500);
+          context.beginPath();
+          context.moveTo(centre.x - radius / 2, centre.y);
+          context.lineTo(centre.x + radius / 2, centre.y);
+          context.moveTo(centre.x, centre.y - radius / 2);
+          context.lineTo(centre.x, centre.y + radius / 2);
+          context.stroke();
+          context.fillStyle = markerColor;
           context.font = `${Math.max(14, canvas.width / 45)}px sans-serif`;
           context.fillText(`${index + 1}`, topLeft.x + 5, topLeft.y + 22);
         });
@@ -296,7 +311,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
       const width = convertLength(artwork.width, artwork.unit, wallUnit);
       const height = convertLength(artwork.height, artwork.unit, wallUnit);
       if (!quadFitsWithinWall(physicalArtworkQuad(center, width, height), wallWidth, wallHeight)) {
-        setError("That artwork would extend outside the physical wall. Choose a centre that keeps it within the wall.");
+        setError(`${artwork.file.name} was not placed because it would extend outside the physical wall. Check that wall corners 1–4 were marked in the required order, then click a centre farther from the wall edge.`);
         return;
       }
       setError("");
