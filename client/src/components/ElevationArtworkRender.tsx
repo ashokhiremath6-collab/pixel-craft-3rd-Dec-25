@@ -233,9 +233,9 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
           const height = convertLength(art.height, art.unit, wallUnit);
           const [topLeft, topRight, bottomRight, bottomLeft] = physicalArtworkQuad(art.center, width, height)
             .map(point => projectPoint(canonicalToElevation, point)) as Quad;
-          const markerColor = art.id === activeArtwork ? "#f97316" : "#22c55e";
+          const markerColor = "#f97316";
           context.strokeStyle = markerColor;
-          context.lineWidth = Math.max(2, canvas.width / 400);
+          context.lineWidth = Math.max(3, canvas.width / 300);
           context.beginPath();
           context.moveTo(topLeft.x, topLeft.y);
           context.lineTo(topRight.x, topRight.y);
