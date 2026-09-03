@@ -95,6 +95,7 @@ function drawPerspective(context: CanvasRenderingContext2D, image: HTMLImageElem
 export function ElevationArtworkRender({ projects, projectId, draftScope, onProjectChange, onPreview }: Props) {
   const elevationCanvas = useRef<HTMLCanvasElement>(null);
   const roomCanvas = useRef<HTMLCanvasElement>(null);
+  const canvasDrawRevision = useRef(0);
   const [elevation, setElevation] = useState<{ file: File; url: string } | null>(null);
   const [room, setRoom] = useState<{ file: File; url: string } | null>(null);
   const [elevationPoints, setElevationPoints] = useState<Point[]>([]);
@@ -212,9 +213,11 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
   };
 
   useEffect(() => {
+    const revision = ++canvasDrawRevision.current;
     const draw = async (canvas: HTMLCanvasElement | null, source: { url: string } | null, points: Point[], showRects: boolean) => {
       if (!canvas || !source) return;
       const image = await loadImage(source.url);
+      if (revision !== canvasDrawRevision.current) return;
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
       const context = canvas.getContext("2d")!;
