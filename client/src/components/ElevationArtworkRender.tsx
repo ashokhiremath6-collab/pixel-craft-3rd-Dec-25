@@ -495,10 +495,16 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     </div>
     <div>
       <Label>Physical wall size from elevation <span className="text-destructive">*</span></Label>
-      <div className="mt-2 flex gap-2 items-center">
-        <Input aria-label="Wall width" type="number" min="0.1" placeholder="Wall width" value={wallWidth || ""} onChange={event => { setWallWidth(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
-        <span>×</span>
-        <Input aria-label="Wall height" type="number" min="0.1" placeholder="Wall height" value={wallHeight || ""} onChange={event => { setWallHeight(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
+      <div className="mt-2 flex gap-2 items-end">
+        <div className="flex-1">
+          <Label className="text-xs">Width</Label>
+          <Input aria-label="Wall width" type="number" min="0.1" placeholder="Width" value={wallWidth || ""} onChange={event => { setWallWidth(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
+        </div>
+        <span className="pb-2">×</span>
+        <div className="flex-1">
+          <Label className="text-xs">Height</Label>
+          <Input aria-label="Wall height" type="number" min="0.1" placeholder="Height" value={wallHeight || ""} onChange={event => { setWallHeight(Number(event.target.value)); setArtworks(items => items.map(item => ({ ...item, center: undefined }))); }} />
+        </div>
         <Select value={wallUnit} onValueChange={changeWallUnit}>
           <SelectTrigger className="w-20"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent>
@@ -517,36 +523,42 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         <img src={artwork.url} className="h-12 w-12 object-contain bg-muted rounded" alt="" />
         <div className="flex-1 min-w-0">
           <div className="text-xs truncate mb-1">{index + 1}. {artwork.file.name} {artwork.center ? "✓ placed" : "— select, then click its centre on elevation"}</div>
-          <div className="flex gap-1">
-            <Input
-              aria-label="Artwork width"
-              type="number"
-              min="0.1"
-              placeholder="Width"
-              value={artwork.width || ""}
-              onFocus={event => event.currentTarget.select()}
-              onChange={e => {
-                const width = e.target.value === "" ? 0 : Number(e.target.value);
-                setArtworks(items => items.map(item => item.id === artwork.id
-                  ? item.width === width ? item : { ...item, width, center: undefined }
-                  : item));
-              }}
-            />
-            <span className="self-center">×</span>
-            <Input
-              aria-label="Artwork height"
-              type="number"
-              min="0.1"
-              placeholder="Height"
-              value={artwork.height || ""}
-              onFocus={event => event.currentTarget.select()}
-              onChange={e => {
-                const height = e.target.value === "" ? 0 : Number(e.target.value);
-                setArtworks(items => items.map(item => item.id === artwork.id
-                  ? item.height === height ? item : { ...item, height, center: undefined }
-                  : item));
-              }}
-            />
+          <div className="flex gap-1 items-end">
+            <div className="flex-1">
+              <Label className="text-[11px]">Width</Label>
+              <Input
+                aria-label="Artwork width"
+                type="number"
+                min="0.1"
+                placeholder="Width"
+                value={artwork.width || ""}
+                onFocus={event => event.currentTarget.select()}
+                onChange={e => {
+                  const width = e.target.value === "" ? 0 : Number(e.target.value);
+                  setArtworks(items => items.map(item => item.id === artwork.id
+                    ? item.width === width ? item : { ...item, width, center: undefined }
+                    : item));
+                }}
+              />
+            </div>
+            <span className="pb-2">×</span>
+            <div className="flex-1">
+              <Label className="text-[11px]">Height</Label>
+              <Input
+                aria-label="Artwork height"
+                type="number"
+                min="0.1"
+                placeholder="Height"
+                value={artwork.height || ""}
+                onFocus={event => event.currentTarget.select()}
+                onChange={e => {
+                  const height = e.target.value === "" ? 0 : Number(e.target.value);
+                  setArtworks(items => items.map(item => item.id === artwork.id
+                    ? item.height === height ? item : { ...item, height, center: undefined }
+                    : item));
+                }}
+              />
+            </div>
             <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? item.unit === unit ? item : { ...item, unit: reinterpretMeasurementUnit(item.width, unit).unit, center: undefined } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
             <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); void deleteDraftBlob(draftScope, `artwork:${artwork.id}`).catch(() => setError("Could not remove the stored artwork draft.")); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
           </div>
