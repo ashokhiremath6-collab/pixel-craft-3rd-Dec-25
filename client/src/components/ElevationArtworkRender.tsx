@@ -306,6 +306,8 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
       const wasAdjusted = Math.abs(center.x - requestedCenter.x) > 1e-6 || Math.abs(center.y - requestedCenter.y) > 1e-6;
       setError(wasAdjusted ? `${artwork.file.name} was moved slightly to keep it within the physical wall.` : "");
       setArtworks(items => items.map(item => item.id === activeArtwork ? { ...item, center } : item));
+      const nextUnplacedArtwork = artworks.find(item => item.id !== activeArtwork && !item.center);
+      if (nextUnplacedArtwork) setActiveArtwork(nextUnplacedArtwork.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not place artwork on this wall.");
     }

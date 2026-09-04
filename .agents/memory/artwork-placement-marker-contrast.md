@@ -14,3 +14,5 @@ Measurement controls must preserve a saved placement when the numeric value or u
 **Why:** Safari can emit transient field events while focus moves between artwork cards; any placement-clearing behavior can make the previous outline and centre target disappear.
 
 **How to apply:** Compare the next measurement with the stored value, retain the centre, and pass it through the wall-clamping calculation when the dimensions genuinely change.
+
+After placing an artwork, automatically select the next unplaced artwork. Otherwise, a user's next elevation click moves the same numbered marker instead of placing the next image.
