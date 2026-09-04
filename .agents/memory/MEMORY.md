@@ -26,3 +26,4 @@
 - [Vendor payment reference serialization](vendor-payment-reference-serialization.md) — serialize ledger writers per vendor; legacy duplicates make a unique reference index unsafe.
 - [PDF.js needs exact-size byte arrays](pdfjs-exact-buffer.md) — copy pooled Node Buffers before parsing; older PDF.js may read bytes outside the file and report false xref corruption.
 - [Artwork placement markers stay high-contrast](artwork-placement-marker-contrast.md) — all saved placement outlines must remain strongly visible after another artwork is selected or placed.
+- [Calibration canvases must preserve aspect ratio](calibration-canvas-aspect-ratio.md) — independent width and height constraints visually distort dimensionally correct overlays.

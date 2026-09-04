@@ -508,8 +508,8 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     </div>
     <p className="text-xs text-muted-foreground">Mark corners in this order on both images: top-left, top-right, bottom-right, bottom-left. Points remaining: elevation {4 - elevationPoints.length}, room {4 - roomPoints.length}.</p>
     <div className="grid grid-cols-1 gap-3">
-      {elevation && <div><Label>Elevation {elevationPoints.length === 4 && "— select artwork, then click its centre"}</Label><div className="relative mt-1"><canvas ref={elevationCanvas} onClick={elevationClick} className="block w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" />{elevationArtworkOverlay()}</div></div>}
-      {room && <div><Label>Room wall</Label><canvas ref={roomCanvas} onClick={roomClick} className="mt-1 w-full max-h-72 object-contain border rounded cursor-crosshair bg-muted" /></div>}
+      {elevation && <div><Label>Elevation {elevationPoints.length === 4 && "— select artwork, then click its centre"}</Label><div className="relative mt-1 inline-block max-w-full"><canvas ref={elevationCanvas} onClick={elevationClick} className="block h-auto w-auto max-h-72 max-w-full border rounded cursor-crosshair bg-muted" />{elevationArtworkOverlay()}</div></div>}
+      {room && <div><Label>Room wall</Label><canvas ref={roomCanvas} onClick={roomClick} className="mt-1 block h-auto w-auto max-h-72 max-w-full border rounded cursor-crosshair bg-muted" /></div>}
     </div>
     <label className="inline-flex items-center cursor-pointer text-sm font-medium"><Plus className="h-4 w-4 mr-1" />Add artwork images<input hidden multiple type="file" accept="image/*" onChange={addArtwork} /></label>
     {artworks.map((artwork, index) => <div key={artwork.id} className={`border rounded-md p-2 ${activeArtwork === artwork.id ? "border-primary" : ""}`} onClick={() => setActiveArtwork(artwork.id)}>
