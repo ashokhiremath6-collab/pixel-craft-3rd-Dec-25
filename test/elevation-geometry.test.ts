@@ -3,7 +3,7 @@ import {
   clampArtworkCenterToWall,
   projectPoint,
   physicalArtworkQuad,
-  scaledElevationArtworkQuad,
+  aspectPreservingArtworkQuad,
   rectangleQuad,
   solveHomography,
   convertLength,
@@ -84,10 +84,21 @@ describe("elevation geometry", () => {
       rectangleQuad(0, 0, 145, 99),
       rectangleQuad(0, 0, 290, 99),
     );
-    const quad = scaledElevationArtworkQuad(transform, { x: 72.5, y: 49.5 }, 33, 43);
+    const quad = aspectPreservingArtworkQuad(transform, { x: 72.5, y: 49.5 }, 33, 43);
     const displayedWidth = Math.hypot(quad[1].x - quad[0].x, quad[1].y - quad[0].y);
     const displayedHeight = Math.hypot(quad[3].x - quad[0].x, quad[3].y - quad[0].y);
     expect(displayedWidth / displayedHeight).toBeCloseTo(33 / 43, 8);
+  });
+
+  it("preserves artwork proportions in the composed room image", () => {
+    const transform = solveHomography(
+      rectangleQuad(0, 0, 145, 99),
+      rectangleQuad(100, 50, 580, 198),
+    );
+    const quad = aspectPreservingArtworkQuad(transform, { x: 72.5, y: 49.5 }, 33, 43);
+    const renderedWidth = Math.hypot(quad[1].x - quad[0].x, quad[1].y - quad[0].y);
+    const renderedHeight = Math.hypot(quad[3].x - quad[0].x, quad[3].y - quad[0].y);
+    expect(renderedWidth / renderedHeight).toBeCloseTo(33 / 43, 8);
   });
 
   it("relabels measurements without changing user-entered numbers", () => {

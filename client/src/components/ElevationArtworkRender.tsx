@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Upload, Plus, Trash2, RotateCcw, Wand2, Loader2 } from "lucide-react";
-import { clampArtworkCenterToWall, convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, scaledElevationArtworkQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
+import { aspectPreservingArtworkQuad, clampArtworkCenterToWall, convertLength, physicalArtworkQuad, projectPoint, quadFitsWithinWall, rectangleQuad, solveHomography, type LengthUnit, type Point, type Quad } from "@/lib/elevationGeometry";
 import { clearArtworkDraft, deleteDraftBlob, getDraftBlob, loadDraftMetadata, putDraftBlob, reinterpretMeasurementUnit, saveDraftMetadata } from "@/lib/elevationArtworkDraft";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import type { Project } from "@shared/schema";
@@ -334,7 +334,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
         const height = convertLength(artwork.height, artwork.unit, wallUnit);
         const physicalQuad = physicalArtworkQuad(artwork.center!, width, height);
         if (!quadFitsWithinWall(physicalQuad, wallWidth, wallHeight)) throw new Error(`${artwork.file.name} does not fit within the physical wall.`);
-        const target = physicalQuad.map(point => projectPoint(canonicalToRoom, point)) as Quad;
+        const target = aspectPreservingArtworkQuad(canonicalToRoom, artwork.center!, width, height);
         drawPerspective(context, image, target);
       }
       const dataUrl = canvas.toDataURL("image/png");
@@ -443,7 +443,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
             if (!artwork.center) return null;
             const width = convertLength(artwork.width, artwork.unit, wallUnit);
             const height = convertLength(artwork.height, artwork.unit, wallUnit);
-            const quad = scaledElevationArtworkQuad(canonicalToElevation, artwork.center, width, height);
+            const quad = aspectPreservingArtworkQuad(canonicalToElevation, artwork.center, width, height);
             const centre = projectPoint(canonicalToElevation, artwork.center);
             const radius = Math.max(7, elevationCanvasSize.width / 90);
             return (

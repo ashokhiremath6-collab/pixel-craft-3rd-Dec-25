@@ -56,19 +56,19 @@ export function physicalArtworkQuad(center: Point, width: number, height: number
 }
 
 /**
- * Projects an artwork onto a scaled elevation using one uniform drawing scale.
+ * Projects an artwork onto a calibrated wall using one uniform local scale.
  * A general homography may stretch horizontal and vertical lengths differently
  * when the marked wall and entered wall dimensions have mismatched proportions.
  */
-export function scaledElevationArtworkQuad(
-  canonicalToElevation: number[],
+export function aspectPreservingArtworkQuad(
+  canonicalToImage: number[],
   center: Point,
   width: number,
   height: number,
 ): Quad {
-  const projectedCenter = projectPoint(canonicalToElevation, center);
-  const projectedX = projectPoint(canonicalToElevation, { x: center.x + 1, y: center.y });
-  const projectedY = projectPoint(canonicalToElevation, { x: center.x, y: center.y + 1 });
+  const projectedCenter = projectPoint(canonicalToImage, center);
+  const projectedX = projectPoint(canonicalToImage, { x: center.x + 1, y: center.y });
+  const projectedY = projectPoint(canonicalToImage, { x: center.x, y: center.y + 1 });
   const xVector = { x: projectedX.x - projectedCenter.x, y: projectedX.y - projectedCenter.y };
   const yVector = { x: projectedY.x - projectedCenter.x, y: projectedY.y - projectedCenter.y };
   const xScale = Math.hypot(xVector.x, xVector.y);
