@@ -65,16 +65,26 @@ export function aspectPreservingArtworkQuad(
   center: Point,
   width: number,
   height: number,
+  scaleReference: Point = center,
 ): Quad {
   const projectedCenter = projectPoint(canonicalToImage, center);
-  const projectedX = projectPoint(canonicalToImage, { x: center.x + 1, y: center.y });
-  const projectedY = projectPoint(canonicalToImage, { x: center.x, y: center.y + 1 });
-  const xVector = { x: projectedX.x - projectedCenter.x, y: projectedX.y - projectedCenter.y };
-  const yVector = { x: projectedY.x - projectedCenter.x, y: projectedY.y - projectedCenter.y };
+  const projectedReference = projectPoint(canonicalToImage, scaleReference);
+  const projectedReferenceX = projectPoint(canonicalToImage, { x: scaleReference.x + 1, y: scaleReference.y });
+  const projectedReferenceY = projectPoint(canonicalToImage, { x: scaleReference.x, y: scaleReference.y + 1 });
+  const projectedCenterX = projectPoint(canonicalToImage, { x: center.x + 1, y: center.y });
+  const projectedCenterY = projectPoint(canonicalToImage, { x: center.x, y: center.y + 1 });
+  const scaleXVector = { x: projectedReferenceX.x - projectedReference.x, y: projectedReferenceX.y - projectedReference.y };
+  const scaleYVector = { x: projectedReferenceY.x - projectedReference.x, y: projectedReferenceY.y - projectedReference.y };
+  const xVector = { x: projectedCenterX.x - projectedCenter.x, y: projectedCenterX.y - projectedCenter.y };
+  const yVector = { x: projectedCenterY.x - projectedCenter.x, y: projectedCenterY.y - projectedCenter.y };
   const xScale = Math.hypot(xVector.x, xVector.y);
   const yScale = Math.hypot(yVector.x, yVector.y);
-  if (xScale < 1e-10 || yScale < 1e-10) throw new Error("Calibration does not define a usable elevation scale.");
-  const scale = Math.sqrt(xScale * yScale);
+  const referenceXScale = Math.hypot(scaleXVector.x, scaleXVector.y);
+  const referenceYScale = Math.hypot(scaleYVector.x, scaleYVector.y);
+  if (xScale < 1e-10 || yScale < 1e-10 || referenceXScale < 1e-10 || referenceYScale < 1e-10) {
+    throw new Error("Calibration does not define a usable elevation scale.");
+  }
+  const scale = Math.sqrt(referenceXScale * referenceYScale);
   const halfWidth = width * scale / 2;
   const halfHeight = height * scale / 2;
   const xAxis = { x: xVector.x / xScale, y: xVector.y / xScale };

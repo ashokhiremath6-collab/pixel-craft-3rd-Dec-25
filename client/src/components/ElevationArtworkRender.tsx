@@ -470,7 +470,13 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
             if (!artwork.center) return null;
             const width = convertLength(artwork.width, artwork.unit, wallUnit);
             const height = convertLength(artwork.height, artwork.unit, wallUnit);
-            const quad = aspectPreservingArtworkQuad(canonicalToElevation, artwork.center, width, height);
+            const quad = aspectPreservingArtworkQuad(
+              canonicalToElevation,
+              artwork.center,
+              width,
+              height,
+              { x: wallWidth / 2, y: wallHeight / 2 },
+            );
             const centre = projectPoint(canonicalToElevation, artwork.center);
             const radius = Math.max(7, elevationCanvasSize.width / 90);
             return (

@@ -90,6 +90,24 @@ describe("elevation geometry", () => {
     expect(displayedWidth / displayedHeight).toBeCloseTo(33 / 43, 8);
   });
 
+  it("uses one elevation scale so different artwork heights compare accurately", () => {
+    const transform = solveHomography(
+      rectangleQuad(0, 0, 145, 99),
+      [
+        { x: 0, y: 0 },
+        { x: 300, y: 10 },
+        { x: 260, y: 120 },
+        { x: 20, y: 100 },
+      ],
+    );
+    const reference = { x: 72.5, y: 49.5 };
+    const garima = aspectPreservingArtworkQuad(transform, { x: 45, y: 50 }, 39, 53, reference);
+    const vipeksha = aspectPreservingArtworkQuad(transform, { x: 105, y: 50 }, 33, 43, reference);
+    const garimaHeight = Math.hypot(garima[3].x - garima[0].x, garima[3].y - garima[0].y);
+    const vipekshaHeight = Math.hypot(vipeksha[3].x - vipeksha[0].x, vipeksha[3].y - vipeksha[0].y);
+    expect(vipekshaHeight / garimaHeight).toBeCloseTo(43 / 53, 8);
+  });
+
   it("preserves artwork proportions in the composed room image", () => {
     const transform = solveHomography(
       rectangleQuad(0, 0, 145, 99),
