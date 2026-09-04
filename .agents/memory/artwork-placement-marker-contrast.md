@@ -9,8 +9,8 @@ All saved artwork placement outlines and centre targets must remain high-contras
 
 **How to apply:** Keep every saved marker visually strong and persistent. Show current selection through the artwork card or another independent treatment rather than reducing marker contrast.
 
-Measurement controls must clear a saved placement only when the numeric value or unit actually changes, not whenever a browser emits a change/blur event with the existing value.
+Measurement controls must preserve a saved placement when the numeric value or unit changes; update the marker at the existing centre and clamp that centre only if the new dimensions approach a wall edge.
 
-**Why:** Safari can emit field events while focus moves between artwork cards; unconditional placement clearing makes the previous outline and centre target disappear.
+**Why:** Safari can emit transient field events while focus moves between artwork cards; any placement-clearing behavior can make the previous outline and centre target disappear.
 
-**How to apply:** Compare the next measurement with the stored value before resetting placement state.
+**How to apply:** Compare the next measurement with the stored value, retain the centre, and pass it through the wall-clamping calculation when the dimensions genuinely change.

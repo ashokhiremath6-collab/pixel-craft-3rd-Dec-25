@@ -256,6 +256,31 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
     event.target.value = "";
   };
 
+  const updateArtworkMeasurement = (
+    artworkId: string,
+    update: Partial<Pick<Artwork, "width" | "height" | "unit">>,
+  ) => {
+    setArtworks(items => items.map(item => {
+      if (item.id !== artworkId) return item;
+      const next = { ...item, ...update };
+      if (!next.center || wallWidth <= 0 || wallHeight <= 0 || next.width <= 0 || next.height <= 0) return next;
+      try {
+        return {
+          ...next,
+          center: clampArtworkCenterToWall(
+            next.center,
+            convertLength(next.width, next.unit, wallUnit),
+            convertLength(next.height, next.unit, wallUnit),
+            wallWidth,
+            wallHeight,
+          ),
+        };
+      } catch {
+        return next;
+      }
+    }));
+  };
+
   const elevationClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = elevationCanvas.current!;
     const point = eventPoint(event, canvas);
@@ -534,9 +559,7 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
                 onFocus={event => event.currentTarget.select()}
                 onChange={e => {
                   const width = e.target.value === "" ? 0 : Number(e.target.value);
-                  setArtworks(items => items.map(item => item.id === artwork.id
-                    ? item.width === width ? item : { ...item, width, center: undefined }
-                    : item));
+                  if (artwork.width !== width) updateArtworkMeasurement(artwork.id, { width });
                 }}
               />
             </div>
@@ -552,13 +575,13 @@ export function ElevationArtworkRender({ projects, projectId, draftScope, onProj
                 onFocus={event => event.currentTarget.select()}
                 onChange={e => {
                   const height = e.target.value === "" ? 0 : Number(e.target.value);
-                  setArtworks(items => items.map(item => item.id === artwork.id
-                    ? item.height === height ? item : { ...item, height, center: undefined }
-                    : item));
+                  if (artwork.height !== height) updateArtworkMeasurement(artwork.id, { height });
                 }}
               />
             </div>
-            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => setArtworks(items => items.map(item => item.id === artwork.id ? item.unit === unit ? item : { ...item, unit: reinterpretMeasurementUnit(item.width, unit).unit, center: undefined } : item))}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
+            <Select value={artwork.unit} onValueChange={(unit: "cm" | "in") => {
+              if (artwork.unit !== unit) updateArtworkMeasurement(artwork.id, { unit: reinterpretMeasurementUnit(artwork.width, unit).unit });
+            }}><SelectTrigger className="w-20"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cm">cm</SelectItem><SelectItem value="in">in</SelectItem></SelectContent></Select>
             <Button size="icon" variant="ghost" onClick={event => { event.stopPropagation(); URL.revokeObjectURL(artwork.url); void deleteDraftBlob(draftScope, `artwork:${artwork.id}`).catch(() => setError("Could not remove the stored artwork draft.")); setArtworks(items => items.filter(item => item.id !== artwork.id)); }}><Trash2 className="h-4 w-4" /></Button>
           </div>
         </div>
