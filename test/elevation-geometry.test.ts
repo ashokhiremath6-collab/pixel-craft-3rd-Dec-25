@@ -3,6 +3,7 @@ import {
   clampArtworkCenterToWall,
   projectPoint,
   physicalArtworkQuad,
+  scaledElevationArtworkQuad,
   rectangleQuad,
   solveHomography,
   convertLength,
@@ -76,6 +77,17 @@ describe("elevation geometry", () => {
       { x: 190, y: 120 },
       { x: 110, y: 120 },
     ]);
+  });
+
+  it("preserves artwork proportions on an elevation with unequal axis scales", () => {
+    const transform = solveHomography(
+      rectangleQuad(0, 0, 145, 99),
+      rectangleQuad(0, 0, 290, 99),
+    );
+    const quad = scaledElevationArtworkQuad(transform, { x: 72.5, y: 49.5 }, 33, 43);
+    const displayedWidth = Math.hypot(quad[1].x - quad[0].x, quad[1].y - quad[0].y);
+    const displayedHeight = Math.hypot(quad[3].x - quad[0].x, quad[3].y - quad[0].y);
+    expect(displayedWidth / displayedHeight).toBeCloseTo(33 / 43, 8);
   });
 
   it("relabels measurements without changing user-entered numbers", () => {

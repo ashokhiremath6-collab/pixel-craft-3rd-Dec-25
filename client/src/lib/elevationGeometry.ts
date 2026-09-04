@@ -55,6 +55,42 @@ export function physicalArtworkQuad(center: Point, width: number, height: number
   return rectangleQuad(center.x - width / 2, center.y - height / 2, width, height);
 }
 
+/**
+ * Projects an artwork onto a scaled elevation using one uniform drawing scale.
+ * A general homography may stretch horizontal and vertical lengths differently
+ * when the marked wall and entered wall dimensions have mismatched proportions.
+ */
+export function scaledElevationArtworkQuad(
+  canonicalToElevation: number[],
+  center: Point,
+  width: number,
+  height: number,
+): Quad {
+  const projectedCenter = projectPoint(canonicalToElevation, center);
+  const projectedX = projectPoint(canonicalToElevation, { x: center.x + 1, y: center.y });
+  const projectedY = projectPoint(canonicalToElevation, { x: center.x, y: center.y + 1 });
+  const xVector = { x: projectedX.x - projectedCenter.x, y: projectedX.y - projectedCenter.y };
+  const yVector = { x: projectedY.x - projectedCenter.x, y: projectedY.y - projectedCenter.y };
+  const xScale = Math.hypot(xVector.x, xVector.y);
+  const yScale = Math.hypot(yVector.x, yVector.y);
+  if (xScale < 1e-10 || yScale < 1e-10) throw new Error("Calibration does not define a usable elevation scale.");
+  const scale = Math.sqrt(xScale * yScale);
+  const halfWidth = width * scale / 2;
+  const halfHeight = height * scale / 2;
+  const xAxis = { x: xVector.x / xScale, y: xVector.y / xScale };
+  const yAxis = { x: yVector.x / yScale, y: yVector.y / yScale };
+  const corner = (xSign: number, ySign: number): Point => ({
+    x: projectedCenter.x + xSign * halfWidth * xAxis.x + ySign * halfHeight * yAxis.x,
+    y: projectedCenter.y + xSign * halfWidth * xAxis.y + ySign * halfHeight * yAxis.y,
+  });
+  return [
+    corner(-1, -1),
+    corner(1, -1),
+    corner(1, 1),
+    corner(-1, 1),
+  ];
+}
+
 export function quadFitsWithinWall(quad: Quad, wallWidth: number, wallHeight: number): boolean {
   return quad.every(point => point.x >= 0 && point.y >= 0 && point.x <= wallWidth && point.y <= wallHeight);
 }
