@@ -465,6 +465,7 @@ describe("vendor payment import API", () => {
     ]);
     const preview = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
       .field("mode", "preview")
+      .field("projectId", projectId)
       .attach("file", historicalFile, "historical-payments.xlsx");
 
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
@@ -480,16 +481,18 @@ describe("vendor payment import API", () => {
 
     const confirmed = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
       .field("mode", "confirm")
+      .field("projectId", projectId)
       .attach("file", historicalFile, "historical-payments.xlsx");
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(201);
     expect(confirmed.body.importedCount).toBe(2);
     expect(await db.select().from(vendorPayments)
       .where(eq(vendorPayments.vendorId, vendorCId))).toEqual(expect.arrayContaining([
-        expect.objectContaining({ paymentReference: "HIST-20220228-15000000-1" }),
+        expect.objectContaining({ paymentReference: "HIST-20220228-15000000-1", projectId }),
       ]));
 
     const repeated = await agent.post(`/api/vendors/${vendorCId}/payments/import`)
       .field("mode", "confirm")
+      .field("projectId", projectId)
       .attach("file", historicalFile, "historical-payments.xlsx");
     expect(repeated.status).toBe(400);
     expect(repeated.body.validCount).toBe(0);

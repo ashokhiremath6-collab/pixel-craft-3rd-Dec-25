@@ -27,3 +27,4 @@
 - [PDF.js needs exact-size byte arrays](pdfjs-exact-buffer.md) — copy pooled Node Buffers before parsing; older PDF.js may read bytes outside the file and report false xref corruption.
 - [Artwork placement markers stay high-contrast](artwork-placement-marker-contrast.md) — all saved placement outlines must remain strongly visible after another artwork is selected or placed.
 - [Calibration canvases must preserve aspect ratio](calibration-canvas-aspect-ratio.md) — independent width and height constraints visually distort dimensionally correct overlays.
+- [Legacy vendor payments need project inference](legacy-vendor-payment-project-scope.md) — show null-project payments only under a vendor's sole linked project; stamp selected project on new imports.

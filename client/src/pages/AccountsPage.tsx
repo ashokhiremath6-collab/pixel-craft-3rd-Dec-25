@@ -321,8 +321,16 @@ export default function AccountsPage() {
 
   // Fetch payments for selected vendor
   const { data: payments = [] } = useQuery<VendorPayment[]>({
-    queryKey: ['/api/vendors', selectedVendorId, 'payments'],
-    enabled: !!selectedVendorId,
+    queryKey: ['/api/vendors', selectedVendorId, 'payments', selectedProjectId],
+    queryFn: async () => {
+      const response = await fetch(
+        `/api/vendors/${selectedVendorId}/payments?projectId=${encodeURIComponent(selectedProjectId)}`,
+        { credentials: "include", cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("Failed to fetch vendor payments.");
+      return response.json();
+    },
+    enabled: !!selectedVendorId && !!selectedProjectId,
   });
 
   // Fetch payment requests (all)
@@ -526,6 +534,7 @@ export default function AccountsPage() {
       const formData = new FormData();
       formData.append("file", paymentImportFile);
       formData.append("mode", mode);
+      formData.append("projectId", selectedProjectId);
       const response = await fetch(`/api/vendors/${selectedVendorId}/payments/import`, {
         method: "POST",
         body: formData,

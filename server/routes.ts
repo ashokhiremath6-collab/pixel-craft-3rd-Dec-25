@@ -10034,6 +10034,7 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/vendors/:vendorId/payments", requireAuth, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const { vendorId } = req.params;
+      const projectId = typeof req.query.projectId === "string" ? req.query.projectId : "";
       const userId = (req.user as any).id;
       const role = await getActiveRequestRole(req);
       const rawPayments = await storage.getVendorPayments(vendorId);
@@ -10046,13 +10047,21 @@ If you cannot find any total amount at all, respond with:
         return true;
       });
       const accessibleVendorIds = await storage.getAccessibleVendorIds(userId, role);
-      if (accessibleVendorIds === null) {
-        return res.json(payments);
-      }
-      if (!accessibleVendorIds.has(vendorId)) {
+      if (accessibleVendorIds !== null && !accessibleVendorIds.has(vendorId)) {
         return res.json([]);
       }
-      res.json(payments);
+      if (!projectId) return res.json(payments);
+      if (!await checkProjectFeature(req, res, projectId, "accounts")) return;
+
+      const { projectVendors: pv } = await import("@shared/schema");
+      const linkedProjects = await db.selectDistinct({ projectId: pv.projectId })
+        .from(pv)
+        .where(eq(pv.vendorId, vendorId));
+      const soleLinkedProjectId = linkedProjects.length === 1 ? linkedProjects[0].projectId : null;
+      res.json(payments.filter((payment: any) =>
+        payment.projectId === projectId
+        || (!payment.projectId && soleLinkedProjectId === projectId)
+      ));
     } catch (error) {
       console.error('Error fetching vendor payments:', error);
       res.status(500).json({ error: "Failed to fetch payments" });
@@ -10113,6 +10122,13 @@ If you cannot find any total amount at all, respond with:
         const featureContext = await getEffectiveFeatureContext(req);
         const accessibleProjects = (await storage.getProjectsForUser(userId, role, orgId))
           .filter((project: any) => hasFeatureOnProject(featureContext, project.id, "accounts"));
+        const selectedProjectId = typeof req.body?.projectId === "string" ? req.body.projectId : "";
+        const selectedProject = selectedProjectId
+          ? accessibleProjects.find((project: any) => project.id === selectedProjectId)
+          : undefined;
+        if (selectedProjectId && !selectedProject) {
+          return res.status(403).json({ error: "The selected project is not available for payment imports." });
+        }
 
         const { vendorPayments: vp } = await import("@shared/schema");
         const existingRows = await db.select({ paymentReference: vp.paymentReference })
@@ -10148,8 +10164,8 @@ If you cannot find any total amount at all, respond with:
           const errors = [...row.errors];
           const referenceKey = paymentReference?.trim().toLowerCase();
           let status: "valid" | "invalid" | "duplicate" = errors.length > 0 ? "invalid" : "valid";
-          let projectId: string | undefined;
-          let projectName: string | undefined;
+          let projectId: string | undefined = selectedProject?.id;
+          let projectName: string | undefined = selectedProject?.projectName;
 
           if (referenceKey) {
             if (existingReferences.has(referenceKey) || seenFileReferences.has(referenceKey)) {
