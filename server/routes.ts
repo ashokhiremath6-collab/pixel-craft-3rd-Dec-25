@@ -9701,10 +9701,16 @@ If you cannot find any total amount at all, respond with:
     try {
       const { limit = '20', projectId } = req.query;
       const limitNum = parseInt(limit as string, 10);
-      const orgId = (req.user as any).orgId;
+      const orgId = req.orgId ?? null;
+      if (!orgId) return res.json([]);
 
       // Dashboard feature enforcement.
-      const { getEffectiveFeatureContext, hasFeatureOnProject, hasFeatureOnAnyProject } = await import("./projectFeatureAccess");
+      const {
+        canViewDashboardActivity,
+        getEffectiveFeatureContext,
+        hasFeatureOnProject,
+        hasFeatureOnAnyProject,
+      } = await import("./projectFeatureAccess");
       const activitiesCtx = await getEffectiveFeatureContext(req);
 
       let activities;
@@ -9724,9 +9730,8 @@ If you cannot find any total amount at all, respond with:
           return res.json([]); // empty feed rather than 403 so page still renders
         }
         activities = await storage.getRecentActivitiesByOrg(orgId, limitNum);
-        // Filter activities to only those belonging to dashboard-enabled projects.
         activities = activities.filter((a: any) =>
-          !a.projectId || hasFeatureOnProject(activitiesCtx, a.projectId, "dashboard")
+          canViewDashboardActivity(activitiesCtx, a.projectId)
         );
       }
 

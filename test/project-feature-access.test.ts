@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { storage } from "../server/storage";
 import {
   buildMeResponse,
+  canViewDashboardActivity,
   getEffectiveFeatureContext,
 } from "../server/projectFeatureAccess";
 
@@ -78,5 +79,17 @@ describe("saved project feature access", () => {
 
     expect(context.projectFeatures).toBeNull();
     expect(context.accessibleProjectIds).toEqual(new Set(["project-1", "project-2"]));
+    expect(canViewDashboardActivity(context, null)).toBe(true);
+    expect(canViewDashboardActivity(context, "project-2")).toBe(true);
+  });
+
+  it("shows staff activity only for explicitly accessible dashboard projects", async () => {
+    mockStaffAccess("designer", ["dashboard"]);
+
+    const context = await getEffectiveFeatureContext(reqFor("user-1", "org-1"));
+
+    expect(canViewDashboardActivity(context, "project-1")).toBe(true);
+    expect(canViewDashboardActivity(context, "project-2")).toBe(false);
+    expect(canViewDashboardActivity(context, null)).toBe(false);
   });
 });

@@ -149,6 +149,18 @@ export function hasFeatureOnAnyProject(
   return false;
 }
 
+/**
+ * Admins may see workspace-level activity. Everyone else must have an explicit
+ * project on the activity and Dashboard access to that project.
+ */
+export function canViewDashboardActivity(
+  ctx: EffectiveFeatureContext,
+  projectId: string | null | undefined,
+): boolean {
+  if (ctx.projectFeatures === null) return true;
+  return Boolean(projectId && hasFeatureOnProject(ctx, projectId, "dashboard"));
+}
+
 // ─── Middleware factories ─────────────────────────────────────────────────────
 
 /**
