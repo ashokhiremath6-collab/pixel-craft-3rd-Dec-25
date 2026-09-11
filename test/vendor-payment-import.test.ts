@@ -578,6 +578,34 @@ describe("vendor payment import API", () => {
     expect(response.body).toEqual([]);
   });
 
+  it("allows project managers to add vendors only with Vendors feature access", async () => {
+    const agent = await login(projectManagerEmail);
+    const payload = {
+      name: "Project manager created vendor",
+      email: `${emailPrefix}-pm-created@example.com`,
+      categoryId: categoryAId,
+      contactPerson: "Test contact",
+      phone: "1234567890",
+      orgId: orgBId,
+    };
+    const denied = await agent.post("/api/vendors").send(payload);
+    expect(denied.status).toBe(403);
+
+    let createdId: string | undefined;
+    try {
+      await db.update(userProjectFeaturePermissions).set({ features: ["accounts", "vendors"] })
+        .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
+      const response = await agent.post("/api/vendors").send(payload);
+      createdId = response.body.id;
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+      expect(response.body).toMatchObject({ name: payload.name, orgId: orgAId });
+    } finally {
+      if (createdId) await db.delete(vendors).where(eq(vendors.id, createdId));
+      await db.update(userProjectFeaturePermissions).set({ features: ["accounts"] })
+        .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
+    }
+  });
+
   it("allows a Project Manager with Accounts access to add a ledger payment", async () => {
     const agent = await login(projectManagerEmail);
     const response = await agent.post(`/api/vendors/${vendorAId}/payments`).send({

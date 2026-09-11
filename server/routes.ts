@@ -2226,14 +2226,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/vendors", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
+  app.post("/api/vendors", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       console.log('📥 Received vendor data:', JSON.stringify(req.body, null, 2));
       console.log('📧 Email field - type:', typeof req.body.email, 'value:', JSON.stringify(req.body.email));
       
       const { additionalContacts, ...vendorData } = req.body;
       // Always stamp orgId from the session so every new vendor is org-scoped
-      const orgId = (req.user as any)?.orgId ?? null;
+      const orgId = req.orgId ?? null;
       const parsed = insertVendorSchema.parse({ ...vendorData, orgId });
       console.log('✅ Validation passed. Email after validation:', parsed.email);
       
