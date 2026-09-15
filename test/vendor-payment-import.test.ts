@@ -20,6 +20,7 @@ import {
   organisations,
   paymentRequests,
   projects,
+  projectVendors,
   userProjectAssignments,
   userProjectFeaturePermissions,
   userRoles,
@@ -601,6 +602,29 @@ describe("vendor payment import API", () => {
       expect(response.body).toMatchObject({ name: payload.name, orgId: orgAId });
     } finally {
       if (createdId) await db.delete(vendors).where(eq(vendors.id, createdId));
+      await db.update(userProjectFeaturePermissions).set({ features: ["accounts"] })
+        .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
+    }
+  });
+
+  it("limits project-manager payment detail edits to accessible vendors and payment fields", async () => {
+    const agent = await login(projectManagerEmail);
+    const url = `/api/vendors/${vendorAId}/payment-details`;
+    expect((await agent.patch(url).send({ bankName: "Test bank" })).status).toBe(403);
+    const [link] = await db.insert(projectVendors).values({
+      projectId, vendorId: vendorAId,
+    }).returning();
+    try {
+      const saved = await agent.patch(url).send({ bankName: "Test bank", accountHolderName: "Test vendor" });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(saved.body.bankName).toBe("Test bank");
+      expect((await agent.patch(url).send({ name: "Not allowed" })).status).toBe(400);
+      expect((await agent.patch(`/api/vendors/${vendorBId}/payment-details`).send({ bankName: "Test" })).status).toBe(404);
+      await db.update(userProjectFeaturePermissions).set({ features: [] })
+        .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
+      expect((await agent.patch(url).send({ bankName: "Denied" })).status).toBe(403);
+    } finally {
+      await db.delete(projectVendors).where(eq(projectVendors.id, link.id));
       await db.update(userProjectFeaturePermissions).set({ features: ["accounts"] })
         .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
     }

@@ -2321,6 +2321,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch("/api/vendors/:id/payment-details", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
+    try {
+      const vendor = await storage.getVendor(req.params.id);
+      if (!vendor || !req.orgId || vendor.orgId !== req.orgId) {
+        return res.status(404).json({ error: "Vendor not found" });
+      }
+      const ctx = await getEffectiveFeatureContext(req);
+      if (ctx.role !== "admin") {
+        const { projectVendors } = await import("@shared/schema");
+        const links = await db.select({ projectId: projectVendors.projectId })
+          .from(projectVendors).where(eq(projectVendors.vendorId, vendor.id));
+        if (!links.some(link => hasFeatureOnProject(ctx, link.projectId, "accounts"))) {
+          return res.status(403).json({ error: "Accounts access to this vendor's project is required" });
+        }
+      }
+      const parsed = insertVendorSchema.pick({
+        bankName: true, accountHolderName: true, accountNumber: true,
+        ifscCode: true, branch: true, paymentMethod: true, gpayNumber: true,
+      }).partial().strict().parse(req.body);
+      res.json(await storage.updateVendor(vendor.id, parsed));
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid payment details" });
+      }
+      res.status(500).json({ error: "Failed to save payment details" });
+    }
+  });
+
   app.patch("/api/vendors/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
       const parsed = insertVendorSchema.partial().parse(req.body);

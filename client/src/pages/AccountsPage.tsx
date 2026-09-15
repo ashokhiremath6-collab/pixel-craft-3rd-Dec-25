@@ -438,7 +438,7 @@ export default function AccountsPage() {
   // Save payment details mutation
   const saveBankDetailsMutation = useMutation({
     mutationFn: (data: BankDetailsFormData) =>
-      apiRequest('PATCH', `/api/vendors/${bankDetailsVendorId}`, data),
+      apiRequest('PATCH', `/api/vendors/${bankDetailsVendorId}/payment-details`, data),
     onSuccess: () => {
       toast({ title: "Payment details saved" });
       setBankDetailsOpen(false);
