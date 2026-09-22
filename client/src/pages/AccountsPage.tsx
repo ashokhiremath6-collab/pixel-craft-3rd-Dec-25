@@ -254,12 +254,13 @@ export default function AccountsPage() {
     queryKey: ['/api/projects'],
   });
 
-  // Auto-select Maker Tower by default, falling back to first alphabetically
+  // Prefer Shamrock for now; retain the existing fallback in other workspaces.
   useEffect(() => {
     if (projects.length > 0 && !selectedProjectId) {
-      const makerTower = projects.find(p => p.projectName === "Maker Tower");
-      if (makerTower) {
-        setSelectedProjectId(makerTower.id);
+      const defaultProject = projects.find(p => p.projectName === "Shamrock")
+        ?? projects.find(p => p.projectName === "Maker Tower");
+      if (defaultProject) {
+        setSelectedProjectId(defaultProject.id);
       } else {
         const sorted = projects.slice().sort((a, b) => a.projectName.localeCompare(b.projectName));
         setSelectedProjectId(sorted[0].id);
