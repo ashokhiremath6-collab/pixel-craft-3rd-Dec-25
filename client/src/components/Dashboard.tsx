@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { drawingActivityDestination } from "@/lib/drawingActivity";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -217,10 +218,7 @@ function getActivityNavPath(activityType: string, projectId: string | null, meta
     return pid ? `/renders?projectId=${pid}` : '/renders';
   }
   if (activityType.startsWith('working_drawing_')) {
-    const did = (meta?.drawingId as string | null) || (meta?.moodboardId as string | null);
-    if (pid && did) return `/working-drawings?projectId=${pid}&drawingId=${did}`;
-    if (pid) return `/working-drawings?projectId=${pid}`;
-    return '/working-drawings';
+    return drawingActivityDestination(pid, meta).path;
   }
   if (activityType.startsWith('schedule_') || activityType === 'schedule') return pid ? `/gantt?projectId=${pid}` : '/gantt';
   if (activityType.startsWith('task_')) {
@@ -1118,7 +1116,10 @@ export default function Dashboard({
           ) : (
             <div className="px-4 sm:px-6 pb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {sortedActivities.slice(0, 18).map(activity => {
-                const cfg = getActivityConfig(activity.activityType);
+                const baseCfg = getActivityConfig(activity.activityType);
+                const cfg = activity.activityType.startsWith("working_drawing_")
+                  ? { ...baseCfg, label: drawingActivityDestination(activity.projectId, activity.metadata as Record<string, unknown> | null).label }
+                  : baseCfg;
                 const IconComp = cfg.icon;
                 const activityMeta = activity.metadata as {
                   projectName?: string | null;
