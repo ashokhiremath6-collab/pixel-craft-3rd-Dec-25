@@ -29,7 +29,6 @@ import { format } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import * as XLSX from "xlsx";
-import { indianFinancialYearFor, isDateInIndianFinancialYear } from "@shared/financialYear";
 import { displayPaymentReference } from "@/lib/paymentReference";
 
 const INDIAN_BANKS = [
@@ -2737,8 +2736,6 @@ interface PaymentsSummaryProps {
 function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, confirmedRequestRefs }: PaymentsSummaryProps) {
   const { toast } = useToast();
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
-  const financialYear = indianFinancialYearFor();
-  const financialYearPeriod = `1 Apr ${financialYear.startDate.slice(0, 4)} – 31 Mar ${financialYear.endDate.slice(0, 4)}`;
 
   // Build project name lookup
   const projectNameMap = projects.reduce((acc, p) => {
@@ -2748,16 +2745,13 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
 
   // Filter payments by project: match via vendor-project junction table, projectId stamped on the payment,
   // or UTR matching a confirmed payment request for this project (backward-compat for pre-fix entries)
-  const projectPayments = projectVendorIds === null
+  const filteredPayments = projectVendorIds === null
     ? allPayments
     : allPayments.filter(p =>
         projectVendorIds.has(p.vendorId) ||
         (p as any).projectId === projectId ||
         (confirmedRequestRefs && p.paymentReference && confirmedRequestRefs.has(p.paymentReference))
       );
-  const filteredPayments = projectPayments.filter((payment) =>
-    isDateInIndianFinancialYear(payment.paymentDate, financialYear),
-  );
 
   // Group filtered payments by vendor
   const vendorPayments = filteredPayments.reduce((acc, payment) => {
@@ -2819,13 +2813,7 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
   return (
     <div className="space-y-3">
       {/* Summary Cards and Export */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-medium">Current financial year</p>
-          <p className="text-xs text-muted-foreground">{financialYear.label} · {financialYearPeriod}</p>
-        </div>
-        <Badge variant="outline">{financialYear.label}</Badge>
-      </div>
+      <p className="text-xs text-muted-foreground">All recorded payments · All dates</p>
       <div className="flex items-end justify-between gap-3">
         <div className="grid gap-3 md:grid-cols-2 flex-1">
           <Card>
@@ -2865,8 +2853,8 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
               <Banknote className="h-10 w-10 mx-auto mb-2 opacity-50" />
               <p className="text-sm">
                 {projectId
-                  ? `No payments recorded for this project in ${financialYear.label}`
-                  : `No payment records found in ${financialYear.label}`}
+                  ? "No payments recorded for this project"
+                  : "No payment records found"}
               </p>
             </div>
           </CardContent>
