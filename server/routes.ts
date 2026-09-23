@@ -8327,7 +8327,7 @@ If you cannot find any total amount at all, respond with:
   });
 
   // Import schedule (CSV/XLSX) with file storage and dependency parsing
-  app.post("/api/schedules/import", requireAdmin, multer().single('file'), async (req, res) => {
+  app.post("/api/schedules/import", requireProjectManagerOrAdmin, multer().single('file'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: "No file uploaded" });
