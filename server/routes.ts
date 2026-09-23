@@ -8540,7 +8540,10 @@ If you cannot find any total amount at all, respond with:
         console.log(`[Schedule Import] Excel file sheets: ${workbook.SheetNames.join(', ')}`);
         
         // Find the best sheet: prioritize common schedule sheet names, skip Instructions
-        const commonSheetPatterns = ['gantt', 'schedule', 'tasks', 'project schedule', 'timeline', 'data', 'sheet1'];
+        // Prefer the detailed activity/task schedule over a visual Gantt sheet.
+        // Visual Gantt sheets often contain legends and presentation rows rather
+        // than the authoritative activity dates and prerequisites.
+        const commonSheetPatterns = ['activity schedule', 'task schedule', 'tasks', 'project schedule', 'schedule', 'gantt', 'timeline', 'data', 'sheet1'];
         let targetSheet = null;
         let usedSheetName = '';
         
