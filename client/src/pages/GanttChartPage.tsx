@@ -1442,7 +1442,7 @@ export default function GanttChartPage() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto">
+              <div className="max-h-[70vh] overflow-auto">
                 {filteredTasks.length === 0 ? (
                   <div className="text-center py-8 text-muted-foreground">
                     <Filter className="h-8 w-8 mx-auto mb-2 opacity-50" />
@@ -1450,16 +1450,16 @@ export default function GanttChartPage() {
                   </div>
                 ) : (
                   <table className="w-full text-sm">
-                    <thead>
+                    <thead className="sticky top-0 z-30">
                       <tr className="border-b bg-muted/50">
-                        <th className="text-left py-3 px-3 font-medium sticky left-0 z-20 bg-muted/50 border-r border-border">Task</th>
-                        {visibleColumns.subcategory && <th className="text-left py-3 px-2 font-medium">Subcategory</th>}
-                        {visibleColumns.startDate && <th className="text-left py-3 px-2 font-medium">Start</th>}
-                        {visibleColumns.endDate && <th className="text-left py-3 px-2 font-medium">End</th>}
-                        {visibleColumns.assigned && <th className="text-left py-3 px-2 font-medium">Assigned</th>}
-                        {visibleColumns.progress && <th className="text-center py-3 px-2 font-medium" title="Click badges to toggle status">Status</th>}
-                        {visibleColumns.remarks && <th className="text-left py-3 px-2 font-medium min-w-[200px]">Remarks</th>}
-                        <th className="text-center py-3 px-2 font-medium w-16"></th>
+                        <th className="text-left py-3 px-3 font-medium sticky left-0 z-40 bg-muted border-r border-border">Task</th>
+                        {visibleColumns.subcategory && <th className="text-left py-3 px-2 font-medium bg-muted">Subcategory</th>}
+                        {visibleColumns.startDate && <th className="text-left py-3 px-2 font-medium bg-muted">Start</th>}
+                        {visibleColumns.endDate && <th className="text-left py-3 px-2 font-medium bg-muted">End</th>}
+                        {visibleColumns.assigned && <th className="text-left py-3 px-2 font-medium bg-muted">Assigned</th>}
+                        {visibleColumns.progress && <th className="text-center py-3 px-2 font-medium bg-muted" title="Click badges to toggle status">Status</th>}
+                        {visibleColumns.remarks && <th className="text-left py-3 px-2 font-medium min-w-[200px] bg-muted">Remarks</th>}
+                        <th className="text-center py-3 px-2 font-medium w-16 bg-muted"></th>
                       </tr>
                     </thead>
                     <tbody>
