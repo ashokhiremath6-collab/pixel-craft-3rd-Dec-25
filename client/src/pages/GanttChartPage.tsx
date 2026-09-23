@@ -1452,16 +1452,16 @@ export default function GanttChartPage() {
                   </div>
                 ) : (
                   <table className="w-full text-sm">
-                    <thead className="sticky top-0 z-30">
+                    <thead>
                       <tr className="border-b bg-muted/50">
-                        <th className="text-left py-3 px-3 font-medium sticky left-0 z-40 bg-muted border-r border-border">Task</th>
-                        {visibleColumns.subcategory && <th className="text-left py-3 px-2 font-medium bg-muted">Subcategory</th>}
-                        {visibleColumns.startDate && <th className="text-left py-3 px-2 font-medium bg-muted">Start</th>}
-                        {visibleColumns.endDate && <th className="text-left py-3 px-2 font-medium bg-muted">End</th>}
-                        {visibleColumns.assigned && <th className="text-left py-3 px-2 font-medium bg-muted">Assigned</th>}
-                        {visibleColumns.progress && <th className="text-center py-3 px-2 font-medium bg-muted" title="Click badges to toggle status">Status</th>}
-                        {visibleColumns.remarks && <th className="text-left py-3 px-2 font-medium min-w-[200px] bg-muted">Remarks</th>}
-                        <th className="text-center py-3 px-2 font-medium w-16 bg-muted"></th>
+                        <th className="text-left py-3 px-3 font-medium sticky top-0 left-0 z-40 bg-muted border-r border-border shadow-[0_1px_0_hsl(var(--border))]">Task</th>
+                        {visibleColumns.subcategory && <th className="text-left py-3 px-2 font-medium sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]">Subcategory</th>}
+                        {visibleColumns.startDate && <th className="text-left py-3 px-2 font-medium sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]">Start</th>}
+                        {visibleColumns.endDate && <th className="text-left py-3 px-2 font-medium sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]">End</th>}
+                        {visibleColumns.assigned && <th className="text-left py-3 px-2 font-medium sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]">Assigned</th>}
+                        {visibleColumns.progress && <th className="text-center py-3 px-2 font-medium sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]" title="Click badges to toggle status">Status</th>}
+                        {visibleColumns.remarks && <th className="text-left py-3 px-2 font-medium min-w-[200px] sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]">Remarks</th>}
+                        <th className="text-center py-3 px-2 font-medium w-16 sticky top-0 z-30 bg-muted shadow-[0_1px_0_hsl(var(--border))]"></th>
                       </tr>
                     </thead>
                     <tbody>
