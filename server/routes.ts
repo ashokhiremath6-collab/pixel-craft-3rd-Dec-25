@@ -8680,17 +8680,14 @@ If you cannot find any total amount at all, respond with:
           const rawName = getCol(row, 'Name', 'Task Name', 'Task name', 'task_name', 'Activity', 'Activity Name', 'Item', 'Description', 'Task');
           const name = rawName ? String(rawName).replace(/\u00A0/g, ' ').trim() : '';
           
-          // Skip rows that are completely unnamed AND have no dates (truly empty content rows)
+          // Rows without a task name are spreadsheet spacing/formatting rows, even when
+          // Excel leaves an ID, formula, or date value behind in another column.
           if (!name) {
-            const hasAnyDate = getCol(row, 'Start', 'Start Date', 'Finish', 'End', 'End Date') !== null;
-            const hasAnyId = getCol(row, 'ID', 'id', '#') !== null;
-            if (!hasAnyDate && !hasAnyId) {
-              skippedEmpty++;
-              continue;
-            }
+            skippedEmpty++;
+            continue;
           }
           
-          const finalName = name || `[Unnamed - Row ${i + 2}]`;
+          const finalName = name;
           const taskId = String(getCol(row, 'ID', 'id', '#', 'Sr No', 'S.No', 'Sl No', 'No.') ?? (i + 1));
 
           // Parse duration

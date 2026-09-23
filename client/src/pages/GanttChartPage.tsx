@@ -242,6 +242,8 @@ export default function GanttChartPage() {
     enabled: !!selectedProjectId,
     staleTime: 0,
     refetchOnMount: 'always',
+    // Hide placeholder records created by older imports from unnamed spacing rows.
+    select: (rows) => rows.filter((task) => !/^\[Unnamed - Row \d+\]$/.test((task.name || "").trim())),
   });
 
   // Change summary: compares task timestamps against lastReviewedAt
