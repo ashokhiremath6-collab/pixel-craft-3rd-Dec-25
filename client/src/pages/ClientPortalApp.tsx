@@ -989,7 +989,7 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
                   <div>
                     <div className="font-medium">{pr.vendorName}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">{pr.description}</div>
-                    {pr.clientUtr && <div className="text-xs mt-1">UTR: <span className="font-mono">{pr.clientUtr}</span></div>}
+                    {pr.clientUtr && <div className="text-xs mt-1">{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></div>}
                   </div>
                   <div className="text-right flex-shrink-0">
                     <div className="font-bold">₹{Number(pr.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
@@ -1012,7 +1012,7 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
                   <div>
                     <div className="font-medium">{pr.vendorName}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">{pr.description}</div>
-                    {pr.clientUtr && <div className="text-xs mt-1">UTR: <span className="font-mono">{pr.clientUtr}</span></div>}
+                    {pr.clientUtr && <div className="text-xs mt-1">{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></div>}
                   </div>
                   <div className="text-right flex-shrink-0">
                     <div className="font-bold">₹{Number(pr.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
@@ -1029,11 +1029,14 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>Confirm Payment</DialogTitle>
-            <DialogDescription>Enter your UTR / transaction reference number. The designer will be alerted immediately.</DialogDescription>
+            <DialogDescription>{requests.find(r => r.id === markPaidId)?.paymentMethod === "gpay"
+              ? "Enter the transaction ID shown in your Google Pay payment details. The designer will be alerted immediately."
+              : "Enter your bank UTR / transaction reference number. The designer will be alerted immediately."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <Label htmlFor="utr-input">UTR / Reference Number</Label>
-            <Input id="utr-input" value={utr} onChange={e => setUtr(e.target.value)} placeholder="e.g. HDFC000123456789" />
+            <Label htmlFor="utr-input">{requests.find(r => r.id === markPaidId)?.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR / Reference Number"}</Label>
+            <Input id="utr-input" value={utr} onChange={e => setUtr(e.target.value)} maxLength={120}
+              placeholder={requests.find(r => r.id === markPaidId)?.paymentMethod === "gpay" ? "Transaction ID shown in Google Pay" : "e.g. HDFC000123456789"} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setMarkPaidId(null)}>Cancel</Button>

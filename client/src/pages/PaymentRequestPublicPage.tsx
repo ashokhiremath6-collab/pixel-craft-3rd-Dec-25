@@ -174,7 +174,7 @@ export default function PaymentRequestPublicPage() {
                     <div>
                       <p className="font-semibold text-green-800 text-sm">Payment already confirmed</p>
                       {pr.clientUtr && (
-                        <p className="text-xs text-green-700 mt-0.5">UTR: {pr.clientUtr}</p>
+                        <p className="text-xs text-green-700 mt-0.5">{isGpay ? "GPay transaction ID" : "UTR"}: {pr.clientUtr}</p>
                       )}
                     </div>
                   </div>
@@ -182,7 +182,7 @@ export default function PaymentRequestPublicPage() {
                   <div className="space-y-3 pt-2 border-t border-[#e5e5ea]">
                     {isGpay ? (
                       <p className="text-sm text-[#3d3d3d]">
-                        After paying, send a screenshot of the payment to your designer, then tap the button below. The transaction ID is optional.
+                        After paying, copy the transaction ID from your Google Pay payment details and enter it below so your designer can verify the payment.
                       </p>
                     ) : (
                       <p className="text-sm text-[#3d3d3d]">
@@ -191,13 +191,14 @@ export default function PaymentRequestPublicPage() {
                     )}
                     <div className="space-y-1.5">
                       <Label htmlFor="utr" className="text-sm font-medium">
-                        {isGpay ? "UPI Transaction ID (optional)" : "UTR / Transaction Reference"}
+                        {isGpay ? "GPay transaction ID" : "UTR / Transaction Reference"}
                       </Label>
                       <Input
                         id="utr"
                         value={utr}
                         onChange={e => setUtr(e.target.value)}
-                        placeholder={isGpay ? "Optional — skip if you've sent a screenshot" : "e.g. HDFC0123456789"}
+                        placeholder={isGpay ? "Transaction ID shown in Google Pay" : "e.g. HDFC0123456789"}
+                        maxLength={120}
                       />
                     </div>
                     {confirmMutation.error && (
@@ -205,7 +206,7 @@ export default function PaymentRequestPublicPage() {
                     )}
                     <Button
                       className="w-full"
-                      disabled={(!isGpay && !utr.trim()) || confirmMutation.isPending}
+                      disabled={!utr.trim() || confirmMutation.isPending}
                       onClick={() => confirmMutation.mutate()}
                     >
                       {confirmMutation.isPending ? "Confirming…" : "I've Made the Payment"}
@@ -221,9 +222,7 @@ export default function PaymentRequestPublicPage() {
               <CheckCircle2 className="h-12 w-12 text-green-500 mx-auto" />
               <p className="text-xl font-semibold text-[#1d1d1f]">Payment confirmed!</p>
               <p className="text-sm text-[#6e6e73]">
-                {utr.trim()
-                  ? <>Your designer has been notified. UTR <strong>{utr}</strong> has been recorded.</>
-                  : <>Your designer has been notified. Please make sure you've sent them the payment screenshot.</>}
+                Your designer has been notified. {isGpay ? "GPay transaction ID" : "UTR"} <strong>{utr.trim()}</strong> has been recorded.
               </p>
             </div>
           )}

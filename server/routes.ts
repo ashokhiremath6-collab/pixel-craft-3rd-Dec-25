@@ -84,6 +84,7 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import { parseBody } from "./lib/parseBody";
+import { validatePaymentConfirmationReference } from "./lib/paymentConfirmationReference";
 import { parseVendorPaymentPdf, parseVendorPaymentSpreadsheet } from "./vendorPaymentImport";
 import { lockVendorPaymentLedger, vendorPaymentReferenceExists } from "./vendorPaymentDedup";
 import { dateOnlyInIndia } from "@shared/financialYear";
@@ -18718,18 +18719,16 @@ Return your response in the following JSON format only (no markdown, no code blo
       if (pr.status !== "pending" && pr.status !== "acknowledged") {
         return res.status(409).json({ error: "This payment request is no longer active" });
       }
-      // UTR is optional only for GPay/UPI requests; bank transfers still require it
-      // Payment method lives on the vendor record, not the payment request
+      // GPay uses its transaction ID; bank transfers use the UTR. Both are
+      // stored in the legacy clientUtr column for ledger compatibility.
       const { vendors } = await import("@shared/schema");
       const [prVendor] = await db.select({ paymentMethod: vendors.paymentMethod })
         .from(vendors).where(eq(vendors.id, pr.vendorId)).limit(1);
-      const isGpayRequest = (prVendor?.paymentMethod === "gpay" || prVendor?.paymentMethod === "upi");
-      if (!clientUtr.trim() && !isGpayRequest) {
-        return res.status(400).json({ error: "UTR / reference is required" });
-      }
+      const reference = validatePaymentConfirmationReference(clientUtr, prVendor?.paymentMethod);
+      if (reference.error) return res.status(400).json({ error: reference.error });
 
       const [updated] = await db.update(paymentRequests)
-        .set({ status: "client_paid", clientUtr: clientUtr.trim() || null, clientPaidAt: new Date() })
+        .set({ status: "client_paid", clientUtr: reference.value, clientPaidAt: new Date() })
         .where(eq(paymentRequests.clientToken, token))
         .returning();
 
@@ -18892,6 +18891,7 @@ Return your response in the following JSON format only (no markdown, no code blo
           orgId: paymentRequests.orgId,
           vendorId: paymentRequests.vendorId,
           vendorName: vendors.name,
+          paymentMethod: vendors.paymentMethod,
           bankName: vendors.bankName,
           accountHolderName: vendors.accountHolderName,
           accountNumber: vendors.accountNumber,
@@ -19092,13 +19092,12 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // Client marks a payment as paid (with UTR) — client role only
+  // Client marks a payment as paid with a GPay transaction ID or bank UTR.
   app.patch("/api/payment-requests/:id/client-confirm", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user?.id;
       const orgId = req.user?.orgId;
       const { id } = req.params;
-      const { clientUtr } = req.body;
       const { eq, and } = await import("drizzle-orm");
       const { projectClients } = await import("@shared/schema");
 
@@ -19123,10 +19122,16 @@ Return your response in the following JSON format only (no markdown, no code blo
         }
       }
 
+      const { vendors } = await import("@shared/schema");
+      const [vendor] = await db.select({ paymentMethod: vendors.paymentMethod }).from(vendors)
+        .where(and(eq(vendors.id, existing.vendorId), eq(vendors.orgId, orgId))).limit(1);
+      const reference = validatePaymentConfirmationReference(req.body?.clientUtr, vendor?.paymentMethod);
+      if (reference.error) return res.status(400).json({ error: reference.error });
+
       // Enforce state machine: pending OR acknowledged -> client_paid is valid
       const { inArray: inArr2 } = await import("drizzle-orm");
       const [pr] = await db.update(paymentRequests)
-        .set({ status: "client_paid", clientPaidAt: new Date(), clientUtr: clientUtr || null })
+        .set({ status: "client_paid", clientPaidAt: new Date(), clientUtr: reference.value })
         .where(and(
           eq(paymentRequests.id, id),
           eq(paymentRequests.orgId, orgId),
@@ -19159,7 +19164,10 @@ Return your response in the following JSON format only (no markdown, no code blo
           ? dateOnlyInIndia(existingRequest.clientPaidAt)
           : dateOnlyInIndia());
       const resolvedReference = existingRequest.clientUtr || `PR-${existingRequest.id.substring(0, 8).toUpperCase()}`;
-      const resolvedNotes = notes || `Payment received from client. UTR: ${existingRequest.clientUtr || "N/A"}. ${existingRequest.description}`;
+      const { vendors } = await import("@shared/schema");
+      const [payee] = await db.select({ paymentMethod: vendors.paymentMethod }).from(vendors)
+        .where(and(eq(vendors.id, existingRequest.vendorId), eq(vendors.orgId, orgId))).limit(1);
+      const resolvedNotes = notes || `Payment received from client. ${payee?.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: ${existingRequest.clientUtr || "N/A"}. ${existingRequest.description}`;
       const { vendorPayments: vp } = await import("@shared/schema");
 
       try {
@@ -19222,8 +19230,18 @@ Return your response in the following JSON format only (no markdown, no code blo
       // Active role + active-org ownership + concrete accounts feature enforcement.
       const existingRequest = await loadPaymentRequestForStaff(req, res, id);
       if (!existingRequest) return;
-      const resolvedReference = utr || existingRequest.clientUtr || `PR-${existingRequest.id.substring(0, 8).toUpperCase()}`;
-      const resolvedNotes = notes || `Payment recorded directly by studio. UTR: ${utr || "N/A"}. ${existingRequest.description}`;
+      const { vendors } = await import("@shared/schema");
+      const [payee] = await db.select({ paymentMethod: vendors.paymentMethod }).from(vendors)
+        .where(and(eq(vendors.id, existingRequest.vendorId), eq(vendors.orgId, orgId))).limit(1);
+      const isGpay = payee?.paymentMethod === "gpay" || payee?.paymentMethod === "upi";
+      const submittedReference = isGpay
+        ? validatePaymentConfirmationReference(utr, payee?.paymentMethod)
+        : { value: typeof utr === "string" ? utr.trim() : "" };
+      if ("error" in submittedReference && submittedReference.error) {
+        return res.status(400).json({ error: submittedReference.error });
+      }
+      const resolvedReference = submittedReference.value || existingRequest.clientUtr || `PR-${existingRequest.id.substring(0, 8).toUpperCase()}`;
+      const resolvedNotes = notes || `Payment recorded directly by studio. ${isGpay ? "GPay transaction ID" : "UTR"}: ${submittedReference.value || "N/A"}. ${existingRequest.description}`;
       const { vendorPayments: vp } = await import("@shared/schema");
 
       try {
@@ -19237,7 +19255,7 @@ Return your response in the following JSON format only (no markdown, no code blo
               status: "confirmed",
               confirmedAt: new Date(),
               confirmedBy,
-              ...(utr ? { clientUtr: utr } : {}),
+              ...(submittedReference.value ? { clientUtr: submittedReference.value } : {}),
               clientPaidAt: new Date(resolvedDate),
             })
             .where(and(
@@ -19342,6 +19360,7 @@ Return your response in the following JSON format only (no markdown, no code blo
           id: paymentRequests.id,
           vendorId: paymentRequests.vendorId,
           vendorName: vendors.name,
+          paymentMethod: vendors.paymentMethod,
           bankName: vendors.bankName,
           accountHolderName: vendors.accountHolderName,
           accountNumber: vendors.accountNumber,

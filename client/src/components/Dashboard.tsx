@@ -618,6 +618,7 @@ interface PaymentAlert {
   id: string;
   vendorId: string;
   vendorName: string;
+  paymentMethod?: string | null;
   bankName?: string | null;
   accountNumber?: string | null;
   ifscCode?: string | null;
@@ -662,7 +663,7 @@ function PaymentAlertsPanel() {
       // Single call: /confirm atomically marks confirmed + creates ledger entries
       await apiRequest('PATCH', `/api/payment-requests/${alert.id}/confirm`, {
         paymentDate: date,
-        notes: notes || `Payment received from client. UTR: ${alert.clientUtr || "N/A"}. ${alert.description}`,
+        notes: notes || `Payment received from client. ${alert.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: ${alert.clientUtr || "N/A"}. ${alert.description}`,
       });
     },
     onSuccess: () => {
@@ -721,7 +722,7 @@ function PaymentAlertsPanel() {
                       <span>Paid {format(new Date(alert.clientPaidAt), "dd MMM yyyy")}</span>
                     )}
                     {alert.clientUtr && (
-                      <span>UTR: <span className="font-mono">{alert.clientUtr}</span></span>
+                      <span>{alert.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{alert.clientUtr}</span></span>
                     )}
                   </div>
                 </div>
@@ -796,7 +797,7 @@ function PaymentAlertsPanel() {
               </div>
               {saveDialogAlert.clientUtr && (
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted-foreground">UTR / Reference</span>
+                  <span className="text-muted-foreground">{saveDialogAlert.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR / Reference"}</span>
                   <span className="font-mono">{saveDialogAlert.clientUtr}</span>
                 </div>
               )}

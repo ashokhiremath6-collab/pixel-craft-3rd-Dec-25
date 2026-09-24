@@ -116,6 +116,7 @@ interface PaymentRequestRow {
   id: string;
   vendorId: string;
   vendorName: string;
+  paymentMethod?: string | null;
   bankName?: string | null;
   accountNumber?: string | null;
   ifscCode?: string | null;
@@ -461,7 +462,7 @@ export default function AccountsPage() {
     mutationFn: async ({ pr, date, notes }: { pr: PaymentRequestRow; date: string; notes: string }) => {
       await apiRequest('PATCH', `/api/payment-requests/${pr.id}/confirm`, {
         paymentDate: date,
-        notes: notes || `Payment received from client. UTR: ${pr.clientUtr || "N/A"}. ${pr.description}`,
+        notes: notes || `Payment received from client. ${pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: ${pr.clientUtr || "N/A"}. ${pr.description}`,
       });
     },
     onSuccess: () => {
@@ -486,7 +487,7 @@ export default function AccountsPage() {
         amount: String(pr.amount),
         paymentMethod: 'bank_transfer',
         paymentReference: pr.clientUtr || `PR-${pr.id.substring(0, 8).toUpperCase()}`,
-        notes: notes || `Payment received from client. UTR: ${pr.clientUtr || "N/A"}. ${pr.description}`,
+        notes: notes || `Payment received from client. ${pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: ${pr.clientUtr || "N/A"}. ${pr.description}`,
         paymentRequestId: pr.id,
       });
       if (!res.ok) {
@@ -1978,7 +1979,7 @@ export default function AccountsPage() {
                                 <span className="text-orange-700">Paid {format(new Date(pr.clientPaidAt), 'dd MMM yyyy')}</span>
                               )}
                               {pr.clientUtr && (
-                                <span>UTR: <span className="font-mono">{pr.clientUtr}</span></span>
+                                <span>{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></span>
                               )}
                             </div>
                           </div>
@@ -2103,7 +2104,7 @@ export default function AccountsPage() {
                             <span>Paid {format(new Date(pr.clientPaidAt), 'dd MMM yyyy')}</span>
                           )}
                           {pr.clientUtr && (
-                            <span>UTR: <span className="font-mono">{pr.clientUtr}</span></span>
+                            <span>{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></span>
                           )}
                         </div>
                       </div>
@@ -2583,7 +2584,7 @@ export default function AccountsPage() {
               </div>
               {prSaveDialog.clientUtr && (
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted-foreground">UTR / Reference</span>
+                  <span className="text-muted-foreground">{prSaveDialog.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR / Reference"}</span>
                   <span className="font-mono">{prSaveDialog.clientUtr}</span>
                 </div>
               )}
@@ -2638,7 +2639,7 @@ export default function AccountsPage() {
               </div>
               {addLedgerDialog.clientUtr && (
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted-foreground">UTR / Reference</span>
+                  <span className="text-muted-foreground">{addLedgerDialog.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR / Reference"}</span>
                   <span className="font-mono">{addLedgerDialog.clientUtr}</span>
                 </div>
               )}
@@ -2703,12 +2704,13 @@ export default function AccountsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="direct-confirm-utr">UTR / Reference Number (optional)</Label>
+                <Label htmlFor="direct-confirm-utr">{directConfirmDialog.paymentMethod === "gpay" ? "GPay transaction ID (required)" : "UTR / Reference Number (optional)"}</Label>
                 <Input
                   id="direct-confirm-utr"
                   value={directConfirmUtr}
                   onChange={e => setDirectConfirmUtr(e.target.value)}
-                  placeholder="e.g. KKBKR52026..."
+                  placeholder={directConfirmDialog.paymentMethod === "gpay" ? "Transaction ID shown in Google Pay" : "e.g. KKBKR52026..."}
+                  maxLength={120}
                 />
               </div>
               <div className="space-y-1.5">
@@ -2725,7 +2727,7 @@ export default function AccountsPage() {
               <Button variant="outline" onClick={() => setDirectConfirmDialog(null)}>Cancel</Button>
               <Button
                 onClick={() => directConfirmMutation.mutate({ pr: directConfirmDialog, date: directConfirmDate, utr: directConfirmUtr, notes: directConfirmNotes })}
-                disabled={directConfirmMutation.isPending}
+                disabled={directConfirmMutation.isPending || (directConfirmDialog.paymentMethod === "gpay" && !directConfirmUtr.trim())}
               >
                 {directConfirmMutation.isPending ? "Saving..." : "Confirm & Save to Accounts"}
               </Button>
