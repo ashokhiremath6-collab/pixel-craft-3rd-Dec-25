@@ -28,3 +28,4 @@
 - [Artwork placement markers stay high-contrast](artwork-placement-marker-contrast.md) — all saved placement outlines must remain strongly visible after another artwork is selected or placed.
 - [Calibration canvases must preserve aspect ratio](calibration-canvas-aspect-ratio.md) — independent width and height constraints visually distort dimensionally correct overlays.
 - [Legacy vendor payments need project inference](legacy-vendor-payment-project-scope.md) — show null-project payments only under a vendor's sole linked project; stamp selected project on new imports.
+- [Vendor GPay QR storage](vendor-gpay-qr-storage.md) — use a deterministic private object path per vendor and authorize reads through payment-request or workspace access.

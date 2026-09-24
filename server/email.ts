@@ -593,6 +593,7 @@ export async function sendPaymentRequestEmail(opts: {
               </tr>
             </table>
             ${bankBlock}
+            ${isGpay ? `<p style="font-size:13px;color:#3d3d3d;">If the vendor has a GPay QR code on file, open the payment link below to scan it.</p>` : ""}
             <p style="color:#3d3d3d;font-size:14px;line-height:1.6;margin:0 0 20px;">
               After completing the transfer, click the button below to confirm the payment — no login required.
             </p>
@@ -680,6 +681,7 @@ export async function sendPaymentRequestClientEmail(opts: {
             </tr>
           </table>
           ${bankBlock}
+          ${isGpay ? `<p style="font-size:13px;color:#3d3d3d;">Open the payment link below to view the vendor's GPay QR code (if available).</p>` : ""}
           <p style="color:#3d3d3d;font-size:14px;line-height:1.6;margin:0 0 20px;">
             After completing the payment, click the button below to confirm your transfer — no login required.
           </p>

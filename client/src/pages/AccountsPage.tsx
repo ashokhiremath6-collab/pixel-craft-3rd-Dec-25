@@ -1,4 +1,6 @@
 import { FileViewerModal } from "@/components/FileViewerModal";
+import { VendorGpayQrUpload } from "@/components/VendorGpayQrUpload";
+import { GpayQrImage } from "@/components/GpayQrImage";
 import { useState, useEffect } from "react";
 import { useSearch } from "wouter";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
@@ -233,6 +235,11 @@ export default function AccountsPage() {
   // Fetch all vendors
   const { data: vendors = [] } = useQuery<Vendor[]>({
     queryKey: ['/api/vendors'],
+  });
+  const { data: selectedVendorHasQr = false } = useQuery({
+    queryKey: ['/api/vendors', paymentRequestVendorId, 'gpay-qr-exists'],
+    enabled: !!paymentRequestVendorId && requestPaymentOpen,
+    queryFn: () => fetch(`/api/vendors/${encodeURIComponent(paymentRequestVendorId)}/gpay-qr`).then(r => r.ok),
   });
 
   // If arriving from global vendor search (?vendorId=...), auto-select that vendor
@@ -2280,7 +2287,7 @@ export default function AccountsPage() {
                 const isGpay = (v as any).paymentMethod === 'gpay';
                 const hasGpayNumber = !!(v as any).gpayNumber;
                 const hasBankDetails = (v as any).bankName || (v as any).accountNumber || (v as any).ifscCode;
-                const hasPaymentDetails = isGpay ? hasGpayNumber : hasBankDetails;
+                const hasPaymentDetails = isGpay ? (hasGpayNumber || selectedVendorHasQr) : hasBankDetails;
                 if (!hasPaymentDetails) {
                   return (
                     <Alert variant="destructive">
@@ -2320,7 +2327,8 @@ export default function AccountsPage() {
                           <Smartphone className="h-3 w-3" /> Vendor — GPay details that will be sent to client
                         </p>
                         <p className="font-medium text-sm">{v.name}</p>
-                        <p><span className="text-muted-foreground">GPay number:</span> <span className="font-mono font-medium">{(v as any).gpayNumber}</span></p>
+                        {hasGpayNumber && <p><span className="text-muted-foreground">GPay number:</span> <span className="font-mono font-medium">{(v as any).gpayNumber}</span></p>}
+                        {selectedVendorHasQr && <GpayQrImage src={`/api/vendors/${v.id}/gpay-qr`} />}
                         <p className="text-muted-foreground italic">Client will pay via GPay and submit the UPI transaction ID as confirmation.</p>
                       </>
                     ) : (
@@ -2468,6 +2476,7 @@ export default function AccountsPage() {
 
               {/* GPay fields */}
               {bankDetailsForm.watch("paymentMethod") === "gpay" ? (
+                <>
                 <FormField control={bankDetailsForm.control} name="gpayNumber" render={({ field }) => (
                   <FormItem>
                     <FormLabel>GPay / UPI Phone Number</FormLabel>
@@ -2475,6 +2484,8 @@ export default function AccountsPage() {
                     <p className="text-xs text-muted-foreground mt-1">The mobile number registered with GPay. Clients will be asked to pay to this number.</p>
                   </FormItem>
                 )} />
+                {bankDetailsVendorId && <VendorGpayQrUpload key={bankDetailsVendorId} vendorId={bankDetailsVendorId} />}
+                </>
               ) : (
                 /* Bank fields */
                 <>

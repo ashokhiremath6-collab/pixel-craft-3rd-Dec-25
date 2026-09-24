@@ -42,7 +42,7 @@ import {
   enforceMemberPreviewReadOnly,
   isEligibleMemberPreviewRole,
 } from "./localAuth";
-import { ObjectStorageService, ObjectNotFoundError, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
+import { ObjectStorageService, ObjectNotFoundError, objectStorageClient, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, generateInitialRoomEdit, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
 import { chatWithDesignAssistant, generateRenderBrief, generateFloorPlanSVG, generateElevationSVG, generateFloorPlanDXFSpec, generateElevationDXFSpec, reviewDesignFile, DesignChatMessage, DesignChatAttachment } from "./ai/claude";
@@ -2346,6 +2346,87 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Invalid payment details" });
       }
       res.status(500).json({ error: "Failed to save payment details" });
+    }
+  });
+
+  // Keep payment QR images in private object storage, keyed by vendor. No database
+  // migration or publicly readable bucket is needed; access is checked on every read.
+  const vendorQrFile = (vendorId: string) => {
+    const dir = process.env.PRIVATE_OBJECT_DIR;
+    if (!dir) throw new Error("Private object storage is not configured");
+    const { bucketName, objectName } = parseObjectPath(`${dir}/vendor-gpay-qr/${vendorId}`);
+    return objectStorageClient.bucket(bucketName).file(objectName);
+  };
+  const canEditVendorQr = async (req: any, vendorId: string) => {
+    const vendor = await storage.getVendor(vendorId);
+    if (!vendor || !req.orgId || vendor.orgId !== req.orgId) return null;
+    const ctx = await getEffectiveFeatureContext(req);
+    if (ctx.role !== "admin") {
+      const { projectVendors } = await import("@shared/schema");
+      const links = await db.select({ projectId: projectVendors.projectId })
+        .from(projectVendors).where(eq(projectVendors.vendorId, vendorId));
+      if (!links.some(link => hasFeatureOnProject(ctx, link.projectId, "accounts"))) return null;
+    }
+    return vendor;
+  };
+  const serveVendorQr = async (vendorId: string, res: Response) => {
+    const file = vendorQrFile(vendorId);
+    const [exists] = await file.exists();
+    if (!exists) return res.status(404).send("No GPay QR code");
+    const [metadata] = await file.getMetadata();
+    res.set({
+      "Content-Type": metadata.contentType || "image/png",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    file.createReadStream().on("error", err => {
+      console.error("GPay QR read error:", err);
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy(err);
+    }).pipe(res);
+  };
+  const qrUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
+  app.post("/api/vendors/:id/gpay-qr", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), (req, res, next) => {
+    qrUpload.single("qr")(req, res, err => {
+      if (err) return res.status(400).json({ error: "QR image must be under 2 MB" });
+      next();
+    });
+  }, async (req: any, res) => {
+    try {
+      const vendor = await canEditVendorQr(req, req.params.id);
+      if (!vendor) return res.status(404).json({ error: "Vendor not found or access denied" });
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: "Select a QR image" });
+      // Check magic bytes, not just the user-supplied MIME type. Never serve SVG/HTML.
+      const b: Buffer = file.buffer;
+      const mime = b.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ? "image/png"
+        : b.subarray(0, 3).equals(Buffer.from([255,216,255])) ? "image/jpeg"
+        : b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP" ? "image/webp" : null;
+      if (!mime) return res.status(400).json({ error: "Upload a PNG, JPEG, or WebP QR image" });
+      await vendorQrFile(vendor.id).save(b, { metadata: { contentType: mime } });
+      res.json({ uploaded: true });
+    } catch (err) {
+      console.error("GPay QR upload error:", err);
+      res.status(500).json({ error: "Failed to upload QR image" });
+    }
+  });
+  app.get("/api/vendors/:id/gpay-qr", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), async (req: any, res) => {
+    try {
+      if (!await canEditVendorQr(req, req.params.id)) return res.status(404).end();
+      await serveVendorQr(req.params.id, res);
+    } catch (err) {
+      console.error("GPay QR read error:", err);
+      res.status(500).end();
+    }
+  });
+  app.delete("/api/vendors/:id/gpay-qr", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), async (req: any, res) => {
+    try {
+      if (!await canEditVendorQr(req, req.params.id)) return res.status(404).end();
+      await vendorQrFile(req.params.id).delete({ ignoreNotFound: true });
+      res.json({ removed: true });
+    } catch (err) {
+      console.error("GPay QR delete error:", err);
+      res.status(500).json({ error: "Failed to remove QR image" });
     }
   });
 
@@ -18600,6 +18681,22 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
+  app.get("/api/payment-requests/public/:token/gpay-qr", async (req, res) => {
+    try {
+      const [pr] = await db.select({ vendorId: paymentRequests.vendorId, orgId: paymentRequests.orgId })
+        .from(paymentRequests).where(eq(paymentRequests.clientToken, req.params.token)).limit(1);
+      if (!pr) return res.status(404).end();
+      const { vendors } = await import("@shared/schema");
+      const [vendor] = await db.select({ id: vendors.id }).from(vendors)
+        .where(and(eq(vendors.id, pr.vendorId), eq(vendors.orgId, pr.orgId), eq(vendors.paymentMethod, "gpay"))).limit(1);
+      if (!vendor) return res.status(404).end();
+      await serveVendorQr(vendor.id, res);
+    } catch (err) {
+      console.error("Public GPay QR read error:", err);
+      res.status(500).end();
+    }
+  });
+
   // POST /api/payment-requests/public/:token/confirm — client confirms payment, no auth
   app.post("/api/payment-requests/public/:token/confirm", async (req, res) => {
     try {
@@ -18863,6 +18960,33 @@ Return your response in the following JSON format only (no markdown, no code blo
     return existing;
   }
 
+  // The client portal has its own project membership check; do not expose the
+  // public payment token in its response just to load an image.
+  app.get("/api/client-portal/:projectId/payment-requests/:id/gpay-qr", isAuthenticated, async (req: any, res) => {
+    try {
+      const orgId = req.orgId ?? req.user?.orgId;
+      const { projects, vendors } = await import("@shared/schema");
+      const [project] = await db.select({ id: projects.id }).from(projects)
+        .where(and(eq(projects.id, req.params.projectId), eq(projects.orgId, orgId))).limit(1);
+      if (!project) return res.status(404).end();
+      const role = (await getActiveRoleRecord(req))?.role?.toLowerCase();
+      if (!["admin", "designer", "project_manager"].includes(role ?? "")) {
+        if (role !== "client" || !req.user?.email ||
+          !await clientHasProjectAccess(req.user.email, project.id, orgId)) return res.status(403).end();
+      }
+      const [pr] = await db.select({ vendorId: paymentRequests.vendorId }).from(paymentRequests)
+        .where(and(eq(paymentRequests.id, req.params.id), eq(paymentRequests.projectId, project.id), eq(paymentRequests.orgId, orgId))).limit(1);
+      if (!pr) return res.status(404).end();
+      const [vendor] = await db.select({ id: vendors.id }).from(vendors)
+        .where(and(eq(vendors.id, pr.vendorId), eq(vendors.orgId, orgId), eq(vendors.paymentMethod, "gpay"))).limit(1);
+      if (!vendor) return res.status(404).end();
+      await serveVendorQr(vendor.id, res);
+    } catch (err) {
+      console.error("Client GPay QR read error:", err);
+      res.status(500).end();
+    }
+  });
+
   // Client-portal: get payment requests for a project
   app.get("/api/client-portal/:projectId/payment-requests", isAuthenticated, async (req: any, res) => {
     try {
@@ -18900,6 +19024,8 @@ Return your response in the following JSON format only (no markdown, no code blo
           id: paymentRequests.id,
           vendorId: paymentRequests.vendorId,
           vendorName: vendors.name,
+          paymentMethod: vendors.paymentMethod,
+          gpayNumber: vendors.gpayNumber,
           bankName: vendors.bankName,
           accountHolderName: vendors.accountHolderName,
           accountNumber: vendors.accountNumber,

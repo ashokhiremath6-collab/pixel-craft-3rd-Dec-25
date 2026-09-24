@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CheckCircle2, AlertCircle, Building2, Smartphone } from "lucide-react";
+import { GpayQrImage } from "@/components/GpayQrImage";
 
 interface PublicPaymentRequest {
   id: string;
@@ -62,7 +63,7 @@ export default function PaymentRequestPublicPage() {
     : "";
 
   const alreadyPaid = pr?.status === "client_paid" || pr?.status === "confirmed";
-  const isGpay = pr?.paymentMethod === "gpay" && !!pr?.gpayNumber;
+  const isGpay = pr?.paymentMethod === "gpay";
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] flex items-center justify-center p-4">
@@ -117,21 +118,22 @@ export default function PaymentRequestPublicPage() {
                 </div>
 
                 {/* GPay payment details */}
-                {pr.paymentMethod === "gpay" && pr.gpayNumber && (
+                {pr.paymentMethod === "gpay" && (
                   <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-3">
                     <div className="flex items-center gap-2 mb-1">
                       <Smartphone className="h-4 w-4 text-[#6e6e73]" />
                       <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Pay via GPay / UPI</p>
                     </div>
-                    <div className="flex justify-between items-center text-sm">
+                    {pr.gpayNumber && <div className="flex justify-between items-center text-sm">
                       <span className="text-[#6e6e73]">GPay number</span>
                       <span className="font-mono font-bold text-[#1d1d1f] text-base tracking-wide">{pr.gpayNumber}</span>
-                    </div>
+                    </div>}
+                    <GpayQrImage src={`/api/payment-requests/public/${encodeURIComponent(token)}/gpay-qr`} />
                     <div className="rounded-lg bg-white border border-[#e5e5ea] px-3 py-2.5 text-xs text-[#3d3d3d] space-y-1.5">
                       <p className="font-semibold text-[#1d1d1f]">How to pay:</p>
                       <p>1. Open <strong>Google Pay</strong> on your phone</p>
-                      <p>2. Tap <strong>New payment → Pay phone number</strong></p>
-                      <p>3. Enter <strong>{pr.gpayNumber}</strong> and pay <strong>₹{Number(pr.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong></p>
+                      <p>2. Scan the QR code if shown above{pr.gpayNumber ? " or pay the GPay number shown above" : ""}.</p>
+                      <p>3. Verify the vendor name and pay <strong>₹{Number(pr.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>.</p>
                       <p>4. After payment, take a <strong>screenshot</strong> of the success screen and send it to your designer (WhatsApp works great)</p>
                       <p>5. Then tap <strong>I've Made the Payment</strong> below</p>
                     </div>

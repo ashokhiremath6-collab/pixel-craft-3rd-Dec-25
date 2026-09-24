@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { GpayQrImage } from "@/components/GpayQrImage";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -580,6 +581,8 @@ interface ClientPaymentRequest {
   id: string;
   vendorId: string;
   vendorName: string;
+  paymentMethod?: string | null;
+  gpayNumber?: string | null;
   bankName?: string | null;
   accountNumber?: string | null;
   ifscCode?: string | null;
@@ -912,7 +915,14 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
               <div className="text-xs text-muted-foreground">Requested {formatDate(pr.requestedAt)}</div>
             </div>
           </div>
-          {(pr.bankName || pr.accountNumber || pr.ifscCode) && (
+          {pr.paymentMethod === "gpay" && (
+            <div className="rounded-md border bg-muted/30 p-3 text-sm">
+              <p className="font-medium">Pay via GPay / UPI</p>
+              {pr.gpayNumber && <p>GPay number: {pr.gpayNumber}</p>}
+              <GpayQrImage src={`/api/client-portal/${encodeURIComponent(projectId)}/payment-requests/${encodeURIComponent(pr.id)}/gpay-qr`} />
+            </div>
+          )}
+          {pr.paymentMethod !== "gpay" && (pr.bankName || pr.accountNumber || pr.ifscCode) && (
             <div className="rounded-md border bg-muted/30 p-3 space-y-1.5 text-sm">
               <div className="flex items-center gap-1.5 font-medium text-xs uppercase tracking-wide text-muted-foreground mb-2">
                 <Building2 className="h-3.5 w-3.5" /> Bank Details
