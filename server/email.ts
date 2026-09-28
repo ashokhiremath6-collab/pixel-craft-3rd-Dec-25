@@ -522,6 +522,16 @@ export async function sendProjectUpdateEmail(
   });
 }
 
+export function paymentRequestEmailSubject(opts: {
+  vendorName: string;
+  amount: number;
+  projectName?: string | null;
+  requestId?: string;
+}): string {
+  const amount = `₹${opts.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `Pay ${opts.vendorName} · ${amount}${opts.projectName ? ` · ${opts.projectName}` : ""}${opts.requestId ? ` · #${opts.requestId.slice(0, 8)}` : ""}`;
+}
+
 export async function sendPaymentRequestEmail(opts: {
   toEmails: string[];
   recipientName: string;
@@ -536,6 +546,7 @@ export async function sendPaymentRequestEmail(opts: {
   ifscCode?: string | null;
   branch?: string | null;
   projectName?: string | null;
+  requestId?: string;
   tokenLink: string;
   studioName?: string | null;
 }): Promise<void> {
@@ -562,7 +573,7 @@ export async function sendPaymentRequestEmail(opts: {
     : hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
 
   const studioLabel = opts.studioName || "Pixelcraft Designs";
-  const subject = `Payment request raised — ${amountFormatted} to ${opts.vendorName}`;
+  const subject = paymentRequestEmailSubject(opts);
 
   for (const to of opts.toEmails) {
     console.info(`[EMAIL] Payment request to ${to}: ${amountFormatted} for ${opts.vendorName}`);
@@ -575,7 +586,7 @@ export async function sendPaymentRequestEmail(opts: {
             <h1 style="font-size:20px;font-weight:700;color:#1d1d1f;margin:0;letter-spacing:-0.3px;">${studioLabel}</h1>
           </div>
           <div style="background:#fff;border-radius:12px;padding:28px;">
-            <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request raised</h2>
+            <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request: ${opts.vendorName}</h2>
             <p style="color:#3d3d3d;font-size:15px;line-height:1.6;margin:0 0 16px;">
               Hi ${opts.recipientName}, a payment request has been raised. Please transfer the amount below to the vendor${opts.projectName ? ` for project <strong>${opts.projectName}</strong>` : ""} and click the button to confirm once done.
             </p>
@@ -625,6 +636,7 @@ export async function sendPaymentRequestClientEmail(opts: {
   ifscCode?: string | null;
   branch?: string | null;
   projectName?: string | null;
+  requestId?: string;
   tokenLink: string;
   studioName?: string | null;
 }): Promise<void> {
@@ -651,7 +663,7 @@ export async function sendPaymentRequestClientEmail(opts: {
     : hasBankDetails ? `\nBank Details:\n${opts.accountHolderName ? `Account Holder: ${opts.accountHolderName}\n` : ""}${opts.bankName ? `Bank: ${opts.bankName}\n` : ""}${opts.accountNumber ? `Account No: ${opts.accountNumber}\n` : ""}${opts.ifscCode ? `IFSC: ${opts.ifscCode}\n` : ""}${opts.branch ? `Branch: ${opts.branch}\n` : ""}` : "";
 
   const studioLabel = opts.studioName || "Your Designer";
-  const subject = `Payment request from ${studioLabel} — ${amountFormatted}`;
+  const subject = paymentRequestEmailSubject(opts);
 
   console.info(`[EMAIL] Payment request (client copy) to ${opts.toEmail}: ${amountFormatted} for ${opts.vendorName}`);
   await sendEmail({
@@ -663,7 +675,7 @@ export async function sendPaymentRequestClientEmail(opts: {
           <h1 style="font-size:20px;font-weight:700;color:#1d1d1f;margin:0;letter-spacing:-0.3px;">${studioLabel}</h1>
         </div>
         <div style="background:#fff;border-radius:12px;padding:28px;">
-          <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request</h2>
+          <h2 style="font-size:18px;font-weight:600;color:#1d1d1f;margin:0 0 12px;">Payment request: ${opts.vendorName}</h2>
           <p style="color:#3d3d3d;font-size:15px;line-height:1.6;margin:0 0 16px;">
             Hi ${opts.clientName}, your designer has raised a payment request. Please transfer the amount below to the vendor${opts.projectName ? ` for project <strong>${opts.projectName}</strong>` : ""}.
           </p>

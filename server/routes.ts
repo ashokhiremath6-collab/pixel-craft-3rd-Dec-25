@@ -18827,6 +18827,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         ifscCode: vendor?.ifscCode,
         branch: vendor?.branch,
         projectName: project.projectName,
+        requestId: pr.id,
         tokenLink,
         studioName: orgRow?.name,
       }).catch(e => console.warn("[EMAIL] Payment request admin email failed:", e));
@@ -18848,6 +18849,7 @@ Return your response in the following JSON format only (no markdown, no code blo
           ifscCode: vendor?.ifscCode,
           branch: vendor?.branch,
           projectName: project.projectName,
+          requestId: pr.id,
           tokenLink,
           studioName: orgRow?.name,
         }).catch(e => console.warn("[EMAIL] Payment request client email failed:", e));

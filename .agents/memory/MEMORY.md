@@ -30,3 +30,4 @@
 - [Legacy vendor payments need project inference](legacy-vendor-payment-project-scope.md) — show null-project payments only under a vendor's sole linked project; stamp selected project on new imports.
 - [Vendor GPay QR storage](vendor-gpay-qr-storage.md) — use a deterministic private object path per vendor and authorize reads through payment-request or workspace access.
 - [GPay payment references](gpay-payment-references.md) — require the Google Pay transaction ID for GPay confirmations; store it in the legacy clientUtr field for ledger compatibility.
+- [Vendor-first payment email subjects](vendor-first-payment-email-subjects.md) — lead with vendor name so mobile inbox truncation does not hide which payment request an email concerns.
