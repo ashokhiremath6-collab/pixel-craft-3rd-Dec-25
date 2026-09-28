@@ -529,7 +529,7 @@ export function paymentRequestEmailSubject(opts: {
   requestId?: string;
 }): string {
   const amount = `₹${opts.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `Pay ${opts.vendorName} · ${amount}${opts.projectName ? ` · ${opts.projectName}` : ""}${opts.requestId ? ` · #${opts.requestId.slice(0, 8)}` : ""}`;
+  return `Pay ${opts.vendorName} · ${amount}${opts.projectName ? ` · ${opts.projectName}` : ""}${opts.requestId ? ` · #${opts.requestId.slice(0, 8)}` : ""} · ${FROM_NAME}`;
 }
 
 export async function sendPaymentRequestEmail(opts: {
