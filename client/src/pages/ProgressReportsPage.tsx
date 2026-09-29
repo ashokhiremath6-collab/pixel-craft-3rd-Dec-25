@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import {
@@ -132,6 +132,13 @@ export default function ProgressReportsPage() {
   const filteredReports = projectFilter === "all"
     ? reports
     : reports.filter(report => report.projectId === projectFilter);
+  const linkedReportId = new URLSearchParams(window.location.search).get("reportId");
+
+  useEffect(() => {
+    if (linkedReportId && reports.some(report => report.id === linkedReportId)) {
+      document.getElementById(`progress-report-${linkedReportId}`)?.scrollIntoView({ block: "center" });
+    }
+  }, [linkedReportId, reports]);
 
   const resetDialog = () => {
     setEditing(null);
@@ -179,6 +186,7 @@ export default function ProgressReportsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/progress-reports"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setDialogOpen(false);
       resetDialog();
       toast({
@@ -201,6 +209,7 @@ export default function ProgressReportsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/progress-reports"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activities"] });
       setDeletingId(null);
       toast({ title: "Report deleted" });
     },
@@ -279,7 +288,8 @@ export default function ProgressReportsPage() {
       ) : (
         <div className="space-y-4">
           {filteredReports.map(report => (
-            <Card key={report.id}>
+            <Card key={report.id} id={`progress-report-${report.id}`}
+              className={linkedReportId === report.id ? "ring-2 ring-primary" : undefined}>
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

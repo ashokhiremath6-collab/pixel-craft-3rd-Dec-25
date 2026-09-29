@@ -168,6 +168,7 @@ const ACTIVITY_CONFIG: Record<string, {
   meeting_minutes_upload:   { label: "Meeting Minutes",   icon: CalendarDays,    accent: "#f0fdf4", iconBg: "#bbf7d0", iconColor: "#15803d" },
   meeting_minutes_delete:   { label: "Meeting Minutes",   icon: CalendarDays,    accent: "#fef2f2", iconBg: "#fecaca", iconColor: "#dc2626" },
   chat_message:             { label: "Chat Message",       icon: MessageSquare,   accent: "#eff6ff", iconBg: "#dbeafe", iconColor: "#2563eb" },
+  progress_report_create:   { label: "Progress Report",    icon: ClipboardList,   accent: "#f0fdf4", iconBg: "#bbf7d0", iconColor: "#15803d" },
 };
 
 function getActivityConfig(type: string) {
@@ -181,6 +182,7 @@ function getActivityConfig(type: string) {
 }
 
 function getActivityVerb(type: string) {
+  if (type === "progress_report_create") return "posted";
   if (type === "chat_message") return "posted";
   if (type === "schedule_reimport") return "re-imported";
   if (type === "works_order_send") return "sent";
@@ -194,7 +196,7 @@ function getActivityVerb(type: string) {
   return "updated";
 }
 
-function relativeTime(dateStr: string) {
+function relativeTime(dateStr: string | Date) {
   const date = new Date(dateStr);
   const hoursAgo = differenceInHours(new Date(), date);
   if (hoursAgo < 1) return "just now";
@@ -203,12 +205,16 @@ function relativeTime(dateStr: string) {
   return format(date, "d MMM");
 }
 
-function isVeryRecent(dateStr: string) {
+function isVeryRecent(dateStr: string | Date) {
   return differenceInHours(new Date(), new Date(dateStr)) < 12;
 }
 
 function getActivityNavPath(activityType: string, projectId: string | null, meta: Record<string, unknown> | null): string | null {
   const pid = projectId || (meta?.projectId as string | null);
+  if (activityType === 'progress_report_create') {
+    const reportId = meta?.reportId;
+    return typeof reportId === 'string' ? `/progress-reports?reportId=${encodeURIComponent(reportId)}` : '/progress-reports';
+  }
   if (activityType === 'chat_message') return '/chat';
   if (activityType.startsWith('floor_plan_')) return pid ? `/floor-plans?projectId=${pid}` : '/floor-plans';
   if (activityType.startsWith('moodboard_')) return pid ? `/moodboards?projectId=${pid}` : '/moodboards';

@@ -28,6 +28,7 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcrypt";
 import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
+import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import {
   setupAuth,
@@ -9810,7 +9811,8 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/activities", requireAuth, async (req, res) => {
     try {
       const { limit = '20', projectId } = req.query;
-      const limitNum = parseInt(limit as string, 10);
+      const requestedLimit = parseInt(limit as string, 10);
+      const limitNum = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 20;
       const orgId = req.orgId ?? null;
       if (!orgId) return res.json([]);
 
@@ -9845,7 +9847,39 @@ If you cannot find any total amount at all, respond with:
         );
       }
 
-      res.json(activities);
+      // Derive report activity from the reports themselves. This includes reports
+      // created before activity support and automatically removes deleted reports
+      // without backfills or stale/duplicate activity-log entries.
+      const accessibleReportProjects = visibleReportProjectIds(
+        activitiesCtx.accessibleProjectIds,
+        activitiesCtx.role,
+        id => canViewDashboardActivity(activitiesCtx, id),
+        id => hasFeatureOnProject(activitiesCtx, id, "progress_reports"),
+        typeof projectId === "string" ? projectId : null,
+      );
+      if (accessibleReportProjects.length === 0) {
+        return res.json(activities);
+      }
+      const reportRows = await db.select({
+        id: progressReports.id,
+        projectId: progressReports.projectId,
+        orgId: progressReports.orgId,
+        createdBy: progressReports.createdBy,
+        title: progressReports.title,
+        createdAt: progressReports.createdAt,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        email: users.email,
+      }).from(progressReports)
+        .leftJoin(users, eq(users.id, progressReports.createdBy))
+        .where(and(
+          eq(progressReports.orgId, orgId),
+          eq(progressReports.deletionPending, false),
+          inArray(progressReports.projectId, accessibleReportProjects),
+        ))
+        .orderBy(desc(progressReports.createdAt))
+        .limit(limitNum);
+      res.json(mergeReportActivities(activities, reportRows, limitNum));
     } catch (error) {
       console.error('Error fetching activities:', error);
       res.status(500).json({ error: "Failed to fetch activities" });
