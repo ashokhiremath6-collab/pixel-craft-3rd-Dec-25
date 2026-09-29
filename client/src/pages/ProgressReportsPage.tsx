@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
+import { progressReportSaveError, validateProgressReportFiles } from "@/lib/progressReportUpload";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -161,6 +162,8 @@ export default function ProgressReportsPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const fileError = validateProgressReportFiles(files);
+      if (fileError) throw new Error(fileError);
       const payload = new FormData();
       Object.entries(form).forEach(([key, value]) => payload.append(key, String(value)));
       files.forEach(file => payload.append("files", file));
@@ -170,8 +173,7 @@ export default function ProgressReportsPage() {
         body: payload,
       });
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || "Failed to save progress report");
+        throw await progressReportSaveError(response);
       }
       return response.json();
     },
