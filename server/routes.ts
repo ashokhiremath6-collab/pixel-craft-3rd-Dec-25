@@ -13433,6 +13433,20 @@ If you cannot find any total amount at all, respond with:
       if (uploadedFiles?.length) {
         const incomingBytes = uploadedFiles.reduce((total, file) => total + file.size, 0);
         await checkOrgLimit(access.orgId, "storageGb", incomingBytes);
+        // Object storage is a network operation. Stage files before acquiring the
+        // report row lock so slow uploads cannot hold a database transaction open.
+        const stagedAttachments: Array<{ file: Express.Multer.File; filePath: string }> = [];
+        for (const file of uploadedFiles) {
+          const filePath = await uploadToObjectStorage(
+            file.buffer,
+            file.originalname,
+            access.userId,
+            file.mimetype,
+            undefined,
+          );
+          uploadedObjectPaths.push(filePath);
+          stagedAttachments.push({ file, filePath });
+        }
         updated = await db.transaction(async (tx) => {
           const lockedReport = await tx.execute(sql`
             SELECT id
@@ -13471,23 +13485,15 @@ If you cannot find any total amount at all, respond with:
             ))
             .returning();
 
-          for (const file of uploadedFiles) {
-            const filePath = await uploadToObjectStorage(
-              file.buffer,
-              file.originalname,
-              access.userId,
-              file.mimetype,
-              undefined,
-            );
-            uploadedObjectPaths.push(filePath);
-            await tx.insert(progressReportAttachments).values({
+          if (stagedAttachments.length) {
+            await tx.insert(progressReportAttachments).values(stagedAttachments.map(({ file, filePath }) => ({
               reportId: existing.id,
               orgId: access.orgId,
               fileName: file.originalname,
               filePath,
               mimeType: file.mimetype || "application/octet-stream",
               fileSize: String(file.size),
-            });
+            })));
           }
           return updatedReport;
         });
