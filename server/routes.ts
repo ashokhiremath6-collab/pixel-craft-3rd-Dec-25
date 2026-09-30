@@ -13157,7 +13157,7 @@ If you cannot find any total amount at all, respond with:
   const progressReportUpload = multer({
     storage: multer.memoryStorage(),
     limits: {
-      fileSize: 25 * 1024 * 1024,
+      fileSize: 50 * 1024 * 1024,
       files: MAX_PROGRESS_REPORT_FILES,
     },
     fileFilter: (_req, file, cb) => {

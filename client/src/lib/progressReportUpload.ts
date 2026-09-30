@@ -1,5 +1,5 @@
 export const MAX_PROGRESS_REPORT_FILES = 10;
-export const MAX_PROGRESS_REPORT_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_PROGRESS_REPORT_FILE_BYTES = 50 * 1024 * 1024;
 
 export function validateProgressReportFiles(files: File[]): string | null {
   if (files.length > MAX_PROGRESS_REPORT_FILES) {
@@ -7,7 +7,7 @@ export function validateProgressReportFiles(files: File[]): string | null {
   }
   const oversized = files.find(file => file.size > MAX_PROGRESS_REPORT_FILE_BYTES);
   if (oversized) {
-    return `${oversized.name} is larger than the 25 MB attachment limit.`;
+    return `${oversized.name} is larger than the 50 MB attachment limit.`;
   }
   return null;
 }

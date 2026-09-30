@@ -20,9 +20,11 @@ describe("progress report upload errors", () => {
     expect((await progressReportSaveError(response)).message).toContain("HTTP 503");
   });
 
-  it("rejects attachments larger than the server's 25 MB limit", () => {
-    expect(validateProgressReportFiles([{ name: "large.pdf", size: 25 * 1024 * 1024 + 1 } as File]))
-      .toContain("large.pdf");
+  it("accepts attachments up to 50 MB and rejects larger ones", () => {
+    expect(validateProgressReportFiles([{ name: "allowed.pdf", size: 50 * 1024 * 1024 } as File]))
+      .toBeNull();
+    expect(validateProgressReportFiles([{ name: "large.pdf", size: 50 * 1024 * 1024 + 1 } as File]))
+      .toContain("50 MB attachment limit");
   });
 
   it("rejects more than ten attachments", () => {
