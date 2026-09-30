@@ -32,3 +32,4 @@
 - [GPay payment references](gpay-payment-references.md) — require the Google Pay transaction ID for GPay confirmations; store it in the legacy clientUtr field for ledger compatibility.
 - [Vendor-first payment email subjects](vendor-first-payment-email-subjects.md) — lead with vendor name so mobile inbox truncation does not hide which payment request an email concerns.
 - [Progress report attachment staging](progress-report-attachment-staging.md) — keep object-storage uploads outside DB transactions; long network waits can strand report edits.
+- [Mobile PDF pagination](mobile-pdf-pagination.md) — do not rely on a fixed-height PDF iframe for multipage mobile viewing; render individual pages with explicit navigation.

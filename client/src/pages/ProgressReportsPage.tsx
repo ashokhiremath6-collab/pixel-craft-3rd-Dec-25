@@ -449,7 +449,7 @@ export default function ProgressReportsPage() {
                   accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"
                   onChange={event => setFiles(Array.from(event.target.files || []))} />
                 <p className="text-xs text-muted-foreground mt-2">
-                  Up to 10 files, 25 MB each. PDF, Word, Excel, and images are supported.
+                  Up to 10 files, 50 MB each. PDF, Word, Excel, and images are supported.
                 </p>
                 {files.length > 0 && (
                   <p className="text-sm mt-2 flex items-center gap-1.5">

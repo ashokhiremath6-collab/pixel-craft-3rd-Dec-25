@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { X, ExternalLink, Download, ZoomIn, ZoomOut, RotateCcw, Maximize2, Loader2 } from "lucide-react";
 import { openPdf } from "@/lib/fileUtils";
 import { DxfViewer, DwgWarning } from "@/components/DxfViewer";
+import { MobilePdfViewer } from "@/components/MobilePdfViewer";
 
 interface FileViewerModalProps {
   isOpen: boolean;
@@ -83,7 +84,6 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
   const [wordError, setWordError] = useState(false);
   const prevBlobUrl = useRef<string | null>(null);
   const [viewportW, setViewportW] = useState(() => window.innerWidth);
-  const [viewportH, setViewportH] = useState(() => window.innerHeight);
 
   const revokePrev = () => {
     if (prevBlobUrl.current) {
@@ -249,7 +249,6 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
   useEffect(() => {
     const onResize = () => {
       setViewportW(window.innerWidth);
-      setViewportH(window.innerHeight);
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -268,7 +267,7 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
   const canZoom = fileType === "pdf" || fileType === "image";
   const isCad = fileType === "cad-dxf" || fileType === "cad-dwg";
 
-  // A4 at 96 dpi = 794px. When narrower, scale iframe down so full width is visible.
+  // Use a paginated renderer on narrow screens; mobile PDF iframes can cut off later pages.
   const PDF_NATURAL_WIDTH = 794;
 
   const renderBody = () => {
@@ -286,66 +285,13 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
       );
     }
     if (fileType === "pdf") {
-      // Dialog is max-w-[95vw] with a ~56px header, so:
       const containerW = viewportW * 0.95;
-      const containerH = viewportH * 0.95 - 56;
       const isMobile = containerW < PDF_NATURAL_WIDTH;
 
       if (isMobile) {
-        // On narrow screens (phones in portrait), iOS Safari ignores #zoom URL params.
-        // Instead: render the iframe at A4 natural width (794px) and apply a CSS
-        // transform to scale it down. This avoids iframe remounts on every zoom change
-        // (which caused "instability"), and works around iOS's PDF viewer limitations.
-        //
-        // Geometry:
-        //   fitScale         — shrinks the PDF so its full width fits the container
-        //   effectiveScale   — fitScale × (zoom/100) when user zooms in
-        //   visualW          — how wide the PDF appears after scaling
-        //   iframeH          — iframe height before scaling; after scale it fills containerH
-        //
-        // When zoomed in (visualW > containerW), the outer div acts as the scroll
-        // container. Because the iframe has no internal horizontal overflow (794px iframe
-        // shows the full PDF width), horizontal touch events propagate to the outer div.
-        const fitScale = containerW / PDF_NATURAL_WIDTH;
-        const effectiveScale = fitWidth ? fitScale : fitScale * (zoom / 100);
-        const visualW = PDF_NATURAL_WIDTH * effectiveScale;
-        const iframeH = containerH > 0 ? containerH / effectiveScale : undefined;
-
         return (
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              overflow: "auto",
-              WebkitOverflowScrolling: "touch",
-            } as React.CSSProperties}
-          >
-            {/* Inner wrapper defines the scrollable content size */}
-            <div style={{
-              position: "relative",
-              width: Math.max(containerW, visualW),
-              height: containerH > 0 ? containerH : "100%",
-              flexShrink: 0,
-            }}>
-              <iframe
-                key={`${fileUrl}-mobile`}
-                src={`${fileUrl}#toolbar=0&navpanes=0&scrollbar=1`}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: PDF_NATURAL_WIDTH,
-                  height: iframeH ?? "100%",
-                  border: "none",
-                  display: "block",
-                  transformOrigin: "top left",
-                  transform: `scale(${effectiveScale})`,
-                }}
-                title={fileName || "PDF viewer"}
-                data-testid="file-viewer-pdf"
-              />
-            </div>
-          </div>
+          <MobilePdfViewer key={fileUrl} fileUrl={fileUrl} zoom={zoom}
+            fitWidth={fitWidth} onDownload={handleDownload} />
         );
       }
 
@@ -497,9 +443,9 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleClose(); }}>
-      <DialogContent className="max-w-[95vw] max-h-[95vh] w-full h-full p-0">
-        <DialogHeader className="p-3 border-b bg-background">
-          <div className="flex items-center justify-between gap-2">
+      <DialogContent className="flex max-w-[95vw] max-h-[95dvh] w-full h-[95dvh] flex-col overflow-hidden p-0">
+        <DialogHeader className="shrink-0 p-3 border-b bg-background">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="flex-1 min-w-0">
               <DialogTitle className="text-sm truncate" data-testid="viewer-file-name">
                 {fileName || "File Viewer"}
@@ -508,7 +454,7 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
                 <p className="text-xs text-muted-foreground truncate mt-0.5">{subtitle}</p>
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between sm:justify-start gap-1">
               {canZoom && (
                 <>
                   <Button variant="ghost" size="icon" onClick={handleZoomOut} disabled={!fitWidth && zoom <= 25} data-testid="button-zoom-out">
@@ -523,7 +469,7 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
                   <Button variant="ghost" size="icon" onClick={handleResetZoom} title="Reset to fit width" data-testid="button-reset-zoom">
                     <RotateCcw className="w-4 h-4" />
                   </Button>
-                  <Button variant="ghost" size="icon" onClick={handleResetZoom} title="Fit to width" data-testid="button-fit-width">
+                  <Button variant="ghost" size="icon" className="hidden sm:inline-flex" onClick={handleResetZoom} title="Fit to width" data-testid="button-fit-width">
                     <Maximize2 className="w-4 h-4" />
                   </Button>
                   <div className="w-px h-6 bg-border mx-1" />
@@ -535,15 +481,15 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
               <Button variant="ghost" size="icon" onClick={handleDownload} title="Download file" data-testid="button-download-file">
                 <Download className="w-4 h-4" />
               </Button>
-              <Button variant="destructive" size="sm" onClick={handleClose} className="ml-2" data-testid="button-close-viewer">
-                <X className="w-4 h-4 mr-1" />
-                Close
+              <Button variant="destructive" size="sm" onClick={handleClose} className="sm:ml-2" data-testid="button-close-viewer">
+                <X className="w-4 h-4 sm:mr-1" />
+                <span className="hidden sm:inline">Close</span>
               </Button>
             </div>
           </div>
         </DialogHeader>
 
-        <div className="flex-1 bg-muted/30" style={{ height: "calc(95vh - 56px)", overflow: "hidden", display: "flex", flexDirection: "column" }}>
+        <div className="min-h-0 flex-1 bg-muted/30 flex flex-col overflow-hidden">
           {renderBody()}
         </div>
       </DialogContent>
