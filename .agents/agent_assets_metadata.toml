@@ -7,6 +7,7 @@ uri = "file://docs/PixelCraft_User_Guide.docx"
 type = "word_document"
 title = "PixelCraft Designer — Introduction & User Guide (updated)"
 description = "Updated guide with a note on minutes of meetings in the Team Communication section."
+logical_id = "3df9ce4b-034a-4eab-9f5e-a320242b6a6d"
 
 [[outputs]]
 id = "DjGi4TinLD4bxBVw1X7Rd"
@@ -14,6 +15,7 @@ uri = "file://docs/PixelCraft_Designer_Introduction.docx"
 type = "word_document"
 title = "PixelCraft Designer — Introduction & User Guide (full colour)"
 description = "Colourful introduction and user guide document, including the minutes-of-meetings note."
+logical_id = "02fb2e62-7344-4962-847e-9ab8098d33ec"
 
 [[outputs]]
 id = "lBZQV2mtgMHEbqAuPdT5p"
@@ -21,3 +23,4 @@ uri = "file://docs/PixelCraft_Designer_Introduction.pdf"
 type = "pdf"
 title = "PixelCraft Designer — Introduction & User Guide (full colour)"
 description = "PDF version — opens right in the panel so you can see all the colours, and can be downloaded from there. The Word (.docx) version is also available if you want to edit it."
+logical_id = "bb3246e0-ea5a-4fd7-a3dd-48e6160961b5"
