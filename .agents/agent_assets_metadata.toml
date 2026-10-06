@@ -38,3 +38,17 @@ mtime_ms = 1791280283789
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/18b9f4da-6d65-43de-8745-3d9740ab605e/fb314f87-b9a0-4fa5-91d3-53d89bacfee9"
 storage_version_token = "1791280314825743"
 content_type = "text/html"
+
+[[outputs]]
+id = "unT-E9iOKGXsSC0bm4eIT"
+uri = "file://offline-render-results/dfd5a587-1da1-432c-9857-bf087af12b34/final.png"
+type = "image"
+title = "Synthetic local Cycles validation render"
+description = "2048×1152 synthetic fixture rendered locally with Blender Cycles 4.4.3, 128 samples, fixed camera and approved initial recipe. Not a supplied real-project render or a real-project fidelity approval. Separate inputs, recipe, assembled scene and digest receipt are retained alongside this output."
+logical_id = "c9e2a3ac-2406-4451-bd19-1d2a0a103ae2"
+content_hash = "sha256:ede65dbbb2f2b26b959384754f29d7f1a8a8f328d63dc27e06e0d4b7b27a81cc"
+size = 1919016
+mtime_ms = 1791298310225
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/c9e2a3ac-2406-4451-bd19-1d2a0a103ae2/66e46f75-f634-41a3-a6c6-87bc860fa16c"
+storage_version_token = "1791298328615710"
+content_type = "image/png"

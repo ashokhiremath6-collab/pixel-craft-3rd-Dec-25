@@ -1,0 +1,24 @@
+{
+  "id": "local-cycles-standard-v1",
+  "adapter": "assembled-three-cycles-v1",
+  "blenderVersion": "4.4.3",
+  "approval": {
+    "date": "2026-10-06",
+    "scope": "User explicitly approved the local pilot and this initial appearance recipe in chat. No paid farm, external transfer, native SKP conversion or web job orchestration."
+  },
+  "engine": "CYCLES",
+  "device": "CPU",
+  "samples": 128,
+  "maxBounces": 8,
+  "seed": 0,
+  "denoising": false,
+  "exportLongEdge": 2048,
+  "viewTransform": "Standard",
+  "look": "None",
+  "gamma": 1,
+  "exposure": "log2(manifest.lighting.exposure)",
+  "world": "Linear hemisphere gradient: sky #f2f0e9, ground #67665e, strength manifest.lighting.ambient. Camera rays see manifest.lighting.background.",
+  "sun": "SUN energy = manifest.lighting.sunIntensity; color #fff5e6; angle = 0; direction from accepted sunPosition to assembled source bounding-box center.",
+  "phong": "Neutral specular only. Principled roughness = sqrt(2/(shininess+2)); Specular IOR Level = specular.r / 0.08. This is an approved nonphysical approximation, not a pixel match.",
+  "restrictions": "No added lights, HDR, depth of field, geometry changes, fitting, substitutions, AI redraw, or automatic publication. Unsupported material states fail."
+}

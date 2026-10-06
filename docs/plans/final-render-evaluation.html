@@ -18,7 +18,7 @@ code{font-size:13px;overflow-wrap:anywhere}a{color:#255f94}small{color:#556579}
 <body><main>
 <small>Technical decision report · 6 October 2026 · Evaluation, not a renderer integration</small>
 <h1>More realistic final images without changing room dimensions</h1>
-<div class="status"><strong>Recommendation:</strong> evaluate a pinned Blender Cycles worker as an optional final-render stage. Begin on designer-owned hardware before considering a paid farm. Keep the current browser preview and AI concepts separate. No offline renderer, paid service, external asset transfer, subscription, or native SKP converter has been enabled.</div>
+<div class="status"><strong>Recommendation:</strong> evaluate a pinned Blender Cycles worker as an optional final-render stage. Begin on designer-owned hardware before considering a paid farm. Keep the current browser preview and AI concepts separate. <strong>Subsequent approval (2026-10-06):</strong> the user approved a local-only adapter pilot and initial appearance recipe; see docs/local-final-render.md. This evaluation does not authorize paid services, external asset transfer, subscriptions, native SKP conversion or automatic web-app jobs.</div>
 
 <h2>What exists, and what this evaluation establishes</h2>
 <p>The current Three.js renderer uses physical materials, ACES filmic tone mapping, directional and hemisphere lighting, and soft shadow maps. It is a real-time raster renderer, not an offline photographic-quality renderer. Its accepted scene controls source units/up axis, model transforms, product instances, artwork proportions, material overrides, measured dimensions and camera. Export uses a 2048-pixel long edge.</p>

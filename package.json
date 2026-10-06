@@ -10,7 +10,11 @@
     "check": "tsc",
     "db:push": "drizzle-kit push",
     "seed:superadmin": "tsx scripts/seed-superadmin.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "render:local": "tsx tools/offline-render/cli.ts",
+    "render:fixture": "tsx tools/offline-render/fixture.ts",
+    "render:verify": "tsx tools/offline-render/verify.ts",
+    "render:check": "tsc -p tools/offline-render/tsconfig.json && vitest run test/offline-render.test.ts test/render-model-validation.test.ts test/render-workspace-contract.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
