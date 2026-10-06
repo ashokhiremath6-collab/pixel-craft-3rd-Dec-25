@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import multer from "multer";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { requireAuth } from "./localAuth";
 import { getEffectiveFeatureContext, hasFeatureOnProject } from "./projectFeatureAccess";
@@ -10,6 +10,7 @@ import { renderStore, type StoredResource } from "./renderWorkspaceStore";
 import { validateRenderUpload } from "./renderModelValidation";
 import { RENDER_LIMITS, renderManifestSchema, referencedFileIds, sceneVerificationErrors, type RenderDocument, type RenderManifest } from "@shared/renderWorkspace";
 import { pool } from "./db";
+import { renderContentProvenance, sha256 } from "./renderProvenance";
 
 const uuid = z.string().uuid();
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -133,7 +134,7 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
         const fullPath = `${privateDir}/render-workspaces/${orgId}/${document.id}/${id}/${index}`;
         const { bucketName, objectName } = parseObjectPath(fullPath);
         await objectStorageClient.bucket(bucketName).file(objectName).save(resource.buffer, { resumable: false, metadata: { contentType: resource.mime } });
-        written.push(fullPath); resources[resource.name] = { path: fullPath, mime: resource.mime };
+        written.push(fullPath); resources[resource.name] = { path: fullPath, mime: resource.mime, sha256: sha256(resource.buffer) };
         urls[resource.name] = `${base}/files/${id}/content?resource=${encodeURIComponent(resource.name)}`;
       }
       const descriptor = { id, name: req.file.originalname, kind, format: validated.format, url: urls[validated.root],
@@ -212,6 +213,27 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
       const longEdge = Math.sqrt(file.descriptor.texturePixels * Math.max(ratio, 1 / ratio));
       if (Math.round(longEdge) !== RENDER_LIMITS.exportLongEdge) throw new HttpError(400, "Accurate scene exports must have a 2048-pixel long edge.");
     }
+    let contentIdentity;
+    try {
+      contentIdentity = await renderContentProvenance(revision, await renderStore.files(document.id), file, async resource => {
+        const { bucketName, objectName } = parseObjectPath(resource.path);
+        const stream = objectStorageClient.bucket(bucketName).file(objectName).createReadStream();
+        const hash = createHash("sha256");
+        let bytes = 0;
+        const timeout = setTimeout(() => stream.destroy(new Error("Render hashing timed out.")), 30000);
+        try {
+          for await (const chunk of stream) {
+            bytes += chunk.length;
+            if (bytes > RENDER_LIMITS.uploadBytes) throw new Error("Stored resource exceeds the render upload limit.");
+            hash.update(chunk);
+          }
+          return hash.digest("hex");
+        } finally { clearTimeout(timeout); stream.destroy(); }
+      });
+    } catch (error) {
+      console.error("[render-provenance]", error);
+      throw new HttpError(503, "Could not fingerprint every render input and output. Nothing was published; your accepted scene is unchanged. Retry when stored files are available.");
+    }
     const provenance = { documentId: document.id, revisionId, fileId, projectId: document.projectId, mode: revision.manifest.mode,
       accuracy: revision.manifest.mode === "scene"
         ? "Designer-supplied image with an accepted scene manifest for reference. Image-to-scene fidelity and dimensional accuracy are not server-verified."
@@ -221,7 +243,7 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
         imageToSceneFidelity: "not-server-verified",
         dimensionalCertification: false,
       },
-      manifest: revision.manifest, exportedAt: new Date().toISOString() };
+      manifest: revision.manifest, contentIdentity, exportedAt: new Date().toISOString() };
     const root = Object.keys(file.resources).find(key => file.descriptor.resources[key] === file.descriptor.url)!;
     const objectPath = `/objects/render-workspaces/${(req as any).orgId}/${document.id}/${file.id}/${encodeURIComponent(root)}`;
     const mime = file.resources[root].mime;

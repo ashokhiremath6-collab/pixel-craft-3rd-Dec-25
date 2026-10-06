@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Geometry-preserving final renders: decision report</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;color:#243043;background:#f4f6f8;margin:0}
+main{max-width:1020px;margin:32px auto;background:white;padding:36px;border:1px solid #dce2e9;border-radius:12px}
+h1,h2,h3{line-height:1.25;color:#142236}h1{font-size:32px}h2{margin-top:36px;font-size:23px}
+.status{background:#edf4fb;border-left:4px solid #345b86;padding:16px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #dce2e9;padding:12px;text-align:left;vertical-align:top}th{background:#edf2f7}
+code{font-size:13px;overflow-wrap:anywhere}a{color:#255f94}small{color:#556579}
+@media(max-width:680px){main{margin:0;padding:20px;border:0}h1{font-size:26px}.table{overflow-x:auto}table{min-width:720px}}
+@media print{body{background:white}main{border:0;margin:0;padding:0}a{color:inherit}h2{break-after:avoid}tr{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+<small>Technical decision report · 6 October 2026 · Evaluation, not a renderer integration</small>
+<h1>More realistic final images without changing room dimensions</h1>
+<div class="status"><strong>Recommendation:</strong> evaluate a pinned Blender Cycles worker as an optional final-render stage. Begin on designer-owned hardware before considering a paid farm. Keep the current browser preview and AI concepts separate. No offline renderer, paid service, external asset transfer, subscription, or native SKP converter has been enabled.</div>
+
+<h2>What exists, and what this evaluation establishes</h2>
+<p>The current Three.js renderer uses physical materials, ACES filmic tone mapping, directional and hemisphere lighting, and soft shadow maps. It is a real-time raster renderer, not an offline photographic-quality renderer. Its accepted scene controls source units/up axis, model transforms, product instances, artwork proportions, material overrides, measured dimensions and camera. Export uses a 2048-pixel long edge.</p>
+<p>Cycles is a physically based path tracer. Multiple light bounces, indirect illumination, reflections, contact shadows and transmission can improve interiors without changing vertices or replacing products. However, realism depends on complete geometry, faithful material data and lighting. A photograph cannot supply missing product geometry. Increasing pixel count alone does not establish realism.</p>
+<p><strong>No image-quality or timing benchmark was performed:</strong> an accepted real project and its licensed product models are not available for this evaluation. The separate real-project fidelity check remains necessary. This report compares technical feasibility and published costs; it does not claim improved final images have already been produced.</p>
+
+<h2>Options and costs before integration</h2>
+<div class="table"><table>
+<thead><tr><th>Option</th><th>Quality potential</th><th>Cost</th><th>Infrastructure and limitations</th></tr></thead>
+<tbody>
+<tr><td>Existing browser preview</td><td>Fast composition checks and physically based raster images. No offline-quality claim.</td><td>No new render-service fee; uses the user's graphics hardware and existing app/storage.</td><td>Keep unchanged. Interactive, immediate, but limited indirect lighting and shadow-map accuracy.</td></tr>
+<tr><td><strong>Blender Cycles on designer-owned hardware</strong><br>Recommended first candidate</td><td>Offline path tracing from verified geometry. CPU works; a supported GPU can accelerate it.</td><td>Blender has no software-license charge. Hardware, electricity, staff time, output storage and adapter development are real costs. Time and energy per image must be measured.</td><td>Requires pinned Blender version, a trusted scene adapter, CPU/RAM or supported GPU/driver/VRAM, and job limits. A local pilot need not send confidential models off-site. Automatic app integration requires a separately secured worker and job/result protocol, not a blocking Express request.</td></tr>
+<tr><td>Self-managed dedicated Cycles worker</td><td>Same renderer and adapter as local; higher throughput with suitable hardware.</td><td>Hardware purchase or rental, idle time, electricity, maintenance and storage. No verified host quote was obtained; no fixed monthly cost or latency is promised.</td><td>Own provisioning, monitoring, queue, retries, authentication, concurrency, resource limits and cleanup. Do not assume this app's current host has a supported GPU. CPU rendering can compete with web requests if run in the same process environment.</td></tr>
+<tr><td>Managed Blender farm: RenderStreet</td><td>Cycles rendering with farm hardware; still requires the same faithful scene preparation.</td><td>Published on-demand rates: <strong>US$3.00/server-hour CPU</strong> and <strong>US$4.49/server-hour GPU</strong>, billed by the minute. Blender CPU subscription advertised from <strong>US$59.97/month</strong>.</td><td>Vendor advertises NVIDIA L40s with 48 GB VRAM for on-demand GPU. Subscription jobs share a queue; it is not a GPU subscription. Requires third-party transfer, license/privacy/retention review, compatible Blender version and confirmed submission/automation support. This evaluation does not establish an API integration.</td></tr>
+<tr><td>Browser path tracing</td><td>Potentially better indirect lighting without a farm, but depends on browser/GPU and supported materials.</td><td>No necessary farm charge; substantial compatibility and engineering costs remain.</td><td>Long-running tabs, GPU memory limits, interruption and extension/material differences complicate consistent finals. Not recommended as the first production final-render path.</td></tr>
+</tbody></table></div>
+<p><strong>Illustrative farm arithmetic, not measured project estimates:</strong> one server for 10 billed minutes costs US$0.50 CPU or approximately US$0.75 GPU. One hour costs US$3.00 or US$4.49. Thirty separate ten-minute GPU renders would cost about US$22.45 in render time. Sum time across all servers, retries and candidate versions; parallel rendering is not free. Taxes, currency conversion and this application's development/storage costs are outside that calculation. Vendor pricing and terms must be reconfirmed before approval.</p>
+<p>GPU speed is scene-dependent and VRAM is a practical constraint. The application's existing 2-million-triangle / 64-million-texture-pixel limits are not a Cycles memory or timing guarantee. The vendor recommends sample renders for cost estimation. Any automatic retries need a spend cap; paid rendering must require explicit authorization.</p>
+
+<h2>Proposed scene-preserving contract</h2>
+<ol>
+<li><strong>Choose an accepted revision, not live editor state.</strong> Freeze its exact manifest, document/revision IDs and every referenced resource. Require units confirmation and valid measurements before submitting. The measurement checks are designer-confirmed coordinates, not independent certification of mesh dimensions.</li>
+<li><strong>Verify byte identity.</strong> Hash every model, OBJ/MTL resource, texture, original package, artwork image and view-reference image with SHA-256. Deduplicate repeated file IDs, but preserve each instance's transform, visibility and material override in the manifest. Fail if an input is missing or mismatched.</li>
+<li><strong>Translate coordinates, never remodel.</strong> The current scene is in metres, Y-up. A consistent basis rotation into Blender's Z-up coordinates must apply to geometry, product transforms, lighting, camera position/target/up and measurement points. Preserve object hierarchy, Euler rotation order, units conversion, scale, topology, UVs, normals and visibility. No automatic centering, fitting, decimation, cropping, product substitution or structural edits. Artwork width/height, instance scale and original image proportions must match the assembled scene.</li>
+<li><strong>Lock the camera.</strong> Keep perspective vertical field of view, aspect and look direction; for orthographic views keep the accepted height and width = height × aspect. Convert the camera basis, not the framing. No automatic framing, lens shift or perspective correction. Use the same integer pixel dimensions as the preview export; record rounding, clipping planes and camera matrix in the worker receipt.</li>
+<li><strong>Preserve materials and fail unsupported conversions.</strong> Prefer embedded GLB data; retain OBJ/MTL libraries and all textures. Reproduce the actual assembled preview materials and overrides, not merely raw imports. Color textures use sRGB while roughness/metalness/normal data remain linear. Preserve alpha, sidedness, emissive properties, texture transforms and repeat behavior. Map supported PBR inputs to Cycles nodes with versioned rules. Imported extensions such as transmission, volume, sheen, clearcoat and anisotropy need explicit compatibility tests. Do not silently replace unsupported shaders with generic materials.</li>
+<li><strong>Separate appearance settings from structure.</strong> A directional light can become a sun, but Three.js hemisphere illumination and intensities do not map exactly to Cycles world lighting. Likewise ACES and Blender view transforms are not automatically identical. The initial adapter must document its lighting/color mapping and retain all accepted source values. Any added HDR environment, area lights, depth of field or exposure changes require an explicit, versioned, designer-approved final-render recipe; never modify the accepted manifest. Lighting can improve realism without licensing geometry edits.</li>
+<li><strong>No AI redraw.</strong> An AI image model must not create, replace or “enhance” verified structure, products or artwork. A renderer's optional denoiser is separate from conceptual AI; record its type/version and keep the undenoised output for inspecting fine art and product details. Do not add generative image-to-image finishing.</li>
+</ol>
+<p>The worker should start from a canonical assembled-scene snapshot or a rigorously tested equivalent adapter. Importing the same GLB into two renderers alone does not prove equivalent appearance or camera. Renderer/version, adapter build, recipe hash, samples, bounce limits, seed, denoising, output dimensions, color transform and hardware must be pinned or recorded. Path tracing improves physical light transport; it does not guarantee pixel-identical output across hardware or photographic fidelity.</p>
+
+<h2>Safe infrastructure and reversible outputs</h2>
+<p>A future worker should run jobs outside the HTTP request lifecycle. Jobs need workspace/project access checks, a private input allowlist, narrowly scoped worker access, bounded resources, deadlines, cancellation, idempotent submission, cleanup and explicit failures. Treat imports as untrusted data: use only trusted worker scripts, disable embedded script auto-execution, and prevent models from fetching arbitrary network paths. Queue progress belongs in the app only after this path is approved.</p>
+<p>Use a separate immutable output record for each final image, keyed to its accepted revision and recipe. Do not replace a source model, accepted revision, current document head or existing published image. A new final does not become the accepted scene. Mark outputs as pending, complete, failed or cancelled; publication requires a separate designer action. Hide/archive a selected output without deleting source revisions; restoring a scene must remain available. A finish arriving after a workspace change stays attached to its original revision and must be visibly labelled as such.</p>
+<p>Upload the final PNG (and optional linear EXR / undenoised companion) only after successful rendering and validation. Apply output storage quotas separately, avoid database transactions during long uploads, and clean partial writes. The current app accepts PNG/JPEG/WebP and 2048-pixel scene publication; EXR and higher-resolution finals would require explicitly approved storage/viewer changes, not a hidden limit increase.</p>
+
+<h2>Provenance delivered now, and future render receipts</h2>
+<p>Current publication now retains the complete accepted manifest plus a stable manifest SHA-256, sorted per-resource SHA-256 hashes for every referenced input, and separate output-image hashes in saved render metadata. New uploads are hashed on the server before attachment. Legacy immutable uploads are hashed from stored bytes at publication with a per-resource size limit and timeout; unavailable bytes block publication rather than producing incomplete provenance. No new database table or schema migration is required.</p>
+<p>Hashes cover material libraries, packaged textures and original archives as well as root files. They identify bytes, not geometry validity. Existing saved renders are not retroactively certified or rewritten. Repeated publications remain separate saved outputs, and fingerprinting does not alter the accepted revision or camera.</p>
+<p><strong>Important limitation:</strong> current scene output images are still designer-supplied browser uploads. Their metadata explicitly says image-to-scene fidelity is not server-verified and dimensional certification is false. Even an unrelated uploaded image can carry an accepted manifest for reference; content hashes must not be presented as proof it was rendered from that scene. Renderer identity is not inferred from a client claim.</p>
+<p>Before an automatic final path can claim worker-rendered provenance, a trusted worker must bind an immutable job to those exact input hashes and the recipe, return a verifiable render receipt and output digest, and the server must verify both. Preserve the original accepted manifest in the output record alongside the receipt. Imported/manual finals must remain labelled unverified. Do not reuse today's image upload endpoint as an attested render-result endpoint.</p>
+
+<h2>Approval gates and acceptance criteria</h2>
+<ul>
+<li>Approve a local Cycles adapter pilot first. This is additional implementation, not performed by this evaluation. No farm signup, payment, asset transfer or native SKP conversion is authorized.</li>
+<li>Use designer-provided GLB or OBJ/MTL/texture exports; the real-project fidelity check supplies the room and product models. An unsupported material, missing texture or ambiguous unit fails explicitly.</li>
+<li>Compare assembled scene vertex/topology identity and world-space dimensions after basis conversion; compare camera projection and artwork ratios before judging beauty. Independently inspect known room dimensions against the model, not only the manifest endpoints.</li>
+<li>For an approved representative scene, compare current preview with 128/512/1024-sample Cycles candidates at the same 2048-pixel output size, same framing and documented lighting recipe. Assess indirect light, reflections, shadow noise, material fidelity and fine artwork with the designer. These sample settings are an experiment, not validated defaults.</li>
+<li>Record elapsed time, peak RAM/VRAM, failure rate, noise/detail loss and output size. Only then quote per-image cost and decide CPU/GPU, denoising and resolution. No cost, quality or timing benchmark is currently available.</li>
+<li>Test candidate rejection, cancellation, failed input verification, duplicate completions, old-revision completions, workspace isolation and restoration. None may change the accepted manifest or overwrite an earlier output.</li>
+<li>Only evaluate a managed farm if local results warrant it and the user approves provider terms, data handling, supported versions, submission method and a spending ceiling.</li>
+</ul>
+
+<h2>Sources and implementation pointers</h2>
+<p>Official sources retrieved for this evaluation; live “latest” documentation can change, so production must pin a supported release rather than follow that alias:</p>
+<ul>
+<li><a href="https://docs.blender.org/manual/en/latest/render/cycles/index.html">Blender Cycles: physically based path tracing</a></li>
+<li><a href="https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html">Blender headless command-line rendering and script execution controls</a></li>
+<li><a href="https://docs.blender.org/manual/en/latest/render/cycles/gpu_rendering.html">Blender GPU technologies, memory constraints and supported drivers</a></li>
+<li><a href="https://www.blender.org/about/license/">Blender licensing</a></li>
+<li><a href="https://render.st/plans-pricing">RenderStreet published rates, hardware, billing and estimate caveats</a></li>
+</ul>
+<p><code>shared/renderWorkspace.ts</code> — accepted scene contract and verification.<br>
+<code>client/src/lib/sceneRenderer.ts</code> — current deterministic assembly, lighting and fixed-camera capture (unchanged).<br>
+<code>server/renderWorkspaceRoutes.ts</code> — authorized uploads, publication and saved metadata.<br>
+<code>server/renderWorkspaceStore.ts</code> — immutable revisions/resources (JSON resource digest added without DDL).<br>
+<code>server/renderProvenance.ts</code> — content identity and canonical manifest hashing.</p>
+</main></body></html>

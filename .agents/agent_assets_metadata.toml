@@ -24,3 +24,17 @@ type = "pdf"
 title = "PixelCraft Designer — Introduction & User Guide (full colour)"
 description = "PDF version — opens right in the panel so you can see all the colours, and can be downloaded from there. The Word (.docx) version is also available if you want to edit it."
 logical_id = "bb3246e0-ea5a-4fd7-a3dd-48e6160961b5"
+
+[[outputs]]
+id = "67Kk4LgjahLa-VxS32XCJ"
+uri = "file://docs/plans/final-render-evaluation.html"
+type = "html"
+title = "Final-render options and cost comparison"
+description = "Blender Cycles versus managed rendering: costs, infrastructure, fixed-scene safeguards, provenance and approval gates. No offline renderer or paid service enabled."
+logical_id = "18b9f4da-6d65-43de-8745-3d9740ab605e"
+content_hash = "sha256:0826d3b5e6a9ab1b58cfdaa4d703108862a9cdd12b77ad60647a418e9ca0bec0"
+size = 17240
+mtime_ms = 1791280283789
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/18b9f4da-6d65-43de-8745-3d9740ab605e/fb314f87-b9a0-4fa5-91d3-53d89bacfee9"
+storage_version_token = "1791280314825743"
+content_type = "text/html"

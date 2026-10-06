@@ -44,7 +44,7 @@ export function revisionFromRow(row: any): RenderRevision {
   return { id: row.id, documentId: row.document_id, parentId: row.parent_id, status: row.status,
     label: row.label, manifest: row.manifest, createdAt: new Date(row.created_at).toISOString() };
 }
-export type StoredResource = { path: string; mime: string };
+export type StoredResource = { path: string; mime: string; sha256?: string };
 export type StoredRenderFile = { id: string; document_id: string; descriptor: RenderFile; resources: Record<string, StoredResource> };
 export class RenderConflictError extends Error { status = 409; constructor() { super("This workspace changed in another tab. Reload before saving; your candidate was not applied."); } }
 export const renderStore = {

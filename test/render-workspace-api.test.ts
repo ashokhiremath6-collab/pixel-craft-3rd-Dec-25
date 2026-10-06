@@ -28,7 +28,8 @@ import { registerRenderWorkspaceRoutes, validateManifestFiles } from "../server/
 const document: RenderDocument = { id: renderIds.document, projectId: mocks.project, name: "Measured room", mode: "scene", headId: null, lockVersion: 0, createdAt: new Date().toISOString() };
 function app() { const application = express(); application.use(express.json()); registerRenderWorkspaceRoutes(application, async () => {}); return application; }
 function file(id: string, overrides = {}) {
-  return { id, document_id: document.id, descriptor: { id, kind: "model", format: "glb", triangles: 6, texturePixels: 0, ...overrides }, resources: {} };
+  return { id, document_id: document.id, descriptor: { id, kind: "model", format: "glb", triangles: 6, texturePixels: 0, ...overrides },
+    resources: { root: { path: "/private/model", mime: "model/gltf-binary", sha256: "a".repeat(64) } } };
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -98,11 +99,11 @@ describe("render workspace boundaries", () => {
   });
   it("binds concept publication to the current accepted revision and its saved image", async () => {
     const revisionId = "55555555-5555-4555-8555-555555555555";
-    const revision = { id: revisionId, status: "accepted", label: "Accepted concept", manifest: { version: 1, mode: "concept", imageFileId: renderIds.image, styleId: "modern", styleName: "Modern" } };
+    const revision = { id: revisionId, documentId: document.id, status: "accepted", label: "Accepted concept", manifest: { version: 1, mode: "concept", imageFileId: renderIds.image, styleId: "modern", styleName: "Modern" } };
     mocks.get.mockResolvedValue({ ...document, mode: "concept", headId: revisionId });
     mocks.revisions.mockResolvedValue([revision]);
     const image = file(renderIds.image, { format: "image", kind: "image", url: "/saved-image", resources: { image: "/saved-image" }, byteSize: 100 });
-    image.resources = { image: { path: "/private/image", mime: "image/png" } };
+    image.resources = { image: { path: "/private/image", mime: "image/png", sha256: "b".repeat(64) } };
     mocks.file.mockResolvedValue(image); mocks.files.mockResolvedValue([image]);
     const endpoint = `/api/render-workspaces/${document.id}/exports`;
     const accepted = await supertest(app()).post(endpoint).set("x-test-user", "yes").send({ revisionId, fileId: renderIds.image });
@@ -118,11 +119,11 @@ describe("render workspace boundaries", () => {
     expect(substituted.status).toBe(409); expect(mocks.createMoodboard).not.toHaveBeenCalled();
   });
   it("never certifies an unrelated client-uploaded image as verified scene geometry", async () => {
-    const revision = { id: renderIds.source, status: "accepted", label: "Measured room", manifest: measuredScene() };
+    const revision = { id: renderIds.source, documentId: document.id, status: "accepted", label: "Measured room", manifest: measuredScene() };
     mocks.revisions.mockResolvedValue([revision]);
     const image = file(renderIds.image, { kind: "output", format: "image", triangles: 0, texturePixels: 2048 * 2048,
       imageAspect: 1, byteSize: 100, url: "/unrelated-upload", resources: { image: "/unrelated-upload" } });
-    image.resources = { image: { path: "/private/unrelated", mime: "image/png" } };
+    image.resources = { image: { path: "/private/unrelated", mime: "image/png", sha256: "b".repeat(64) } };
     mocks.file.mockResolvedValue(image);
     const result = await supertest(app()).post(`/api/render-workspaces/${document.id}/exports`).set("x-test-user", "yes")
       .send({ revisionId: revision.id, fileId: image.id });
@@ -131,5 +132,23 @@ describe("render workspace boundaries", () => {
     expect(result.body.provenance.verification.dimensionalCertification).toBe(false);
     expect(result.body.provenance.accuracy).toContain("not server-verified");
     expect(result.body.provenance.accuracy).not.toContain("Verified source-scene geometry");
+    expect(result.body.provenance.manifest).toEqual(revision.manifest);
+    expect(result.body.provenance.contentIdentity.inputs[0].resources.root).toBe("a".repeat(64));
+    expect(result.body.provenance.contentIdentity.output.resources.image).toBe("b".repeat(64));
+    expect(mocks.apply).not.toHaveBeenCalled();
+  });
+  it("refuses publication rather than silently omitting missing input hashes", async () => {
+    const revision = { id: renderIds.source, documentId: document.id, status: "accepted", label: "Measured room", manifest: measuredScene() };
+    mocks.revisions.mockResolvedValue([revision]);
+    mocks.files.mockResolvedValue([file(renderIds.source, {})]);
+    const source = await mocks.files();
+    source[0].resources = {};
+    mocks.files.mockResolvedValue(source);
+    mocks.file.mockResolvedValue(file(renderIds.image, { kind: "output", format: "image", texturePixels: 2048 * 2048, imageAspect: 1 }));
+    const result = await supertest(app()).post(`/api/render-workspaces/${document.id}/exports`).set("x-test-user", "yes")
+      .send({ revisionId: revision.id, fileId: renderIds.image });
+    expect(result.status).toBe(503);
+    expect(result.body.error).toContain("Nothing was published");
+    expect(mocks.createMoodboard).not.toHaveBeenCalled();
   });
 });

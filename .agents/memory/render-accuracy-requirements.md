@@ -10,3 +10,9 @@ The requested workflow must preserve source-model dimensions, reproduce supplied
 **Why:** The user reported that current generated renders lose dimensional integrity and some changes are irreversible. They specifically requested advice and a plan before implementation.
 
 **How to apply:** Distinguish deterministic rendering of verified model geometry from AI concept imagery. Do not promise exact dimensions or unseen asset reconstruction from screenshots/photos alone; clarify camera and unit requirements. Preserve original sources and accepted versions, and review the agreed project plan before building.
+
+Optional offline final rendering is evaluation-only until approved. No paid render farm, third-party asset transfer or native SKP conversion is authorized. Preserve the accepted manifest and fixed camera; use a separately approved appearance recipe and reversible output for any future path-traced final.
+
+**Why:** The follow-up explicitly requires cost/infrastructure comparison before integration and does not authorize paid services or native conversion. Input hashes establish byte identity, not evidence that an uploaded image was rendered from those inputs.
+
+**How to apply:** Keep real-time previews and conceptual AI separate. Require a trusted worker receipt before asserting image-to-scene fidelity; never use generative redrawing to finish verified structure.
