@@ -25,6 +25,6 @@ export const renderWorkspaceApi = {
     request<{ ok: true }>(`/${documentId}/revisions/${revisionId}/discard`, json({})),
   restore: (documentId: string, revisionId: string, expectedVersion: number) =>
     request<RenderDocument>(`/${documentId}/revisions/${revisionId}/restore`, json({ expectedVersion })),
-  export: (documentId: string, revisionId: string, fileId: string) =>
-    request<{ moodboardId: string; provenance: unknown }>(`/${documentId}/exports`, json({ revisionId, fileId })),
+  export: (documentId: string, revisionId: string, fileId: string, metadata?: { customName?: string; roomType?: string }) =>
+    request<{ moodboardId: string; provenance: unknown }>(`/${documentId}/exports`, json({ revisionId, fileId, ...metadata })),
 };

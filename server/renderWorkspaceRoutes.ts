@@ -84,6 +84,11 @@ export async function validateManifestFiles(document: RenderDocument, manifest: 
 
 export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: (orgId: string, bytes: number) => Promise<void>) {
   const base = "/api/render-workspaces";
+  // Retire raw-image publication. Registered ahead of the legacy route so an
+  // older client/tab cannot bypass the current accepted-revision check.
+  app.post("/api/ai-renders/save", requireAuth, (_req, res) => {
+    res.status(409).json({ error: "Raw render publishing is no longer supported. Reopen the render workspace, accept the candidate, then save the accepted revision." });
+  });
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RENDER_LIMITS.uploadBytes, files: 1, fields: 2, fieldSize: 1024 } });
   app.get(base, requireAuth, handler(async (req, res) => {
     const { projectId, mode } = z.object({ projectId: uuid, mode: z.enum(["scene", "concept"]) }).parse(req.query);
@@ -150,7 +155,7 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
     const resourceName = objectRoute ? req.params.resource : String(req.query.resource || "");
     const resource = file.resources[resourceName];
     if (!resource) throw new HttpError(404, "Resource not found.");
-    const published = objectRoute && file.descriptor.kind === "output" &&
+    const published = objectRoute && file.descriptor.format === "image" &&
       !!(await pool.query("SELECT id FROM moodboards WHERE file_path=$1", [req.path])).rowCount;
     const document = await documentForRequest(req, file.document_id, published);
     if (objectRoute && ((req as any).orgId !== req.params.orgId || document.id !== req.params.documentId)) throw new HttpError(404, "File not found.");
@@ -184,10 +189,21 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
   }));
   app.post(`${base}/:id/exports`, requireAuth, handler(async (req, res) => {
     const document = await documentForRequest(req, req.params.id);
-    const { revisionId, fileId } = z.object({ revisionId: uuid, fileId: uuid }).parse(req.body);
+    const { revisionId, fileId, customName, roomType } = z.object({
+      revisionId: uuid, fileId: uuid,
+      customName: z.string().trim().max(150).optional(),
+      roomType: z.string().trim().max(100).optional(),
+    }).parse(req.body);
     const revision = (await renderStore.revisions(document.id)).find(revision => revision.id === revisionId && revision.status === "accepted");
     const file = await renderStore.file(fileId);
-    if (!revision || !file || file.document_id !== document.id || file.descriptor.kind !== "output") throw new HttpError(400, "Export requires an accepted revision and this workspace's output image.");
+    if (!revision || !file || file.document_id !== document.id || file.descriptor.format !== "image") throw new HttpError(400, "Export requires an accepted revision and this workspace's image.");
+    if (revision.manifest.mode === "concept") {
+      if (document.headId !== revision.id || revision.manifest.imageFileId !== file.id) {
+        throw new HttpError(409, "Publish only the current accepted concept's saved image. Accept the candidate first.");
+      }
+    } else if (file.descriptor.kind !== "output") {
+      throw new HttpError(400, "Scene export requires an output image.");
+    }
     await validateManifestFiles(document, revision.manifest);
     if (revision.manifest.mode === "scene") {
       const errors = sceneVerificationErrors(revision.manifest);
@@ -197,14 +213,22 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
       if (Math.round(longEdge) !== RENDER_LIMITS.exportLongEdge) throw new HttpError(400, "Accurate scene exports must have a 2048-pixel long edge.");
     }
     const provenance = { documentId: document.id, revisionId, fileId, projectId: document.projectId, mode: revision.manifest.mode,
-      accuracy: revision.manifest.mode === "scene" ? "Verified source-scene geometry; exported by designer. Not construction certification." : "AI concept; geometry and appearance are not verified.",
+      accuracy: revision.manifest.mode === "scene"
+        ? "Designer-supplied image with an accepted scene manifest for reference. Image-to-scene fidelity and dimensional accuracy are not server-verified."
+        : "AI concept; geometry and appearance are not verified.",
+      verification: {
+        sceneMeasurements: revision.manifest.mode === "scene" ? "designer-confirmed" : "not-applicable",
+        imageToSceneFidelity: "not-server-verified",
+        dimensionalCertification: false,
+      },
       manifest: revision.manifest, exportedAt: new Date().toISOString() };
     const root = Object.keys(file.resources).find(key => file.descriptor.resources[key] === file.descriptor.url)!;
     const objectPath = `/objects/render-workspaces/${(req as any).orgId}/${document.id}/${file.id}/${encodeURIComponent(root)}`;
     const mime = file.resources[root].mime;
     const extension = mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png";
     const saved = await storage.createMoodboard({ orgId: (req as any).orgId, projectId: document.projectId, assetType: "render",
-      name: `${document.name} · ${revision.label}`, filePath: objectPath, fileName: `${document.name}.${extension}`, fileType: mime,
+      name: customName || `${document.name} · ${revision.label}`, filePath: objectPath, fileName: `${document.name}.${extension}`, fileType: mime,
+      roomType: roomType || null,
       fileSize: String(file.descriptor.byteSize), savedBy: (req.user as any).id, referenceMetadata: provenance });
     res.status(201).json({ moodboardId: saved.id, provenance });
   }));

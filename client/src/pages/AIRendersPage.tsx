@@ -1,3 +1,4 @@
+import { publishAcceptedConcept } from "@/lib/publishAcceptedConcept";
 import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -471,7 +472,7 @@ export default function AIRendersPage() {
       await renderWorkspaceApi.accept(conceptDocumentId, conceptCandidate.id, latest.lockVersion);
       if (generatedRender) setCurrentAcceptedRender(generatedRender);
       setConceptCandidate(null); setConceptAccepted(true);
-      void refetchActiveConcept();
+      await refetchActiveConcept();
       await refetchConceptDocuments();
       toast({ title: "Concept accepted", description: "The accepted result is saved in its project workspace." });
     } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not accept candidate."); }
@@ -1059,29 +1060,7 @@ export default function AIRendersPage() {
   });
 
   const saveRenderMutation = useMutation({
-    mutationFn: async (data: { 
-      imageData: string; 
-      mimeType: string; 
-      projectId: string; 
-      styleId: string;
-      description?: string;
-      originalFilename?: string;
-      customName?: string;
-      roomType?: string;
-      referenceItems?: Array<{
-        id: string;
-        name: string;
-        category: string;
-        subcategory: string;
-        vendorBrand?: string;
-        description?: string;
-        aiPromptHints?: string;
-        imagePath?: string;
-        placementInstruction?: string;
-      }>;
-    }) => {
-      return apiRequest('POST', '/api/ai-renders/save', data);
-    },
+    mutationFn: publishAcceptedConcept,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/moodboards'] });
       toast({ title: "Render Saved", description: "Render saved to project renders" });
@@ -1264,28 +1243,17 @@ export default function AIRendersPage() {
   };
 
   const handleSaveRender = () => {
-    if (!generatedRender) return;
-    
+    if (!conceptAccepted || conceptCandidate || conceptBusy || !conceptDocumentId ||
+        !activeConceptDetail?.headId || conceptWorkspaceProject !== selectedProject) {
+      toast({ title: "Accept the candidate first", description: "Only the current accepted concept can be saved to project renders.", variant: "destructive" });
+      return;
+    }
     saveRenderMutation.mutate({
-      imageData: generatedRender.imageData,
-      mimeType: generatedRender.mimeType,
+      documentId: conceptDocumentId,
+      revisionId: activeConceptDetail.headId,
       projectId: selectedProject,
-      styleId: generatedRender.styleId,
-      description: customPrompt || textDescription || "",
-      originalFilename: selectedFile?.name || textDescription || "",
       customName: customRenderName.trim() || undefined,
       roomType: selectedRoomType || undefined,
-      referenceItems: referenceItems.map(item => ({
-        id: item.id,
-        name: item.name,
-        category: item.category,
-        subcategory: item.subcategory,
-        vendorBrand: item.vendorBrand,
-        description: item.description,
-        aiPromptHints: item.aiPromptHints,
-        imagePath: item.imagePath,
-        placementInstruction: item.placementInstruction,
-      })),
     });
   };
 
@@ -2146,7 +2114,7 @@ export default function AIRendersPage() {
                 <div className="flex gap-2">
                   <Button 
                     onClick={handleSaveRender}
-                    disabled={saveRenderMutation.isPending || !selectedProject}
+                    disabled={saveRenderMutation.isPending || !selectedProject || !conceptAccepted || !!conceptCandidate || conceptBusy || !activeConceptDetail?.headId || conceptWorkspaceProject !== selectedProject}
                     className="flex-1"
                     data-testid="button-save-render"
                   >

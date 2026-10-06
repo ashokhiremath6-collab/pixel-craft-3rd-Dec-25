@@ -35,4 +35,3 @@
 - [Mobile PDF pagination](mobile-pdf-pagination.md) — do not rely on a fixed-height PDF iframe for multipage mobile viewing; render individual pages with explicit navigation.
 - [Render accuracy requirements](render-accuracy-requirements.md) — designers can supply model exports and assets; preserve dimensions, faithful asset appearance, and reversible versions.
 - [Startup maintenance performance](startup-maintenance-performance.md) — batch startup repair queries; preserve production schema and isolation safeguards despite cold-start pressure.
-- [Browser testing fallback](browser-testing-fallback.md) — if the documented testing helper kind is rejected, use a testing-only general helper without changing authentication.

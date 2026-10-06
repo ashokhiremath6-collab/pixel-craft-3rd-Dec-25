@@ -266,7 +266,7 @@ export function SceneWorkspace({ projects, onExit }: Props) {
     if (!detail || !manifest || !acceptedRevision || dirty || differsFromAccepted || candidateId || verification.length) return;
     const canvas = document.querySelector<HTMLCanvasElement>("[aria-label='Interactive 3D scene viewport']");
     if (!canvas) return setError("The scene canvas is not available.");
-    setBusy("Preparing verified 2048px export"); setError("");
+    setBusy("Preparing 2048px scene export"); setError("");
     try {
       const latest = await renderWorkspaceApi.detail(detail.id);
       const latestHead = latest.revisions.find(revision => revision.id === latest.headId);
@@ -278,7 +278,7 @@ export function SceneWorkspace({ projects, onExit }: Props) {
         throw new Error("Wait for the accepted scene and textures to finish loading before export.");
       }
       const blob = await (canvas as SceneRenderCanvas).captureRender!(acceptedRevision.manifest.camera);
-      const file = new File([blob], `${detail.name.replace(/[^\w-]+/g, "-")}-verified.png`, { type: "image/png" });
+      const file = new File([blob], `${detail.name.replace(/[^\w-]+/g, "-")}-scene.png`, { type: "image/png" });
       const uploaded = await renderWorkspaceApi.upload(detail.id, file, "output");
       const result = await renderWorkspaceApi.export(detail.id, acceptedRevision.id, uploaded.id);
       const url = URL.createObjectURL(blob), link = document.createElement("a");
