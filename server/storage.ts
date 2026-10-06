@@ -1,3 +1,4 @@
+import { renderWorkspaceSchemaReady } from "./renderWorkspaceStore";
 import { TRIAL_DURATION_DAYS } from "./config";
 import { 
   type User,
@@ -4454,6 +4455,7 @@ export class DBStorage implements IStorage {
           SELECT COALESCE(mb.file_size, 0)
           FROM moodboards mb
           WHERE mb.project_id IN (${orgProjectIds})
+          ${renderWorkspaceSchemaReady ? sql`AND mb.file_path NOT LIKE '/objects/render-workspaces/%'` : sql``}
           UNION ALL
           -- Project schedule files linked to org's projects
           SELECT COALESCE(ps.file_size, 0)
@@ -4491,6 +4493,13 @@ export class DBStorage implements IStorage {
           FROM works_order_templates wt
           INNER JOIN users u2 ON wt.created_by = u2.id
           WHERE u2.org_id = ${orgId}
+          ${renderWorkspaceSchemaReady ? sql`
+          UNION ALL
+          SELECT COALESCE((rf.descriptor->>'storageBytes')::numeric, (rf.descriptor->>'byteSize')::numeric, 0)
+          FROM render_workspace_files rf
+          INNER JOIN render_documents rd ON rd.id = rf.document_id
+          WHERE rd.org_id = ${orgId}
+          ` : sql``}
         ) sub
       `),
     ]);

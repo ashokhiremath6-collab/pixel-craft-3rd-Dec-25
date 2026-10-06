@@ -3,6 +3,37 @@ import { pgTable, text, varchar, timestamp, decimal, numeric, date, boolean, jso
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// Render geometry and uploaded sources are immutable. Only the accepted-head
+// pointer changes; JSON snapshots remain parent-linked for reversible edits.
+export const renderDocuments = pgTable("render_documents", {
+  id: varchar("id").primaryKey(),
+  orgId: varchar("org_id").notNull(),
+  projectId: varchar("project_id").references(() => projects.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  mode: text("mode").notNull(),
+  headId: varchar("head_id"),
+  lockVersion: integer("lock_version").notNull().default(0),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [index("render_documents_project_idx").on(table.orgId, table.projectId)]);
+export const renderWorkspaceFiles = pgTable("render_workspace_files", {
+  id: varchar("id").primaryKey(),
+  documentId: varchar("document_id").notNull().references(() => renderDocuments.id),
+  descriptor: jsonb("descriptor").notNull(),
+  resources: jsonb("resources").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [index("render_workspace_files_document_idx").on(table.documentId)]);
+export const renderRevisions = pgTable("render_revisions", {
+  id: varchar("id").primaryKey(),
+  documentId: varchar("document_id").notNull().references(() => renderDocuments.id),
+  parentId: varchar("parent_id"),
+  baseVersion: integer("base_version").notNull(),
+  status: text("status").notNull(),
+  label: text("label").notNull(),
+  manifest: jsonb("manifest").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [index("render_revisions_document_idx").on(table.documentId)]);
+
 // Vendor Categories table - hierarchical structure
 export const vendorCategories = pgTable("vendor_categories", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

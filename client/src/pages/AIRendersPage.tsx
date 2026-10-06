@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -22,6 +22,8 @@ import { AssetPicker, type SelectedAsset } from "@/components/AssetPicker";
 import { RecentBadge } from "@/components/RecentBadge";
 import { AccessDenied } from "@/components/AccessDenied";
 import { ElevationArtworkRender } from "@/components/ElevationArtworkRender";
+import { renderWorkspaceApi } from "@/lib/renderWorkspaceApi";
+import type { RenderDocumentDetail, RenderRevision } from "@shared/renderWorkspace";
 import type { Project, Moodboard } from "@shared/schema";
 import { 
   Upload, 
@@ -54,8 +56,12 @@ import {
   Eraser,
   RotateCcw,
   ScanEye,
-  ChevronDown
+  ChevronDown,
+  Layers3,
+  History
 } from "lucide-react";
+
+const SceneWorkspace = lazy(() => import("@/components/render-workspace/SceneWorkspace").then(module => ({ default: module.SceneWorkspace })));
 
 interface ReferenceItem {
   id: string;
@@ -119,11 +125,19 @@ export default function AIRendersPage() {
   const [selectedRoomType, setSelectedRoomType] = useState<string>("");
   const [customRenderName, setCustomRenderName] = useState<string>("");
   const [generatedRender, setGeneratedRender] = useState<GeneratedRender | null>(null);
+  const [currentAcceptedRender, setCurrentAcceptedRender] = useState<GeneratedRender | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [showFullSize, setShowFullSize] = useState(false);
   const [showSavedRendersDialog, setShowSavedRendersDialog] = useState(false);
   const [renderPickerMode, setRenderPickerMode] = useState<'source' | 'refPhoto'>('source');
   const [selectedSavedRenderUrl, setSelectedSavedRenderUrl] = useState<string | null>(null);
+  const [sceneWorkspaceOpen, setSceneWorkspaceOpen] = useState(false);
+  const [conceptDocumentId, setConceptDocumentId] = useState<string | null>(null);
+  const [conceptWorkspaceProject, setConceptWorkspaceProject] = useState<string | null>(null);
+  const [conceptCandidate, setConceptCandidate] = useState<RenderRevision | null>(null);
+  const [conceptAccepted, setConceptAccepted] = useState(false);
+  const [conceptBusy, setConceptBusy] = useState(false);
+  const [conceptError, setConceptError] = useState("");
   
   const [showCatalogueBrowser, setShowCatalogueBrowser] = useState(false);
   const [referenceItems, setReferenceItems] = useState<ReferenceItem[]>([]);
@@ -314,16 +328,22 @@ export default function AIRendersPage() {
 
       return response.json();
     },
-    onSuccess: (data: any) => {
-      setGeneratedRender({
+    onSuccess: async (data: any) => {
+      const nextRender = {
         imageData: data.imageData,
         mimeType: data.mimeType,
         styleId: "photorealistic",
         styleName: "Photorealistic"
-      });
+      };
+      let source: File | null = null;
+      if (generatedRender) {
+        const blob = await (await fetch(`data:${generatedRender.mimeType};base64,${generatedRender.imageData}`)).blob();
+        source = new File([blob], `photoreal-source.${generatedRender.mimeType.includes("png") ? "png" : "jpg"}`, { type: generatedRender.mimeType });
+      } else source = selectedFile;
+      await stageRenderCandidate(nextRender, source, customPrompt);
       toast({
-        title: "Photoreal Conversion Complete",
-        description: "Your render has been converted to a photorealistic image."
+        title: "Photoreal candidate staged",
+        description: "Review this saved candidate, then accept it to replace the current render."
       });
     },
     onError: (error: Error) => {
@@ -351,7 +371,7 @@ export default function AIRendersPage() {
   const { data: savedRenders = [] } = useQuery<Moodboard[]>({
     queryKey: ['/api/moodboards', { assetType: 'render' }],
     queryFn: async () => {
-      const response = await fetch('/api/moodboards?assetType=render', { credentials: 'include' });
+      const response = await fetch('/api/moodboards/by-type/render', { credentials: 'include' });
       if (!response.ok) throw new Error('Failed to fetch saved renders');
       return response.json();
     },
@@ -382,6 +402,17 @@ export default function AIRendersPage() {
     enabled: showCatalogueBrowser,
   });
 
+  const { data: conceptDocuments = [], refetch: refetchConceptDocuments } = useQuery({
+    queryKey: ["render-workspaces", selectedProject, "concept"],
+    queryFn: () => renderWorkspaceApi.list(selectedProject, "concept"),
+    enabled: !!selectedProject,
+  });
+  const { data: activeConceptDetail, refetch: refetchActiveConcept } = useQuery({
+    queryKey: ["render-workspace-detail", conceptDocumentId],
+    queryFn: () => renderWorkspaceApi.detail(conceptDocumentId!),
+    enabled: !!conceptDocumentId,
+  });
+
   const isDesignerOrAdmin = user?.role === 'admin' || user?.role === 'designer';
 
   const getPreviewUrl = (render: Moodboard) => {
@@ -391,33 +422,124 @@ export default function AIRendersPage() {
     return `/uploads/${render.filePath}`;
   };
 
-  if (userLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
+  const stageRenderCandidate = async (render: GeneratedRender, originalSource?: File | null, prompt?: string) => {
+    if (!selectedProject) {
+      setConceptError("Choose an available project before generating a saved concept.");
+      toast({ title: "Project required", description: "Select a project before generating a render.", variant: "destructive" });
+      return;
+    }
+    setConceptBusy(true); setConceptError(""); setConceptCandidate(null); setConceptAccepted(false);
+    setGeneratedRender(currentAcceptedRender);
+    try {
+      let docId = conceptWorkspaceProject === selectedProject ? conceptDocumentId : null;
+      let latest: RenderDocumentDetail;
+      if (docId) {
+        latest = await renderWorkspaceApi.detail(docId);
+        for (const pending of latest.revisions.filter(item => item.status === "candidate")) await renderWorkspaceApi.discard(docId, pending.id);
+        latest = await renderWorkspaceApi.detail(docId);
+      } else {
+        const doc = await renderWorkspaceApi.create(selectedProject, `${render.styleName} concepts`, "concept");
+        docId = doc.id;
+        latest = await renderWorkspaceApi.detail(doc.id);
+      }
+      let sourceFileId: string | undefined;
+      if (originalSource) sourceFileId = (await renderWorkspaceApi.upload(docId, originalSource, "image")).id;
+      const outputBlob = await (await fetch(`data:${render.mimeType};base64,${render.imageData}`)).blob();
+      const outputFile = new File([outputBlob], `concept-${render.styleId}.${render.mimeType.includes("png") ? "png" : "jpg"}`, { type: render.mimeType || "image/jpeg" });
+      const uploaded = await renderWorkspaceApi.upload(docId, outputFile, "image");
+      latest = await renderWorkspaceApi.detail(docId);
+      const revision = await renderWorkspaceApi.candidate(docId, {
+        version: 1, mode: "concept", imageFileId: uploaded.id, sourceFileId,
+        styleId: render.styleId, styleName: render.styleName, prompt: prompt?.slice(0, 10000),
+      }, "Generated concept", latest.lockVersion, latest.headId);
+      setConceptDocumentId(docId); setConceptWorkspaceProject(selectedProject); setConceptCandidate(revision); setGeneratedRender(render);
+      void refetchConceptDocuments();
+      void refetchActiveConcept();
+      toast({ title: "Candidate staged", description: "Review this candidate, then explicitly accept it to make it current." });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Could not save the generated candidate.";
+      setConceptError(message);
+      toast({ title: "Candidate save failed", description: message, variant: "destructive" });
+    } finally { setConceptBusy(false); }
+  };
 
-  if (userError) {
-    return (
-      <div className="flex flex-col items-center justify-center h-64 text-center">
-        <ShieldAlert className="h-16 w-16 text-destructive mb-4" />
-        <h2 className="text-xl font-semibold mb-2">Unable to Verify Access</h2>
-        <p className="text-muted-foreground mb-4">
-          There was a problem checking your permissions. Please try again.
-        </p>
-        <Button onClick={() => refetchUser()} data-testid="button-retry-auth">
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Retry
-        </Button>
-      </div>
-    );
-  }
+  const acceptConceptCandidate = async () => {
+    if (!conceptDocumentId || !conceptCandidate) return;
+    setConceptBusy(true); setConceptError("");
+    try {
+      const latest = await renderWorkspaceApi.detail(conceptDocumentId);
+      await renderWorkspaceApi.accept(conceptDocumentId, conceptCandidate.id, latest.lockVersion);
+      if (generatedRender) setCurrentAcceptedRender(generatedRender);
+      setConceptCandidate(null); setConceptAccepted(true);
+      void refetchActiveConcept();
+      await refetchConceptDocuments();
+      toast({ title: "Concept accepted", description: "The accepted result is saved in its project workspace." });
+    } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not accept candidate."); }
+    finally { setConceptBusy(false); }
+  };
 
-  if (!isDesignerOrAdmin) {
-    return <AccessDenied message="This page is only available to designers and admins." />;
-  }
+  const discardConceptCandidate = async () => {
+    if (!conceptDocumentId || !conceptCandidate) return;
+    setConceptBusy(true); setConceptError("");
+    try {
+      await renderWorkspaceApi.discard(conceptDocumentId, conceptCandidate.id);
+      setConceptCandidate(null); setGeneratedRender(currentAcceptedRender); setConceptDocumentId(null);
+      await refetchConceptDocuments();
+    } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not discard candidate."); }
+    finally { setConceptBusy(false); }
+  };
+
+  const reopenConceptDocument = async (id: string) => {
+    setConceptBusy(true); setConceptError("");
+    try {
+      const loaded: RenderDocumentDetail = await renderWorkspaceApi.detail(id);
+      const revision = loaded.revisions.find(item => item.id === loaded.headId) || [...loaded.revisions].reverse().find(item => item.status === "candidate");
+      if (!revision) throw new Error("This workspace has no accepted concept.");
+      const conceptManifest = revision.manifest;
+      if (conceptManifest.mode !== "concept") throw new Error("This workspace has no accepted concept.");
+      const image = loaded.files.find(item => item.id === conceptManifest.imageFileId);
+      if (!image) throw new Error("The saved concept image is missing.");
+      const response = await fetch(image.url, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load accepted concept image.");
+      const blob = await response.blob();
+      const imageData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(new Error("Could not read the saved image.")); reader.readAsDataURL(blob);
+      });
+      setGeneratedRender({ imageData, mimeType: blob.type || "image/jpeg", styleId: conceptManifest.styleId, styleName: conceptManifest.styleName });
+      setCurrentAcceptedRender({ imageData, mimeType: blob.type || "image/jpeg", styleId: conceptManifest.styleId, styleName: conceptManifest.styleName });
+      setConceptDocumentId(id); setConceptWorkspaceProject(selectedProject); setConceptCandidate(revision.status === "candidate" ? revision : null); setConceptAccepted(revision.status === "accepted");
+    } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not restore concept."); }
+    finally { setConceptBusy(false); }
+  };
+  const previewConceptRevision = async (revision: RenderRevision) => {
+    if (!activeConceptDetail) return;
+    const conceptManifest = revision.manifest;
+    if (conceptManifest.mode !== "concept") return;
+    try {
+      const image = activeConceptDetail.files.find(file => file.id === conceptManifest.imageFileId);
+      if (!image) throw new Error("Saved concept image is missing.");
+      const response = await fetch(image.url, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load saved concept preview.");
+      const blob = await response.blob();
+      const imageData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.onerror = () => reject(new Error("Could not read the saved image.")); reader.readAsDataURL(blob);
+      });
+      setGeneratedRender({ imageData, mimeType: blob.type || "image/jpeg", styleId: conceptManifest.styleId, styleName: conceptManifest.styleName });
+      setConceptCandidate(revision.status === "candidate" ? revision : null);
+      setConceptAccepted(revision.status === "accepted");
+      setConceptError("");
+    } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not preview revision."); }
+  };
+  const restoreConceptRevision = async (revision: RenderRevision) => {
+    if (!conceptDocumentId || !activeConceptDetail) return;
+    setConceptBusy(true); setConceptError("");
+    try {
+      await renderWorkspaceApi.restore(conceptDocumentId, revision.id, activeConceptDetail.lockVersion);
+      await reopenConceptDocument(conceptDocumentId);
+      await refetchActiveConcept();
+    } catch (cause) { setConceptError(cause instanceof Error ? cause.message : "Could not restore accepted concept."); }
+    finally { setConceptBusy(false); }
+  };
 
   const compressImageOnClient = async (file: File, maxWidth = 1024, maxHeight = 1024, quality = 0.8): Promise<Blob> => {
     return new Promise((resolve, reject) => {
@@ -827,14 +949,15 @@ export default function AIRendersPage() {
       
       return response.json();
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       const style = styles.find(s => s.id === selectedStyle);
-      setGeneratedRender({
+      const nextRender = {
         imageData: data.imageData,
         mimeType: data.mimeType,
         styleId: selectedStyle,
         styleName: style?.name || selectedStyle
-      });
+      };
+      await stageRenderCandidate(nextRender, selectedFile, customPrompt);
       toast({ title: "Render Generated", description: "Your AI render is ready!" });
     },
     onError: (error: any) => {
@@ -889,14 +1012,15 @@ export default function AIRendersPage() {
     mutationFn: async (data: { description: string; styleId: string }) => {
       return apiRequest('POST', '/api/ai-renders/generate-from-description', data);
     },
-    onSuccess: (data: any) => {
+    onSuccess: async (data: any) => {
       const style = styles.find(s => s.id === selectedStyle);
-      setGeneratedRender({
+      const nextRender = {
         imageData: data.imageData,
         mimeType: data.mimeType,
         styleId: selectedStyle,
         styleName: style?.name || selectedStyle
-      });
+      };
+      await stageRenderCandidate(nextRender, null, textDescription);
       toast({ title: "Render Generated", description: "Your concept render is ready!" });
     },
     onError: (error: any) => {
@@ -1094,10 +1218,10 @@ export default function AIRendersPage() {
   };
 
   const handleGenerateFromImage = () => {
-    if (!selectedFile || !selectedStyle) {
+    if (!selectedProject || !selectedFile || !selectedStyle) {
       toast({ 
-        title: "Missing Information", 
-        description: "Please select an image and a style",
+        title: !selectedProject ? "Project required" : "Missing Information", 
+        description: !selectedProject ? "Select an available project before generation." : "Please select an image and a style",
         variant: "destructive" 
       });
       return;
@@ -1113,10 +1237,10 @@ export default function AIRendersPage() {
   };
 
   const handleGenerateFromDescription = () => {
-    if (!textDescription || !selectedStyle) {
+    if (!selectedProject || !textDescription || !selectedStyle) {
       toast({ 
-        title: "Missing Information", 
-        description: "Please enter a description and select a style",
+        title: !selectedProject ? "Project required" : "Missing Information", 
+        description: !selectedProject ? "Select an available project before generation." : "Please enter a description and select a style",
         variant: "destructive" 
       });
       return;
@@ -1245,6 +1369,21 @@ export default function AIRendersPage() {
     return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
   };
 
+  if (userLoading) {
+    return <div className="flex items-center justify-center h-64"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
+  }
+  if (userError) {
+    return <div className="flex flex-col items-center justify-center h-64 text-center">
+      <ShieldAlert className="h-16 w-16 text-destructive mb-4" /><h2 className="text-xl font-semibold mb-2">Unable to Verify Access</h2>
+      <p className="text-muted-foreground mb-4">There was a problem checking your permissions. Please try again.</p>
+      <Button onClick={() => refetchUser()} data-testid="button-retry-auth"><RefreshCw className="h-4 w-4 mr-2" />Retry</Button>
+    </div>;
+  }
+  if (!isDesignerOrAdmin) return <AccessDenied message="This page is only available to designers and admins." />;
+  if (sceneWorkspaceOpen) return <Suspense fallback={<div className="min-h-[70dvh] animate-pulse bg-[#f0eee8]" />}>
+    <SceneWorkspace projects={projects} onExit={() => setSceneWorkspaceOpen(false)} />
+  </Suspense>;
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -1255,6 +1394,9 @@ export default function AIRendersPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setSceneWorkspaceOpen(true)} data-testid="button-scene-workspace">
+            <Layers3 className="h-4 w-4 mr-2" />Measured scene
+          </Button>
           <a
             href="https://neo.foyr.com"
             target="_blank"
@@ -1288,6 +1430,33 @@ export default function AIRendersPage() {
             )}
           </CardHeader>
           {!leftPanelCollapsed && <CardContent className="space-y-4">
+            <div>
+              <Label htmlFor="generation-project">Project workspace</Label>
+              <Select value={selectedProject} onValueChange={value => {
+                if (value !== selectedProject) {
+                  setConceptDocumentId(null); setConceptWorkspaceProject(value); setConceptCandidate(null);
+                  setConceptAccepted(false); setCurrentAcceptedRender(null); setGeneratedRender(null);
+                }
+                setSelectedProject(value);
+              }}>
+                <SelectTrigger id="generation-project" className="mt-2"><SelectValue placeholder="Choose a project before generating" /></SelectTrigger>
+                <SelectContent>{sortProjectsForDropdown(projects).map(project => <SelectItem key={project.id} value={String(project.id)}>{project.projectName}</SelectItem>)}</SelectContent>
+              </Select>
+              {!selectedProject && <p className="mt-1 text-xs text-amber-700">A project is required to save generated candidates in the workspace.</p>}
+            </div>
+            {selectedProject && conceptDocuments.length > 0 && <div className="rounded-md border p-3">
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold"><History className="h-3.5 w-3.5" />Saved concept workspaces</div>
+              <div className="flex flex-wrap gap-2">{conceptDocuments.slice(0, 5).map(document => <Button key={document.id} size="sm" variant="outline" onClick={() => void reopenConceptDocument(document.id)} disabled={conceptBusy}>{document.name}</Button>)}</div>
+              {activeConceptDetail && <div className="mt-3 border-t pt-3">
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Revision compare · selecting previews; restore creates a branch</p>
+                <div className="space-y-2">{[...activeConceptDetail.revisions].reverse().map(revision => <div key={revision.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-2">
+                  <span className="min-w-0 flex-1 truncate text-xs">{revision.label} · {revision.status} · {new Date(revision.createdAt).toLocaleDateString()}</span>
+                  <Button size="sm" variant="ghost" onClick={() => void previewConceptRevision(revision)}>Preview</Button>
+                  {revision.status === "accepted" && revision.id !== activeConceptDetail.headId && <Button size="sm" variant="outline" onClick={() => void restoreConceptRevision(revision)} disabled={conceptBusy}>Restore</Button>}
+                </div>)}</div>
+              </div>}
+            </div>}
+            {conceptError && <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{conceptError}</p>}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="image" data-testid="tab-image-upload">
@@ -1599,7 +1768,7 @@ export default function AIRendersPage() {
                   projectId={selectedProject}
                   draftScope={user?.id || "authenticated-user"}
                   onProjectChange={setSelectedProject}
-                  onPreview={setGeneratedRender}
+                  onPreview={render => { void stageRenderCandidate(render, null, "Elevation artwork composition"); }}
                 />
               </TabsContent>
             </Tabs>
@@ -1848,6 +2017,22 @@ export default function AIRendersPage() {
                     <Maximize2 className="h-4 w-4" />
                   </Button>
                 </div>
+                <div className={`rounded-lg border p-3 ${conceptCandidate ? "border-amber-300 bg-amber-50" : conceptAccepted ? "border-emerald-300 bg-emerald-50" : "border-border bg-muted/30"}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold">{conceptCandidate ? "Unaccepted candidate" : conceptAccepted ? "Accepted project result" : "Candidate not staged"}</p>
+                      <p className="text-xs text-muted-foreground">{conceptCandidate ? "This preview is saved, but it will not become current until accepted." : conceptAccepted ? "The selected image is restored from the saved concept workspace." : "Generated previews are staged as candidates before acceptance."}</p>
+                    </div>
+                    {conceptCandidate && <div className="flex gap-2">
+                      <Button data-testid="button-discard-concept-candidate" size="sm" variant="outline" disabled={conceptBusy} onClick={() => void discardConceptCandidate()}><X className="mr-1 h-4 w-4" />Discard</Button>
+                      <Button data-testid="button-accept-concept-candidate" size="sm" disabled={conceptBusy} onClick={() => void acceptConceptCandidate()}><Check className="mr-1 h-4 w-4" />Accept candidate</Button>
+                    </div>}
+                  </div>
+                  {conceptCandidate && currentAcceptedRender && <div className="mt-3 grid grid-cols-[1fr_120px] items-center gap-3 border-t border-amber-200 pt-3">
+                    <div><p className="text-xs font-semibold">Current accepted result</p><p className="text-[11px] text-muted-foreground">Candidate preview remains separate until you accept it.</p></div>
+                    <img src={`data:${currentAcceptedRender.mimeType};base64,${currentAcceptedRender.imageData}`} alt="Current accepted concept for comparison" className="h-16 w-full rounded border object-cover" />
+                  </div>}
+                </div>
                 <p className="text-xs text-muted-foreground text-center">
                   {gridInteractive 
                     ? "Click on a grid cell to select it for targeted AI modifications"
@@ -1872,8 +2057,14 @@ export default function AIRendersPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => photorealMutation.mutate()}
-                    disabled={photorealMutation.isPending}
+                    onClick={() => {
+                      if (!selectedProject) {
+                        toast({ title: "Project required", description: "Select an available project before photoreal editing.", variant: "destructive" });
+                        return;
+                      }
+                      photorealMutation.mutate();
+                    }}
+                    disabled={photorealMutation.isPending || !selectedProject}
                     className="shrink-0"
                     data-testid="button-make-photorealistic"
                   >
@@ -2155,7 +2346,7 @@ export default function AIRendersPage() {
                           <p className="text-sm font-medium truncate flex-1">
                             {render.name || render.roomType || "Untitled"}
                           </p>
-                          <RecentBadge date={render.createdAt} />
+                          <RecentBadge date={render.uploadedAt} />
                         </div>
                         <p className="text-xs text-muted-foreground truncate">
                           {projectName}

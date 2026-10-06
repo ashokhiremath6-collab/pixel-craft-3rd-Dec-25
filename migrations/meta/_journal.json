@@ -456,6 +456,13 @@
       "when": 1753800000000,
       "tag": "0064_pending_project_invite_assignments",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1791230400000,
+      "tag": "0065_render_workspaces",
+      "breakpoints": true
     }
   ]
 }

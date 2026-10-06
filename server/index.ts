@@ -2,6 +2,8 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { runMigrations } from "./migrate";
+import { ensureRenderWorkspaceSchema } from "./renderWorkspaceStore";
+import { cleanupDeletedProjectRenders } from "./renderWorkspaceCleanup";
 import { WebhookHandlers } from "./webhookHandlers";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
@@ -950,7 +952,17 @@ app.use((req, res, next) => {
     console.warn("[startup] Adarsh Aluminium quote update skipped:", err);
   }
 
+  // Historical production journals can skip later migrations. One idempotent
+  // batch ensures this isolated feature's tables, without per-row repair work.
+  try {
+    await ensureRenderWorkspaceSchema();
+  } catch (error) {
+    console.error("Render workspace schema unavailable:", error);
+  }
   const server = await registerRoutes(app);
+  // Run after startup and in bounded batches, not on the cold-start path.
+  setTimeout(() => { void cleanupDeletedProjectRenders(); }, 60_000).unref();
+  setInterval(() => { void cleanupDeletedProjectRenders(); }, 5 * 60_000).unref();
 
   // Keep the Neon serverless database connection warm to avoid cold-start delays.
   // Neon goes to sleep after ~5 minutes of inactivity; this ping every 4 minutes

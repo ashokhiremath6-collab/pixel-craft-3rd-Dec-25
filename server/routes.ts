@@ -1,3 +1,4 @@
+import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
 import type { Express, Response } from "express";
 import express from "express";
@@ -261,6 +262,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
+  registerRenderWorkspaceRoutes(app, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
+
   // Object Storage endpoints for permanent file storage
   // Endpoint to get presigned upload URL
   app.post("/api/objects/upload", requireAuth, async (req, res) => {
@@ -286,6 +289,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Endpoint to serve private objects from object storage
   app.get("/objects/:objectPath(*)", requireAuth, async (req, res) => {
+    if (req.params.objectPath.startsWith("render-workspaces/")) {
+      return res.status(403).json({ error: "Use the project-authorized render file endpoint." });
+    }
     console.log("📥 OBJECT DOWNLOAD REQUEST:", req.path);
     const userId = (req.user as any).id;
     console.log("👤 User ID:", userId);
