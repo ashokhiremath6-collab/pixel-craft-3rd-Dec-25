@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { queryClient, apiRequest } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -10,40 +10,6 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { Logo } from "@/components/Logo";
 import ThemeToggle from "@/components/ThemeToggle";
 import NotFound from "@/pages/not-found";
-import DashboardPage from "@/pages/DashboardPage";
-import AccessoriesChecklistPage from "@/pages/AccessoriesChecklistPage";
-import SuperAdminPage from "@/pages/SuperAdminPage";
-import VendorsPage from "@/pages/VendorsPage";
-import ProjectsPage from "@/pages/ProjectsPage";
-import FloorPlansPage from "@/pages/FloorPlansPage";
-import GanttChartPage from "@/pages/GanttChartPage";
-import QuotesPage from "@/pages/QuotesPage";
-import UnitRatesPage from "@/pages/UnitRatesPage";
-import TemplatesPage from "@/pages/TemplatesPage";
-import TemplateViewPage from "@/pages/TemplateViewPage";
-import ImportPage from "@/pages/ImportPage";
-import SettingsPage from "@/pages/SettingsPage";
-import AccountPage from "@/pages/AccountPage";
-import ClientAccessPage from "@/pages/ClientAccessPage";
-import MoodboardsPage from "@/pages/MoodboardsPage";
-import WorkingDrawingsPage from "@/pages/WorkingDrawingsPage";
-import ConceptDrawingsPage from "@/pages/ConceptDrawingsPage";
-import RendersPage from "@/pages/RendersPage";
-import AccountsPage from "@/pages/AccountsPage";
-import CataloguePage from "@/pages/CataloguePage";
-import SpecificationsPage from "@/pages/SpecificationsPage";
-import SOPsPage from "@/pages/SOPsPage";
-import ProjectChatPage from "@/pages/ProjectChatPage";
-import MeetingMinutesPage from "@/pages/MeetingMinutesPage";
-import ProgressReportsPage from "@/pages/ProgressReportsPage";
-import WorksOrdersPage from "@/pages/WorksOrdersPage";
-import ClientPortalApp from "@/pages/ClientPortalApp";
-import VendorPortalApp from "@/pages/VendorPortalApp";
-import AIRendersPage from "@/pages/AIRendersPage";
-import ProjectCostPage from "@/pages/ProjectCostPage";
-import AssetIngestionPage from "@/pages/AssetIngestionPage";
-import AIAssistantPage from "@/pages/AIAssistantPage";
-import ProjectBriefPage from "@/pages/ProjectBriefPage";
 import PaymentRequestPublicPage from "@/pages/PaymentRequestPublicPage";
 import LoginPage from "@/pages/LoginPage";
 import LandingPage from "@/pages/LandingPage";
@@ -75,8 +41,48 @@ const TRIAL_WARNING_DAYS = 3;
 
 const ELEVATED_ROLES = ['admin', 'designer', 'project_manager'];
 
+// Download feature screens only when visited, not before the app can open.
+const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
+const AccessoriesChecklistPage = lazy(() => import("@/pages/AccessoriesChecklistPage"));
+const SuperAdminPage = lazy(() => import("@/pages/SuperAdminPage"));
+const VendorsPage = lazy(() => import("@/pages/VendorsPage"));
+const ProjectsPage = lazy(() => import("@/pages/ProjectsPage"));
+const GanttChartPage = lazy(() => import("@/pages/GanttChartPage"));
+const QuotesPage = lazy(() => import("@/pages/QuotesPage"));
+const UnitRatesPage = lazy(() => import("@/pages/UnitRatesPage"));
+const TemplatesPage = lazy(() => import("@/pages/TemplatesPage"));
+const TemplateViewPage = lazy(() => import("@/pages/TemplateViewPage"));
+const ImportPage = lazy(() => import("@/pages/ImportPage"));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
+const AccountPage = lazy(() => import("@/pages/AccountPage"));
+const ClientAccessPage = lazy(() => import("@/pages/ClientAccessPage"));
+const MoodboardsPage = lazy(() => import("@/pages/MoodboardsPage"));
+const WorkingDrawingsPage = lazy(() => import("@/pages/WorkingDrawingsPage"));
+const ConceptDrawingsPage = lazy(() => import("@/pages/ConceptDrawingsPage"));
+const RendersPage = lazy(() => import("@/pages/RendersPage"));
+const AccountsPage = lazy(() => import("@/pages/AccountsPage"));
+const CataloguePage = lazy(() => import("@/pages/CataloguePage"));
+const SpecificationsPage = lazy(() => import("@/pages/SpecificationsPage"));
+const SOPsPage = lazy(() => import("@/pages/SOPsPage"));
+const ProjectChatPage = lazy(() => import("@/pages/ProjectChatPage"));
+const MeetingMinutesPage = lazy(() => import("@/pages/MeetingMinutesPage"));
+const ProgressReportsPage = lazy(() => import("@/pages/ProgressReportsPage"));
+const WorksOrdersPage = lazy(() => import("@/pages/WorksOrdersPage"));
+const ClientPortalApp = lazy(() => import("@/pages/ClientPortalApp"));
+const VendorPortalApp = lazy(() => import("@/pages/VendorPortalApp"));
+const AIRendersPage = lazy(() => import("@/pages/AIRendersPage"));
+const ProjectCostPage = lazy(() => import("@/pages/ProjectCostPage"));
+const AssetIngestionPage = lazy(() => import("@/pages/AssetIngestionPage"));
+const AIAssistantPage = lazy(() => import("@/pages/AIAssistantPage"));
+const ProjectBriefPage = lazy(() => import("@/pages/ProjectBriefPage"));
+
+function PageLoading() {
+  return <div className="p-6 text-sm text-muted-foreground" role="status">Loading page…</div>;
+}
+
 export function Router({ previewRole, readOnlyPreview = false }: { previewRole?: string; readOnlyPreview?: boolean }) {
   return (
+    <Suspense fallback={<PageLoading />}>
     <Switch>
       {/* Project feature routes — wrapped with FeatureAccessGate */}
       <Route path="/" component={() => (
@@ -187,6 +193,7 @@ export function Router({ previewRole, readOnlyPreview = false }: { previewRole?:
       )} />
       <Route component={NotFound} />
     </Switch>
+    </Suspense>
   );
 }
 
@@ -708,7 +715,9 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <AppContent />
+        <Suspense fallback={<PageLoading />}>
+          <AppContent />
+        </Suspense>
         <Toaster />
       </TooltipProvider>
     </QueryClientProvider>

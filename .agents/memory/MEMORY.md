@@ -33,3 +33,4 @@
 - [Vendor-first payment email subjects](vendor-first-payment-email-subjects.md) — lead with vendor name so mobile inbox truncation does not hide which payment request an email concerns.
 - [Progress report attachment staging](progress-report-attachment-staging.md) — keep object-storage uploads outside DB transactions; long network waits can strand report edits.
 - [Mobile PDF pagination](mobile-pdf-pagination.md) — do not rely on a fixed-height PDF iframe for multipage mobile viewing; render individual pages with explicit navigation.
+- [Startup maintenance performance](startup-maintenance-performance.md) — batch startup repair queries; preserve production schema and isolation safeguards despite cold-start pressure.

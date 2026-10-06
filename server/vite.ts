@@ -5,6 +5,7 @@ import { createServer as createViteServer, createLogger } from "vite";
 import { type Server } from "http";
 import viteConfig from "../vite.config";
 import { nanoid } from "nanoid";
+import compression from "compression";
 
 const viteLogger = createLogger();
 
@@ -67,8 +68,7 @@ export async function setupVite(app: Express, server: Server) {
   });
 }
 
-export function serveStatic(app: Express) {
-  const distPath = path.resolve(import.meta.dirname, "public");
+export function serveStatic(app: Express, distPath = path.resolve(import.meta.dirname, "public")) {
 
   if (!fs.existsSync(distPath)) {
     throw new Error(
@@ -78,12 +78,17 @@ export function serveStatic(app: Express) {
 
   // JS/CSS chunks have content hashes → safe to cache. HTML must always revalidate
   // so the browser picks up new chunk URLs after a deployment.
+  // This middleware is installed after API routes, so document streams and SSE
+  // keep their existing behavior.
+  app.use(compression());
   app.use(express.static(distPath, {
     setHeaders: (res, filePath) => {
       if (filePath.endsWith(".html")) {
         res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
         res.setHeader("Pragma", "no-cache");
         res.setHeader("Expires", "0");
+      } else if (path.dirname(filePath) === path.join(distPath, "assets")) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       }
     },
   }));
