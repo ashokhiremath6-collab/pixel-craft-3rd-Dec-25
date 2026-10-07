@@ -3,7 +3,7 @@ name: Render accuracy requirements
 description: Product requirements for geometry-preserving renders, faithful assets, and reversible edits.
 ---
 
-Designers can provide SketchUp 3D model exports together with screenshots showing the intended view. Furniture and other assets can be supplied as 3D models and reference images. The user wants guidance on what inputs are genuinely needed for the best results.
+Designers can provide SketchUp 3D model exports together with screenshots showing the intended view. Native SketchUp files may also arrive as Google Drive links, with separate product photos and collaged moodboards. Furniture and other assets can be supplied as 3D models and reference images. The user wants guidance on what inputs are genuinely needed for the best results.
 
 The requested workflow must preserve source-model dimensions, reproduce supplied assets faithfully, support a full composition beyond the existing small reference limit, and avoid irreversible changes.
 
