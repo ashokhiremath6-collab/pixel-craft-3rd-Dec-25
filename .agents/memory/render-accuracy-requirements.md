@@ -11,8 +11,14 @@ The requested workflow must preserve source-model dimensions, reproduce supplied
 
 **How to apply:** Distinguish deterministic rendering of verified model geometry from AI concept imagery. Do not promise exact dimensions or unseen asset reconstruction from screenshots/photos alone; clarify camera and unit requirements. Preserve original sources and accepted versions, and review the agreed project plan before building.
 
-The local offline final-render pilot and initial appearance recipe were explicitly approved on 2026-10-06; see local-render-approval.md for the approval boundary. No paid render farm, third-party asset transfer or native SKP conversion is authorized. Preserve the accepted manifest and fixed camera; use an approved appearance recipe and reversible output.
+The local offline final-render pilot and initial appearance recipe were explicitly approved on 2026-10-06; see local-render-approval.md for the approval boundary. No paid render farm or third-party asset transfer is authorized. Native SketchUp intake is a separate import requirement described below. Preserve the accepted manifest and fixed camera; use an approved appearance recipe and reversible output.
 
-**Why:** The follow-up explicitly requires cost/infrastructure comparison before integration and does not authorize paid services or native conversion. Input hashes establish byte identity, not evidence that an uploaded image was rendered from those inputs.
+**Why:** The final-render follow-up explicitly requires cost/infrastructure comparison before integration and does not authorize paid services or native conversion under that rendering approval. Input hashes establish byte identity, not evidence that an uploaded image was rendered from those inputs.
 
 **How to apply:** Keep real-time previews and conceptual AI separate. Require a trusted worker receipt before asserting image-to-scene fidelity; never use generative redrawing to finish verified structure.
+
+The user requested both supported model exports and native SketchUp/Google Drive intake on 2026-10-07. Exported models remain the recommended path; native intake requires a separately validated deterministic conversion path.
+
+**Why:** The user explicitly asked to allow both options after selecting export-first. This expands import planning beyond the local final-render approval, but does not authorize paid services or third-party transfer of design files.
+
+**How to apply:** Plan both input paths into the same immutable scene/version workflow. Do not advertise native import as render-ready without a functioning conversion solution, and never substitute photo-based AI reconstruction for source geometry.
