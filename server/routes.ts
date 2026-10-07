@@ -1907,14 +1907,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "An active workspace is required" });
       }
 
-      const [project, targetUser] = await Promise.all([
+      const [project, targetUser, targetWorkspaceRole] = await Promise.all([
         storage.getProject(projectId),
         storage.getUser(userId),
+        storage.getUserRoleForOrg(userId, orgId),
       ]);
       if (!project || project.orgId !== orgId) {
         return res.status(404).json({ error: "Project not found" });
       }
-      if (!targetUser || !(await storage.getUsersByOrg(orgId)).some(user => user.id === userId)) {
+      // Workspace membership is determined by its active role, not the user's
+      // home org. Match the non-vendor member list shown in Settings.
+      if (!targetUser || !targetWorkspaceRole || targetWorkspaceRole.role === "vendor") {
         return res.status(404).json({ error: "User not found in this workspace" });
       }
 

@@ -10,6 +10,30 @@ async function createUser(storage: MemStorage, id: string, orgId: string) {
 }
 
 describe("legacy home-workspace roles", () => {
+  it("recognizes active membership in a secondary workspace despite a different home org", async () => {
+    const storage = new MemStorage();
+    await createUser(storage, "designer-1", "home-org");
+    await storage.createUserRole({
+      userId: "designer-1", orgId: "secondary-org", role: "designer",
+      isActive: true, assignedBy: "admin",
+    });
+    expect((await storage.getUserRoleForOrg("designer-1", "secondary-org"))?.role).toBe("designer");
+    expect((await storage.getActiveWorkspaceUsers("secondary-org")).map(user => user.id)).toContain("designer-1");
+    // This was the old project-assignment check, which incorrectly rejected it.
+    expect(await storage.getUsersByOrg("secondary-org")).toEqual([]);
+    expect(await storage.getUserRoleForOrg("designer-1", "unrelated-org")).toBeUndefined();
+  });
+  it("does not treat a home profile or an inactive workspace role as membership", async () => {
+    const storage = new MemStorage();
+    await createUser(storage, "former-member", "home-org");
+    expect(await storage.getUserRoleForOrg("former-member", "home-org")).toBeUndefined();
+    await storage.createUserRole({
+      userId: "former-member", orgId: "secondary-org", role: "project_manager",
+      isActive: false, assignedBy: "admin",
+    });
+    expect(await storage.getUserRoleForOrg("former-member", "secondary-org")).toBeUndefined();
+    expect(await storage.getActiveWorkspaceUsers("secondary-org")).toEqual([]);
+  });
   it("uses a legacy unscoped role in the user's home workspace", async () => {
     const storage = new MemStorage();
     await createUser(storage, "user-1", "home-org");
