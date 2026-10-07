@@ -34,3 +34,9 @@ The user reported on 2026-10-07 that OBJ export takes at least an hour and is no
 **Why:** Accepting an original for storage did not provide the usable native rendering workflow the user expected.
 
 **How to apply:** Clearly distinguish file acceptance from geometry decoding and rendering. Check available native SketchUp renderers and faster, instance-preserving handoffs before recommending another export. New renderer licences or native conversion infrastructure still require explicit approval.
+
+The designer's reported setup on 2026-10-07 is SketchUp 2022 with Enscape already installed.
+
+**Why:** This offers an existing native-scene rendering route without the impractical OBJ export or another renderer purchase.
+
+**How to apply:** Prefer a test render using the installed compatible Enscape version before proposing new infrastructure. Do not assume the latest Enscape supports SketchUp 2022, or claim that an Enscape-to-app automation bridge is already implemented or approved.
