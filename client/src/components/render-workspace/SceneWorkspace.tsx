@@ -8,17 +8,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { VectorFields } from "./VectorFields";
 import type { Project } from "@shared/schema";
-import { METRES_PER_UNIT, RENDER_LIMITS, sceneVerificationErrors, type RenderDocument, type RenderDocumentDetail, type RenderRevision, type RenderUnits, type SceneAsset, type SceneManifest } from "@shared/renderWorkspace";
+import { METRES_PER_UNIT, RENDER_LIMITS, sceneVerificationErrors, type RenderDocument, type RenderDocumentDetail, type RenderFile, type RenderRevision, type RenderUnits, type SceneAsset, type SceneManifest } from "@shared/renderWorkspace";
 import { renderWorkspaceApi } from "@/lib/renderWorkspaceApi";
 import { ArtworkAssetPicker } from "./AssetPicker";
 import { SceneViewport, type ImportedCamera } from "./SceneViewport";
+import { hasSketchUpBridge, requestSketchUpExport } from "@/lib/sketchupBridge";
 
 type Props = { projects: Project[]; onExit: () => void };
 const units: RenderUnits[] = ["m", "cm", "mm", "in", "ft"];
 const uid = () => crypto.randomUUID();
-const initialManifest = (sourceFileId: string, format: string): SceneManifest => ({
-  version: 1, mode: "scene", sourceFileId, sourceUnits: "m", sourceUpAxis: "y", measurements: [], unitsConfirmed: format === "glb",
-  camera: { type: "perspective", position: [5, 4, 7], target: [0, 1, 0], up: [0, 1, 0], fov: 45, orthoHeight: 8, aspect: 1.6 },
+const initialManifest = (sourceFileId: string, format: string, sketchup?: RenderFile["sketchup"]): SceneManifest => ({
+  version: 1, mode: "scene", sourceFileId, sourceUnits: sketchup?.sourceUnits || "m", sourceUpAxis: sketchup?.sourceUpAxis || "y", measurements: [], unitsConfirmed: format === "glb" && !sketchup,
+  camera: sketchup?.camera || { type: "perspective", position: [5, 4, 7], target: [0, 1, 0], up: [0, 1, 0], fov: 45, orthoHeight: 8, aspect: 1.6 },
   lighting: { exposure: 1, ambient: 1.1, sunIntensity: 2.4, sunPosition: [4, 8, 5], background: "#d9d6cc" }, assets: [],
 });
 
@@ -55,6 +56,11 @@ export function SceneWorkspace({ projects, onExit }: Props) {
   const [rendererAttempt, setRendererAttempt] = useState(0);
   const [importedCameras, setImportedCameras] = useState<ImportedCamera[]>([]);
   const [selectedImportedCamera, setSelectedImportedCamera] = useState("");
+  const [driveUrl, setDriveUrl] = useState("");
+  const [driveKind, setDriveKind] = useState<"model" | "native">("model");
+  const nativeInput = useRef<HTMLInputElement>(null);
+  const convertedInput = useRef<HTMLInputElement>(null);
+  const sketchupExportBusy = useRef(false);
   const dirty = !!manifest && JSON.stringify(manifest) !== savedManifest;
   const revisions = detail?.revisions || [];
   const activeRevision = candidateId ? revisions.find(revision => revision.id === candidateId) : undefined;
@@ -64,6 +70,9 @@ export function SceneWorkspace({ projects, onExit }: Props) {
   const sceneFiles = detail?.files || [];
   const sourceFile = sceneFiles.find(file => file.id === manifest?.sourceFileId);
   const sourceIsGlb = sceneFiles.find(file => file.id === manifest?.sourceFileId)?.format === "glb";
+  const pendingNativeFile = detail?.files.find(file => file.kind === "native");
+  const isPendingNative = !!detail && !manifest && !!pendingNativeFile;
+  const nativeSourceLocked = !!detail && (!!detail.headId || detail.revisions.some(revision => revision.status === "accepted"));
 
   const refreshList = async (id: string) => {
     const list = await renderWorkspaceApi.list(id, "scene");
@@ -91,7 +100,10 @@ export function SceneWorkspace({ projects, onExit }: Props) {
           ancestry.unshift(parent.id); cursor = parent;
         }
         setRevisionUndoIds(ancestry); setRevisionRedoIds([]);
-      } else setManifest(null);
+      } else {
+        setManifest(null); setSavedManifest(""); setCandidateId(null); setCandidateParentId(null);
+        setRevisionUndoIds([]); setRevisionRedoIds([]);
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load scene."); }
     finally { setBusy(""); }
   };
@@ -115,20 +127,145 @@ export function SceneWorkspace({ projects, onExit }: Props) {
   };
   const uploadSource = async (file: File) => {
     if (!projectId) { setError("Select an available project before creating a scene."); return; }
+    if (!/\.(glb|obj|zip)$/i.test(file.name)) { setError("Scene sources must be .glb, .obj, or a zipped OBJ package. Upload native .skp files to stage desktop conversion instead."); return; }
     setBusy("Creating scene workspace"); setError("");
     try {
       const document = await renderWorkspaceApi.create(projectId, name.trim() || file.name, "scene");
       const uploaded = await renderWorkspaceApi.upload(document.id, file, "model");
-      const loaded = await renderWorkspaceApi.detail(document.id);
-      const initial = initialManifest(uploaded.id, uploaded.format);
-      const initialCandidate = await renderWorkspaceApi.candidate(document.id, initial, "Initial import · unverified", loaded.lockVersion, loaded.headId);
-      setDetail(await renderWorkspaceApi.detail(document.id)); setManifest(initial);
-      setSavedManifest(JSON.stringify(initial)); setCandidateId(initialCandidate.id); setRevisionUndoIds([]); setRevisionRedoIds([]);
-      setCandidateParentId(null);
-      setImportedCameras([]); setSelectedImportedCamera("");
-      await refreshList(projectId);
+      await initializeModelDocument(document.id, uploaded);
       setNotice("Original model and initial draft are saved. Confirm units and verify two source measurements before accepting a revision.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create scene."); }
+    finally { setBusy(""); }
+  };
+  const initializeModelDocument = async (documentId: string, uploaded: RenderFile) => {
+    const loaded = await renderWorkspaceApi.detail(documentId);
+    const sketchup = uploaded.sketchup;
+    const initial = initialManifest(uploaded.id, uploaded.format, sketchup);
+    const initialCandidate = await renderWorkspaceApi.candidate(documentId, initial, "Initial import · unverified", loaded.lockVersion, loaded.headId);
+    setDetail(await renderWorkspaceApi.detail(documentId)); setManifest(initial);
+    setSavedManifest(JSON.stringify(initial)); setCandidateId(initialCandidate.id); setRevisionUndoIds([]); setRevisionRedoIds([]);
+    setCandidateParentId(null); setImportedCameras([]); setSelectedImportedCamera("");
+    await refreshList(projectId);
+  };
+  const stageNativeFile = async (file: File) => {
+    if (!projectId) { setError("Select an available project before staging a native SketchUp model."); return; }
+    if (!file.name.toLowerCase().endsWith(".skp")) { setError("Native SketchUp source must be a .skp file."); return; }
+    if (file.size > RENDER_LIMITS.nativeUploadBytes) { setError(`Native .skp files must be no larger than ${Math.round(RENDER_LIMITS.nativeUploadBytes / (1024 * 1024))} MiB.`); return; }
+    setBusy("Staging native SketchUp source"); setError("");
+    try {
+      const document = await renderWorkspaceApi.create(projectId, name.trim() || file.name, "scene");
+      await renderWorkspaceApi.upload(document.id, file, "native");
+      setDetail(await renderWorkspaceApi.detail(document.id)); setManifest(null); setSavedManifest("");
+      setCandidateId(null); setCandidateParentId(null); setRevisionUndoIds([]); setRevisionRedoIds([]);
+      await refreshList(projectId);
+      setDriveUrl("");
+      setNotice("Native .skp is preserved in this pending scene. Open it in SketchUp and export a helper .zip; no web conversion is performed.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not stage the native SketchUp file."); }
+    finally { setBusy(""); }
+  };
+  const importDriveSource = async () => {
+    if (!projectId) { setError("Select an available project before importing a Drive link."); return; }
+    if (!driveUrl.trim()) { setError("Paste a publicly accessible Google Drive file link."); return; }
+    setBusy(driveKind === "native" ? "Staging Drive SketchUp source" : "Importing Drive model"); setError("");
+    try {
+      const document = await renderWorkspaceApi.create(projectId, name.trim() || (driveKind === "native" ? "SketchUp source" : "Drive model"), "scene");
+      const imported = await renderWorkspaceApi.importDrive(document.id, driveUrl.trim(), driveKind);
+      setDriveUrl("");
+      if (driveKind === "native") {
+        setDetail(await renderWorkspaceApi.detail(document.id)); setManifest(null); setSavedManifest("");
+        setCandidateId(null); setCandidateParentId(null);
+        await refreshList(projectId);
+        setNotice("Native .skp is preserved in a pending scene. Open it in SketchUp and export a helper .zip; no web conversion is performed.");
+      } else {
+        await initializeModelDocument(document.id, imported);
+        setNotice("Drive model saved as an unverified draft. Confirm source units and verify two measurements before accepting.");
+      }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import the Drive link. Check its sharing access and file type."); }
+    finally { setBusy(""); }
+  };
+  const attachConvertedPackage = async (uploaded: RenderFile) => {
+    if (!detail || !isPendingNative || !pendingNativeFile) {
+      throw new Error("A converted package can only be added to a pending native .skp scene before an accepted source exists.");
+    }
+    if (!uploaded.name.toLowerCase().endsWith(".zip")) throw new Error("SketchUp helper conversion must be a .zip package.");
+    const latest = await renderWorkspaceApi.detail(detail.id);
+    if (latest.headId || latest.revisions.some(revision => revision.status === "accepted")) {
+      throw new Error("This scene already has an accepted source. The converted package was not added; create a separate scene to protect the accepted branch.");
+    }
+    try {
+      const refreshed = await renderWorkspaceApi.detail(detail.id);
+      if (refreshed.headId || refreshed.revisions.some(revision => revision.status === "accepted")) {
+        throw new Error("An accepted source appeared while conversion was uploading. The original .skp remains preserved; refresh this scene before continuing.");
+      }
+      const initial = initialManifest(uploaded.id, uploaded.format, uploaded.sketchup);
+      const candidate = await renderWorkspaceApi.candidate(detail.id, initial, "SketchUp helper import · unverified", refreshed.lockVersion, refreshed.headId);
+      setDetail(await renderWorkspaceApi.detail(detail.id)); setManifest(initial); setSavedManifest(JSON.stringify(initial));
+      setCandidateId(candidate.id); setCandidateParentId(null); setImportedCameras([]); setSelectedImportedCamera("");
+      setNotice(`Converted package added beside the untouched .skp. Helper metadata sets ${uploaded.sketchup?.sourceUnits || initial.sourceUnits} and ${uploaded.sketchup?.sourceUpAxis || initial.sourceUpAxis}-up; confirm units, verify two measurements, then explicitly accept the candidate.`);
+      await refreshList(projectId);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the converted helper package."); throw cause; }
+  };
+  const appendConvertedPackage = async (file: File) => {
+    if (!detail || !isPendingNative || !pendingNativeFile) {
+      throw new Error("A converted package can only be added to a pending native .skp scene before an accepted source exists.");
+    }
+    if (!file.name.toLowerCase().endsWith(".zip")) throw new Error("SketchUp helper conversion must be a .zip package.");
+    setBusy("Adding converted package to pending scene"); setError("");
+    try {
+      const latest = await renderWorkspaceApi.detail(detail.id);
+      if (latest.headId || latest.revisions.some(revision => revision.status === "accepted")) {
+        throw new Error("This scene already has an accepted source. The converted package was not uploaded; create a separate scene to protect the accepted branch.");
+      }
+      const uploaded = await renderWorkspaceApi.upload(detail.id, file, "model");
+      await attachConvertedPackage(uploaded);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the converted helper package."); throw cause; }
+    finally { setBusy(""); }
+  };
+  const importConvertedDrivePackage = async () => {
+    if (!detail || !isPendingNative || !driveUrl.trim()) { setError("Paste a publicly accessible Drive link to the converted .zip package."); return; }
+    setBusy("Importing helper package into pending scene"); setError("");
+    try {
+      const latest = await renderWorkspaceApi.detail(detail.id);
+      if (latest.headId || latest.revisions.some(revision => revision.status === "accepted")) {
+        throw new Error("This scene already has an accepted source. The converted package was not imported; create a separate scene to protect the accepted branch.");
+      }
+      const uploaded = await renderWorkspaceApi.importDrive(detail.id, driveUrl.trim(), "model");
+      await attachConvertedPackage(uploaded);
+      setDriveUrl("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not import the converted package. Check the Drive sharing access and .zip file type."); }
+    finally { setBusy(""); }
+  };
+  const requestDesktopExport = async () => {
+    if (busy || sketchupExportBusy.current || !projectId || !isPendingNative || nativeSourceLocked) return;
+    sketchupExportBusy.current = true;
+    setError(""); setBusy("Waiting for SketchUp to send the current model");
+    try {
+      await requestSketchUpExport(async (file: File) => { await appendConvertedPackage(file); });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "SketchUp export failed. Keep this scene open and try again."); }
+    finally { sketchupExportBusy.current = false; setBusy(""); }
+  };
+  const downloadHelper = async () => {
+    if (!projectId) { setError("Choose a project before downloading the SketchUp helper."); return; }
+    setBusy("Downloading SketchUp helper"); setError("");
+    try {
+      const blob = await renderWorkspaceApi.downloadSketchUpHelper(projectId);
+      const url = URL.createObjectURL(blob), link = document.createElement("a");
+      link.href = url; link.download = "pixelcraft-sketchup-helper.rbz"; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice("Helper downloaded. Install the RBZ in SketchUp, then open the signed-in /ai-renders?import=sketchup page in its dialog.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not download the SketchUp helper."); }
+    finally { setBusy(""); }
+  };
+  const downloadPendingNative = async () => {
+    if (!pendingNativeFile) return;
+    setBusy("Downloading untouched .skp source"); setError("");
+    try {
+      const response = await fetch(pendingNativeFile.url, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not retrieve the authorized original .skp file.");
+      const url = URL.createObjectURL(await response.blob()), link = document.createElement("a");
+      link.href = url; link.download = pendingNativeFile.name; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Native source download failed."); }
     finally { setBusy(""); }
   };
   const uploadImage = async (file: File, displayName: string) => {
@@ -372,9 +509,22 @@ export function SceneWorkspace({ projects, onExit }: Props) {
               <Field label="Available project"><Select value={projectId} onValueChange={setProjectId}><SelectTrigger data-testid="select-scene-project"><SelectValue placeholder="Choose a project" /></SelectTrigger><SelectContent>{availableProjects.map(project => <SelectItem key={project.id} value={String(project.id)}>{project.projectName}</SelectItem>)}</SelectContent></Select></Field>
               <Field label="New scene name"><Input value={name} onChange={event => setName(event.target.value)} /></Field>
               <label className="flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-[#b9b5aa] bg-[#f0eee8] text-center hover:bg-[#eae7df]">
-                <Upload className="mb-2 h-5 w-5 text-[#a24e35]" /><span className="text-sm font-semibold">Upload original .glb, .obj or zipped OBJ package</span><span className="mt-1 text-xs text-[#77766e]">Models remain immutable; add measured furniture after upload.</span>
+                <Upload className="mb-2 h-5 w-5 text-[#a24e35]" /><span className="text-sm font-semibold">Upload original .glb, .obj or zipped OBJ package</span><span className="mt-1 text-xs text-[#77766e]">Rendered model uploads: up to 50 MiB. Original geometry stays unchanged.</span>
                 <input data-testid="input-scene-source" className="hidden" type="file" accept=".glb,.obj,.zip" onChange={event => { const file = event.target.files?.[0]; if (file) void uploadSource(file); event.target.value = ""; }} />
               </label>
+              <input ref={nativeInput} data-testid="input-scene-native-source" className="hidden" type="file" accept=".skp" onChange={event => { const file = event.target.files?.[0]; if (file) void stageNativeFile(file); event.target.value = ""; }} />
+              <Button type="button" variant="outline" className="w-full" onClick={() => nativeInput.current?.click()} disabled={!projectId || !!busy}>
+                <Upload className="mr-2 h-4 w-4" />Stage native SketchUp .skp · up to 100 MiB
+              </Button>
+              <div className="rounded-lg border border-[#d5d1c7] bg-[#eeece5] p-4">
+                <p className="text-xs font-semibold uppercase tracking-[.14em] text-[#77766e]">Google Drive import</p>
+                <p className="mt-1 text-xs leading-5 text-[#77766e]">Use a publicly accessible file link. A native .skp still requires SketchUp desktop conversion.</p>
+                <Input data-testid="input-scene-drive-url" aria-label="Public Google Drive file link" className="mt-3 bg-[#f8f7f3]" placeholder="https://drive.google.com/file/d/…" value={driveUrl} onChange={event => setDriveUrl(event.target.value)} />
+                <div className="mt-3 flex gap-2">
+                  <Select value={driveKind} onValueChange={value => setDriveKind(value as "model" | "native")}><SelectTrigger aria-label="Drive import type" className="w-36 bg-[#f8f7f3]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="model">3D model</SelectItem><SelectItem value="native">Native .skp</SelectItem></SelectContent></Select>
+                  <Button type="button" data-testid="button-import-drive-scene" className="flex-1" onClick={() => void importDriveSource()} disabled={!projectId || !driveUrl.trim() || !!busy}>Import link</Button>
+                </div>
+              </div>
             </div>
           </div>
           <div className="rounded-xl border border-[#d5d1c7] bg-[#e7e4dc] p-6 sm:p-8">
@@ -383,6 +533,31 @@ export function SceneWorkspace({ projects, onExit }: Props) {
             {!projectId ? <p className="mt-8 rounded-lg bg-[#f6f4ee] p-4 text-sm text-[#77766e]">Choose an available project to see its scene documents.</p> : loading ? <div className="mt-5 space-y-3">{[1,2,3].map(index => <div key={index} className="h-16 animate-pulse rounded-lg bg-[#d8d5cd]" />)}</div> : documents.length ? <div className="mt-5 space-y-2">{documents.map(document => <button key={document.id} onClick={() => void openDocument(document)} className="flex w-full items-center justify-between rounded-lg border border-[#d5d1c7] bg-[#f6f4ee] p-4 text-left transition-colors hover:bg-white"><span><span className="block font-medium">{document.name}</span><span className="text-xs text-[#79776e]">Created {new Date(document.createdAt).toLocaleDateString()}</span></span><ChevronDown className="h-4 w-4 -rotate-90" /></button>)}</div> : <div className="mt-6 rounded-lg border border-dashed border-[#b9b5aa] p-6 text-sm text-[#77766e]">No saved scene workspaces yet. Start with an original model.</div>}
           </div>
         </div>
+      </section> : isPendingNative ? <section className="mx-auto max-w-3xl rounded-xl border border-[#d5d1c7] bg-[#f8f7f3] p-6 sm:p-8">
+        <button className="text-xs text-[#77766e] hover:text-[#a24e35]" onClick={() => { setDetail(null); setManifest(null); setError(""); }}>← Project scenes</button>
+        <p className="mt-5 text-[10px] font-semibold uppercase tracking-[.2em] text-[#a24e35]">Pending desktop conversion</p>
+        <h2 className="mt-2 font-serif text-3xl">{detail.name}</h2>
+        <p className="mt-2 text-sm leading-6 text-[#74746c]">This scene contains its untouched native SketchUp source. A browser cannot convert .skp files; open the original in SketchUp desktop, install the helper, then send a converted package here.</p>
+        {(error || notice || busy) && <div role={error ? "alert" : "status"} className={`mt-4 rounded-lg px-4 py-3 text-sm ${error ? "bg-[#f6dfd8] text-[#8c3527]" : "bg-[#e5e9df] text-[#4f604a]"}`}>{error || notice || busy}</div>}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#ece9e1] p-4">
+          <div><p className="text-sm font-semibold">{pendingNativeFile.name}</p><p className="mt-1 text-xs text-[#77766e]">Original .skp · preserved unchanged</p></div>
+          <Button variant="outline" onClick={() => void downloadPendingNative()} disabled={!!busy}><ArrowDownToLine className="mr-2 h-4 w-4" />Download original</Button>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <Button variant="outline" onClick={() => void downloadHelper()} disabled={!projectId || !!busy}><ArrowDownToLine className="mr-2 h-4 w-4" />Download SketchUp helper</Button>
+          {hasSketchUpBridge() ? <Button onClick={() => void requestDesktopExport()} disabled={!!busy || nativeSourceLocked}>Send current model from SketchUp</Button> : <div className="rounded-lg border border-[#d5d1c7] p-4 text-xs leading-5 text-[#6f7068]"><b className="block text-sm text-[#343630]">Install and open the desktop helper</b>In SketchUp, open Extension Manager, choose Install Extension and select the downloaded .rbz. Open your original model, then choose Extensions → Send to Pixelcraft. Sign in, select this project and saved scene, then click “Send current model from SketchUp”.</div>}
+        </div>
+        <div className="mt-5 rounded-lg border border-dashed border-[#b9b5aa] p-4">
+          <p className="text-sm font-semibold">Add the helper-converted package to this scene</p>
+          <p className="mt-1 text-xs leading-5 text-[#77766e]">{nativeSourceLocked ? "This scene already has an accepted source. The native original stays available, but a converted source cannot be appended to or replace this branch." : "Choose the .zip exported by the helper, or paste its publicly accessible Drive link. It is appended alongside the .skp, never substituted for it."}</p>
+          <input ref={convertedInput} data-testid="input-converted-scene-zip" className="hidden" type="file" accept=".zip" onChange={event => { const file = event.target.files?.[0]; if (file) void appendConvertedPackage(file).catch(() => undefined); event.target.value = ""; }} />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => convertedInput.current?.click()} disabled={!!busy || nativeSourceLocked}><Upload className="mr-2 h-4 w-4" />Upload converted .zip</Button>
+            <Input aria-label="Drive link to converted SketchUp package" placeholder="Drive link to helper .zip" value={driveUrl} onChange={event => setDriveUrl(event.target.value)} className="min-w-48 flex-1 bg-[#f8f7f3]" disabled={nativeSourceLocked} />
+            <Button onClick={() => void importConvertedDrivePackage()} disabled={!driveUrl.trim() || !!busy || nativeSourceLocked}>Add Drive package</Button>
+          </div>
+        </div>
+        <p className="mt-4 text-xs leading-5 text-[#77766e]">A converted package creates an unverified candidate using its helper camera, metre units, and recorded source axis (Y-up for GLB or Z-up for OBJ). Confirm units, verify two measurements, then explicitly accept it. Furniture photos are appearance references, not 3D assets.</p>
       </section> : manifest ? <div className="mx-auto max-w-[1600px]">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div><button className="text-xs text-[#77766e] hover:text-[#a24e35]" onClick={() => { if (dirty && !window.confirm("Discard unsaved scene edits?")) return; setDetail(null); setManifest(null); }}>← Project scenes</button><h2 className="mt-1 text-xl font-semibold">{detail.name}</h2><p className="text-xs text-[#77766e]">Version {detail.lockVersion} · {acceptedRevision ? `accepted ${new Date(acceptedRevision.createdAt).toLocaleString()}` : "no accepted revision"}</p></div>
@@ -413,15 +588,16 @@ export function SceneWorkspace({ projects, onExit }: Props) {
             {panel === "assets" && <div className="p-4">
                 <div className="flex items-start justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#a24e35]">Scene inventory</p><h3 className="mt-1 font-serif text-2xl">Objects & scale</h3></div><button onClick={() => productInput.current?.click()} className="rounded-md bg-[#343630] p-2 text-white" aria-label="Add product model"><Plus className="h-4 w-4" /></button></div>
               <div className="mt-4 rounded-lg bg-[#ece9e1] p-3">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold">Original source model</span><div className="flex items-center gap-2"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={() => void downloadOriginalSource()} disabled={!!busy}><ArrowDownToLine className="mr-1 h-3.5 w-3.5" />Original file</Button><span className="rounded bg-[#dfe5da] px-2 py-1 text-[10px] font-semibold text-[#53684e]">LOCKED GEOMETRY</span></div></div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold">Original source model</span><div className="flex items-center gap-2">{pendingNativeFile && <Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={() => void downloadPendingNative()} disabled={!!busy}><ArrowDownToLine className="mr-1 h-3.5 w-3.5" />Original .skp</Button>}<Button size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={() => void downloadOriginalSource()} disabled={!!busy}><ArrowDownToLine className="mr-1 h-3.5 w-3.5" />Original file</Button><span className="rounded bg-[#dfe5da] px-2 py-1 text-[10px] font-semibold text-[#53684e]">LOCKED GEOMETRY</span></div></div>
                 <Field label="Source units"><Select value={manifest.sourceUnits} disabled={sourceIsGlb} onValueChange={value => updateManifest(current => ({ ...current, sourceUnits: value as RenderUnits }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{units.map(unit => <SelectItem key={unit} value={unit} disabled={sourceIsGlb && unit !== "m"}>{unit}</SelectItem>)}</SelectContent></Select></Field>
                 <div className="mt-3 flex gap-2"><Button size="sm" disabled={sourceIsGlb} variant={manifest.sourceUpAxis === "y" ? "default" : "outline"} onClick={() => updateManifest(current => ({ ...current, sourceUpAxis: "y" }))}>Y up</Button><Button size="sm" disabled={sourceIsGlb} variant={manifest.sourceUpAxis === "z" ? "default" : "outline"} onClick={() => updateManifest(current => ({ ...current, sourceUpAxis: "z" }))}>Z up</Button><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={manifest.unitsConfirmed} onChange={event => updateManifest(current => ({ ...current, unitsConfirmed: event.target.checked }))} />Units confirmed</label></div>
                 {assetDimensions.source && <p className="mt-2 text-[11px] text-[#6d7167]">Original dimensions {assetDimensions.source.map(value => value.toFixed(3)).join(" × ")} m · geometry unchanged</p>}
+                 {sourceFile?.sketchup && <p className="mt-2 text-[11px] leading-4 text-[#6d7167]">SketchUp helper metadata retained: {sourceFile.sketchup.sourceUnits} · {sourceFile.sketchup.sourceUpAxis}-up · saved camera{sourceFile.sketchup.componentNames.length ? ` · ${sourceFile.sketchup.componentNames.length} component names` : ""}.</p>}
                 <p className="mt-2 text-[11px] text-[#79776e]">{sourceIsGlb ? "GLB source uses metres and Y-up as authored." : "Source root receives uniform unit conversion only. No fit-to-measurement scaling."}</p>
               </div>
               <div className="mt-3 flex gap-2"><Input placeholder="Product label" value={assetName} onChange={event => setAssetName(event.target.value)} /><label className="grid cursor-pointer place-items-center rounded-md border border-[#d5d1c7] px-3"><Upload className="h-4 w-4" /><input ref={productInput} className="hidden" type="file" accept=".glb,.obj,.zip" onChange={event => { const file = event.target.files?.[0] || null; setAssetFile(file); if (file?.name.toLowerCase().endsWith(".glb")) setAssetUnits("m"); event.target.value = ""; }} /></label></div>
               {assetFile && <div className="mt-2 space-y-2 rounded-lg border border-[#d5d1c7] p-3"><p className="truncate text-xs">{assetFile.name}</p><Field label="Product units"><Select value={assetUnits} disabled={assetFile.name.toLowerCase().endsWith(".glb")} onValueChange={value => setAssetUnits(value as RenderUnits)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{units.map(unit => <SelectItem key={unit} value={unit} disabled={assetFile.name.toLowerCase().endsWith(".glb") && unit !== "m"}>{unit}</SelectItem>)}</SelectContent></Select></Field><Button size="sm" className="w-full" onClick={() => void uploadProduct()} disabled={!!busy}>Upload & place model</Button></div>}
-              <div className="my-3 flex items-center gap-2"><span className="h-px flex-1 bg-[#ddd9d0]" /><ArtworkAssetPicker onImage={uploadImage} /><span className="h-px flex-1 bg-[#ddd9d0]" /></div>
+               <div className="my-3 flex items-center gap-2"><span className="h-px flex-1 bg-[#ddd9d0]" /><ArtworkAssetPicker onImage={uploadImage} /><span className="h-px flex-1 bg-[#ddd9d0]" /></div><p className="-mt-2 mb-3 text-[10px] leading-4 text-[#77766e]">Furniture photos are appearance guides only; use 3D model assets to place actual furniture.</p>
               <div className="space-y-3">{manifest.assets.map((asset, index) => <article key={asset.id} className="rounded-lg border border-[#ddd9d0] p-3">
                 <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-full bg-[#e8e4da] text-xs font-semibold">{String(index + 1).padStart(2, "0")}</span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{asset.name}</p><p className="text-[10px] uppercase tracking-widest text-[#87857c]">{asset.kind} · {asset.units}</p></div><button onClick={() => editAsset(asset.id, { visible: !asset.visible })} title={asset.visible ? "Hide object" : "Show object"}>{asset.visible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}</button><button onClick={() => updateManifest(current => ({ ...current, assets: current.assets.filter(item => item.id !== asset.id) }))} aria-label={`Remove ${asset.name}`}><Trash2 className="h-4 w-4 text-[#9d4e39]" /></button></div>
                 <div className="mt-3 grid grid-cols-3 gap-2">{(["x","y","z"] as const).map((axis, axisIndex) => <Field key={axis} label={`Position ${axis}`}><Input aria-label={`${asset.name} position ${axis}`} type="number" step="0.01" value={asset.position[axisIndex]} onChange={event => editAsset(asset.id, { position: asset.position.map((value, index) => index === axisIndex ? Number(event.target.value) : value) as [number,number,number] })} /></Field>)}</div>

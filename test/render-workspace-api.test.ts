@@ -6,15 +6,21 @@ import type { RenderDocument } from "../shared/renderWorkspace";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), files: vi.fn(), getProject: vi.fn(), candidate: vi.fn(), apply: vi.fn(), discard: vi.fn(),
   revisions: vi.fn(), file: vi.fn(), createMoodboard: vi.fn(),
+  driveDownload: vi.fn(), addFile: vi.fn(), saveObject: vi.fn(), deleteObject: vi.fn(),
   project: "44444444-4444-4444-8444-444444444444",
 }));
 vi.mock("../server/db", () => ({ pool: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } }));
 vi.mock("../server/renderWorkspaceStore", () => ({ renderStore: {
   get: mocks.get, files: mocks.files, candidate: mocks.candidate, apply: mocks.apply, discard: mocks.discard,
-  revisions: mocks.revisions, file: mocks.file,
+  revisions: mocks.revisions, file: mocks.file, addFile: mocks.addFile,
 } }));
 vi.mock("../server/storage", () => ({ storage: { getProject: mocks.getProject, createMoodboard: mocks.createMoodboard } }));
-vi.mock("../server/objectStorage", () => ({ ObjectStorageService: class {}, objectStorageClient: {}, parseObjectPath: vi.fn() }));
+vi.mock("../server/googleDriveImport", () => ({ downloadGoogleDriveFile: mocks.driveDownload }));
+vi.mock("../server/objectStorage", () => ({
+  ObjectStorageService: class { getPrivateObjectDir() { return "/private-bucket/workspace"; } },
+  objectStorageClient: { bucket: () => ({ file: () => ({ save: mocks.saveObject, delete: mocks.deleteObject }) }) },
+  parseObjectPath: (value: string) => ({ bucketName: "private-bucket", objectName: value }),
+}));
 vi.mock("../server/localAuth", () => ({ requireAuth: (req: any, res: any, next: any) => {
   if (!req.headers["x-test-user"]) return res.status(401).json({ error: "Unauthorized" });
   req.user = { id: "fixture-user" }; req.orgId = req.headers["x-test-org"] || "workspace-a"; next();
@@ -39,8 +45,33 @@ beforeEach(() => {
   mocks.candidate.mockResolvedValue({ id: "new-candidate", status: "candidate" });
   mocks.revisions.mockResolvedValue([]); mocks.file.mockResolvedValue(undefined);
   mocks.createMoodboard.mockResolvedValue({ id: "saved-render" });
+  mocks.saveObject.mockResolvedValue(undefined); mocks.addFile.mockResolvedValue(undefined);
 });
 describe("render workspace boundaries", () => {
+  it("authorizes Drive import before downloading or allocating source storage", async () => {
+    const endpoint = `/api/render-workspaces/${document.id}/drive-import`;
+    expect((await supertest(app()).post(endpoint).send({ url: "https://drive.google.com/file/d/testfile12345/view", kind: "native" })).status).toBe(401);
+    expect((await supertest(app()).post(endpoint).set("x-test-user", "yes").set("x-test-org", "workspace-b")
+      .send({ url: "https://drive.google.com/file/d/testfile12345/view", kind: "native" })).status).toBe(404);
+    expect(mocks.driveDownload).not.toHaveBeenCalled(); expect(mocks.saveObject).not.toHaveBeenCalled();
+  });
+  it("keeps an imported native original private and does not create or accept a render revision", async () => {
+    const buffer = Buffer.concat([Buffer.from([255, 254, 255, 14]), Buffer.from("SketchUp Model", "utf16le"), Buffer.alloc(32)]);
+    mocks.driveDownload.mockResolvedValue({ filename: "room.skp", buffer });
+    const result = await supertest(app()).post(`/api/render-workspaces/${document.id}/drive-import`).set("x-test-user", "yes")
+      .send({ url: "https://drive.google.com/file/d/testfile12345/view", kind: "native" });
+    expect(result.status).toBe(201); expect(result.body.kind).toBe("native"); expect(result.body.format).toBe("skp");
+    expect(result.body.url).toContain("/api/render-workspaces/files/");
+    expect(mocks.saveObject.mock.calls[0][0].equals(buffer)).toBe(true);
+    expect(mocks.addFile).toHaveBeenCalledOnce(); expect(mocks.candidate).not.toHaveBeenCalled(); expect(mocks.apply).not.toHaveBeenCalled();
+  });
+  it("protects the helper download with project access", async () => {
+    const path = `/api/render-workspaces/sketchup-helper?projectId=${mocks.project}`;
+    expect((await supertest(app()).get(path)).status).toBe(401);
+    expect((await supertest(app()).get(path).set("x-test-user", "yes").set("x-test-access", "none")).status).toBe(403);
+    const result = await supertest(app()).get(path).set("x-test-user", "yes");
+    expect(result.status).toBe(200); expect(result.headers["content-disposition"]).toContain(".rbz");
+  });
   it("blocks legacy raw-image publishing even for an admin", async () => {
     const result = await supertest(app()).post("/api/ai-renders/save").set("x-test-user", "yes").set("x-test-role", "admin")
       .send({ imageData: "unaccepted-candidate", projectId: mocks.project });

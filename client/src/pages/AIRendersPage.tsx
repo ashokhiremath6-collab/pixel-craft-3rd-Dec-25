@@ -133,6 +133,11 @@ export default function AIRendersPage() {
   const [renderPickerMode, setRenderPickerMode] = useState<'source' | 'refPhoto'>('source');
   const [selectedSavedRenderUrl, setSelectedSavedRenderUrl] = useState<string | null>(null);
   const [sceneWorkspaceOpen, setSceneWorkspaceOpen] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("import") === "sketchup") {
+      setSceneWorkspaceOpen(true);
+    }
+  }, []);
   const [conceptDocumentId, setConceptDocumentId] = useState<string | null>(null);
   const [conceptWorkspaceProject, setConceptWorkspaceProject] = useState<string | null>(null);
   const [conceptCandidate, setConceptCandidate] = useState<RenderRevision | null>(null);

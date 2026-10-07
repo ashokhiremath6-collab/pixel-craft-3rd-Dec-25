@@ -11,6 +11,8 @@ import { validateRenderUpload } from "./renderModelValidation";
 import { RENDER_LIMITS, renderManifestSchema, referencedFileIds, sceneVerificationErrors, type RenderDocument, type RenderManifest } from "@shared/renderWorkspace";
 import { pool } from "./db";
 import { renderContentProvenance, sha256 } from "./renderProvenance";
+import { downloadGoogleDriveFile } from "./googleDriveImport";
+import { sketchupHelperArchive } from "./sketchupHelperArchive";
 
 const uuid = z.string().uuid();
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -90,7 +92,52 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
   app.post("/api/ai-renders/save", requireAuth, (_req, res) => {
     res.status(409).json({ error: "Raw render publishing is no longer supported. Reopen the render workspace, accept the candidate, then save the accepted revision." });
   });
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RENDER_LIMITS.uploadBytes, files: 1, fields: 2, fieldSize: 1024 } });
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: RENDER_LIMITS.nativeUploadBytes, files: 1, fields: 2, fieldSize: 1024 } });
+  const saveUpload = async (req: Request, document: RenderDocument, buffer: Buffer, filename: string, kind: "model" | "image" | "output" | "native") => {
+    if (kind === "native" && document.mode !== "scene") throw new HttpError(400, "Native SketchUp sources belong in a measured scene workspace.");
+    let validated;
+    try { validated = await validateRenderUpload(buffer, filename, kind); }
+    catch (error) { throw new HttpError(400, (error as Error).message); }
+    const id = randomUUID(), orgId = (req as any).orgId;
+    const storageBytes = validated.resources.reduce((sum, resource) => sum + resource.buffer.length, 0);
+    await assertStorageQuota(orgId, storageBytes);
+    const privateDir = new ObjectStorageService().getPrivateObjectDir();
+    const resources: Record<string, StoredResource> = {}, urls: Record<string, string> = {}, written: string[] = [];
+    try {
+      for (const [index, resource] of Array.from(validated.resources.entries())) {
+        const fullPath = `${privateDir}/render-workspaces/${orgId}/${document.id}/${id}/${index}`;
+        const { bucketName, objectName } = parseObjectPath(fullPath);
+        await objectStorageClient.bucket(bucketName).file(objectName).save(resource.buffer, { resumable: false, metadata: { contentType: resource.mime } });
+        written.push(fullPath); resources[resource.name] = { path: fullPath, mime: resource.mime, sha256: sha256(resource.buffer) };
+        urls[resource.name] = `${base}/files/${id}/content?resource=${encodeURIComponent(resource.name)}`;
+      }
+      const descriptor = { id, name: filename, kind, format: validated.format, url: urls[validated.root],
+        resources: urls, byteSize: buffer.length, storageBytes, triangles: validated.triangles, texturePixels: validated.texturePixels,
+        imageAspect: validated.imageAspect, sketchup: validated.sketchup };
+      await renderStore.addFile(document.id, descriptor, resources);
+      return descriptor;
+    } catch (error) {
+      await Promise.allSettled(written.map(fullPath => { const { bucketName, objectName } = parseObjectPath(fullPath);
+        return objectStorageClient.bucket(bucketName).file(objectName).delete({ ignoreNotFound: true }); }));
+      throw error;
+    }
+  };
+  app.get(`${base}/sketchup-helper`, requireAuth, handler(async (req, res) => {
+    await assertRenderProjectAccess(req, uuid.parse(req.query.projectId));
+    const archive = await sketchupHelperArchive();
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Content-Disposition", 'attachment; filename="Pixelcraft-SketchUp.rbz"');
+    res.type("application/zip").send(archive);
+  }));
+  app.post(`${base}/:id/drive-import`, requireAuth, handler(async (req, res) => {
+    const document = await documentForRequest(req, req.params.id);
+    const data = z.object({ url: z.string().max(2048), kind: z.enum(["model", "native", "image"]) }).parse(req.body);
+    let downloaded;
+    try { downloaded = await downloadGoogleDriveFile(data.url, data.kind === "native" ? "drive-model.skp" : "drive-model.glb",
+      fetch, data.kind === "native" ? RENDER_LIMITS.nativeUploadBytes : RENDER_LIMITS.uploadBytes); }
+    catch (error) { throw new HttpError(400, (error as Error).message); }
+    res.status(201).json(await saveUpload(req, document, downloaded.buffer, downloaded.filename, data.kind));
+  }));
   app.get(base, requireAuth, handler(async (req, res) => {
     const { projectId, mode } = z.object({ projectId: uuid, mode: z.enum(["scene", "concept"]) }).parse(req.query);
     const { orgId } = await assertRenderProjectAccess(req, projectId);
@@ -112,42 +159,13 @@ export function registerRenderWorkspaceRoutes(app: Express, assertStorageQuota: 
       (req as any).renderDocument = document; next();
     }).catch(error => res.status(error.status || 400).json({ error: error.message }));
   }, (req, res, next) => upload.single("file")(req, res, error => {
-    if (error) return res.status(400).json({ error: error.code === "LIMIT_FILE_SIZE" ? "Maximum upload size is 50 MB." : "Invalid render upload." });
+    if (error) return res.status(400).json({ error: error.code === "LIMIT_FILE_SIZE" ? "Maximum native SketchUp upload is 100 MB; renderable files are limited to 50 MB." : "Invalid render upload." });
     next();
   }), handler(async (req, res) => {
     const document: RenderDocument = (req as any).renderDocument;
-    const kind = z.enum(["model", "image", "output"]).parse(req.body.kind);
+    const kind = z.enum(["model", "image", "output", "native"]).parse(req.body.kind);
     if (!req.file) throw new HttpError(400, "Choose a file.");
-    let validated;
-    try { validated = await validateRenderUpload(req.file.buffer, req.file.originalname, kind); }
-    catch (error) { throw new HttpError(400, (error as Error).message); }
-    const id = randomUUID(), orgId = (req as any).orgId;
-    const storageBytes = validated.resources.reduce((sum, resource) => sum + resource.buffer.length, 0);
-    await assertStorageQuota(orgId, storageBytes);
-    const privateDir = new ObjectStorageService().getPrivateObjectDir();
-    const resources: Record<string, StoredResource> = {}, urls: Record<string, string> = {};
-    // No database transaction is held during network uploads. Immutable files
-    // are attached atomically only after every resource has uploaded.
-    const written: string[] = [];
-    try {
-      for (const [index, resource] of Array.from(validated.resources.entries())) {
-        const fullPath = `${privateDir}/render-workspaces/${orgId}/${document.id}/${id}/${index}`;
-        const { bucketName, objectName } = parseObjectPath(fullPath);
-        await objectStorageClient.bucket(bucketName).file(objectName).save(resource.buffer, { resumable: false, metadata: { contentType: resource.mime } });
-        written.push(fullPath); resources[resource.name] = { path: fullPath, mime: resource.mime, sha256: sha256(resource.buffer) };
-        urls[resource.name] = `${base}/files/${id}/content?resource=${encodeURIComponent(resource.name)}`;
-      }
-      const descriptor = { id, name: req.file.originalname, kind, format: validated.format, url: urls[validated.root],
-        resources: urls, byteSize: req.file.size, storageBytes, triangles: validated.triangles, texturePixels: validated.texturePixels, imageAspect: validated.imageAspect };
-      await renderStore.addFile(document.id, descriptor, resources);
-      res.status(201).json(descriptor);
-    } catch (error) {
-      await Promise.allSettled(written.map(fullPath => {
-        const { bucketName, objectName } = parseObjectPath(fullPath);
-        return objectStorageClient.bucket(bucketName).file(objectName).delete({ ignoreNotFound: true });
-      }));
-      throw error;
-    }
+    res.status(201).json(await saveUpload(req, document, req.file.buffer, req.file.originalname, kind));
   }));
   const streamResource = async (req: Request, res: Response, objectRoute: boolean) => {
     uuid.parse(req.params.fileId);

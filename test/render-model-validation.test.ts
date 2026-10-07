@@ -12,7 +12,7 @@ describe("protected model import validation", () => {
     expect(validated.resources[0].buffer.equals(bytes)).toBe(true);
   });
   it("fails explicitly for native SketchUp, truncation, unsupported extensions and external textures", async () => {
-    await expect(validateRenderUpload(Buffer.from("sketchup"), "room.skp", "model")).rejects.toThrow(/Export SketchUp/);
+    await expect(validateRenderUpload(Buffer.from("sketchup"), "room.skp", "model")).rejects.toThrow(/desktop helper/);
     await expect(validateRenderUpload(measuredRoomGLB().subarray(0, 60), "room.glb", "model")).rejects.toThrow(/Invalid GLB/);
     await expect(validateRenderUpload(measuredRoomGLB({ images: [{ uri: "https://example.com/private.png" }] }), "room.glb", "model")).rejects.toThrow(/self-contained/);
     await expect(validateRenderUpload(measuredRoomGLB({ extensionsUsed: ["KHR_draco_mesh_compression"] }), "room.glb", "model")).rejects.toThrow(/unsupported/);

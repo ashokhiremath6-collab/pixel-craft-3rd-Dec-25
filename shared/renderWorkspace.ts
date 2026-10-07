@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const RENDER_LIMITS = {
   uploadBytes: 50 * 1024 * 1024,
+  nativeUploadBytes: 100 * 1024 * 1024,
   expandedBytes: 100 * 1024 * 1024,
   packageEntries: 150,
   distinctAssets: 20,
@@ -41,6 +42,19 @@ export const sceneAssetSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Artwork requires physical width and height." });
   }
 });
+export const sceneCameraSchema = z.object({
+  type: z.enum(["perspective", "orthographic"]),
+  position: vectorSchema, target: vectorSchema, up: vectorSchema,
+  fov: finite.min(5).max(150), orthoHeight: finite.positive().max(100000),
+  aspect: finite.min(.1).max(10),
+});
+export const sketchupImportSchema = z.object({
+  version: z.literal(1), format: z.literal("pixelcraft-sketchup"),
+  sourceUnits: z.literal("m"), sourceUpAxis: z.enum(["y", "z"]),
+  camera: sceneCameraSchema,
+  componentNames: z.array(z.string().max(150)).max(500).default([]),
+});
+export type SketchupImport = z.infer<typeof sketchupImportSchema>;
 export const sceneManifestSchema = z.object({
   version: z.literal(1),
   mode: z.literal("scene"),
@@ -55,15 +69,7 @@ export const sceneManifestSchema = z.object({
     expectedMeters: finite.positive().max(100000),
   })).max(20),
   unitsConfirmed: z.boolean(),
-  camera: z.object({
-    type: z.enum(["perspective", "orthographic"]),
-    position: vectorSchema,
-    target: vectorSchema,
-    up: vectorSchema,
-    fov: finite.min(5).max(150),
-    orthoHeight: finite.positive().max(100000),
-    aspect: finite.min(.1).max(10),
-  }),
+  camera: sceneCameraSchema,
   lighting: z.object({
     exposure: finite.min(.1).max(5),
     ambient: finite.min(0).max(5),
@@ -94,10 +100,11 @@ export type SceneManifest = z.infer<typeof sceneManifestSchema>;
 export type SceneAsset = z.infer<typeof sceneAssetSchema>;
 export type RenderManifest = z.infer<typeof renderManifestSchema>;
 export type RenderFile = {
-  id: string; name: string; kind: "model" | "image" | "output";
-  format: "glb" | "obj" | "image"; url: string; resources: Record<string, string>;
+  id: string; name: string; kind: "model" | "image" | "output" | "native";
+  format: "glb" | "obj" | "image" | "skp"; url: string; resources: Record<string, string>;
   byteSize: number; storageBytes?: number; triangles: number; texturePixels: number;
   imageAspect?: number;
+  sketchup?: SketchupImport;
 };
 export type RenderRevision = {
   id: string; documentId: string; parentId: string | null; status: "candidate" | "accepted" | "discarded";

@@ -1,12 +1,13 @@
 import path from "node:path";
 import yauzl from "yauzl";
 import sharp from "sharp";
-import { RENDER_LIMITS } from "@shared/renderWorkspace";
+import { RENDER_LIMITS, sketchupImportSchema, type SketchupImport } from "@shared/renderWorkspace";
 
 export type PackageResource = { name: string; buffer: Buffer; mime: string };
 export type ValidatedRenderUpload = {
-  format: "glb" | "obj" | "image"; root: string; resources: PackageResource[];
+  format: "glb" | "obj" | "image" | "skp"; root: string; resources: PackageResource[];
   triangles: number; texturePixels: number; imageAspect?: number;
+  sketchup?: SketchupImport;
 };
 export function safeResourceName(name: string): string {
   const value = name.replace(/\\/g, "/");
@@ -49,7 +50,7 @@ async function unzip(buffer: Buffer): Promise<Map<string, Buffer>> {
           }
           if (entry.fileName.endsWith("/")) { safeResourceName(entry.fileName.slice(0, -1)); zip.readEntry(); return; }
           const name = safeResourceName(entry.fileName);
-          if (!/\.(obj|mtl|png|jpe?g|webp)$/i.test(name)) throw new Error(`Unsupported packaged resource: ${name}`);
+          if (!/\.(obj|glb|mtl|png|jpe?g|webp)$/i.test(name) && name !== "pixelcraft.json") throw new Error(`Unsupported packaged resource: ${name}`);
           if (resources.has(name)) throw new Error("Duplicate resource names are not permitted.");
           bytes += entry.uncompressedSize;
           if (bytes > RENDER_LIMITS.expandedBytes || entry.uncompressedSize > RENDER_LIMITS.uploadBytes ||
@@ -75,8 +76,16 @@ async function unzip(buffer: Buffer): Promise<Map<string, Buffer>> {
   });
 }
 export async function validateRenderUpload(buffer: Buffer, filename: string, kind: string): Promise<ValidatedRenderUpload> {
-  if (!buffer.length || buffer.length > RENDER_LIMITS.uploadBytes) throw new Error("Maximum upload size is 50 MB.");
-  if (/\.skp$/i.test(filename)) throw new Error("Export SketchUp as GLB or an OBJ/MTL/texture ZIP. Native .skp is not supported.");
+  const maximum = kind === "native" ? RENDER_LIMITS.nativeUploadBytes : RENDER_LIMITS.uploadBytes;
+  if (!buffer.length || buffer.length > maximum) throw new Error(kind === "native" ? "Maximum native SketchUp size is 100 MB." : "Maximum upload size is 50 MB.");
+  if (kind === "native") {
+    if (!/\.skp$/i.test(filename) || !buffer.subarray(0, 128).toString("utf16le").includes("SketchUp Model")) {
+      throw new Error("Choose an original SketchUp .skp file. It will be stored unchanged and must be converted using the desktop helper.");
+    }
+    return { format: "skp", root: "original.skp", resources: [{ name: "original.skp", buffer, mime: "application/octet-stream" }],
+      triangles: 0, texturePixels: 0 };
+  }
+  if (/\.skp$/i.test(filename)) throw new Error("Use native SketchUp import, then send a converted model using the desktop helper. A .skp cannot be rendered directly.");
   if (kind !== "model") {
     const stats = await imageStats(buffer);
     return { format: "image", root: "image", resources: [{ name: "image", buffer, mime: stats.mime }],
@@ -145,8 +154,25 @@ export async function validateRenderUpload(buffer: Buffer, filename: string, kin
   }
   if (!/\.(zip|obj)$/i.test(filename)) throw new Error("Upload a .glb or .zip containing one OBJ, its MTL and textures.");
   const entries = /\.obj$/i.test(filename) ? new Map([[safeResourceName(filename), buffer]]) : await unzip(buffer);
+  let sketchup: SketchupImport | undefined;
+  const metadata = entries.get("pixelcraft.json");
+  if (metadata) {
+    if (metadata.length > 128 * 1024) throw new Error("SketchUp camera metadata is too large.");
+    sketchup = sketchupImportSchema.parse(JSON.parse(metadata.toString("utf8")));
+  }
+  const glbs = Array.from(entries.keys()).filter(name => /\.glb$/i.test(name));
   const objs = Array.from(entries.keys()).filter(name => /\.obj$/i.test(name));
+  if (glbs.length) {
+    if (glbs.length !== 1 || objs.length || Array.from(entries.keys()).some(name => name !== glbs[0] && name !== "pixelcraft.json")) {
+      throw new Error("A GLB package must contain one self-contained GLB and optional pixelcraft.json only.");
+    }
+    if (sketchup && sketchup.sourceUpAxis !== "y") throw new Error("GLB helper metadata must use Y-up.");
+    const glb = await validateRenderUpload(entries.get(glbs[0])!, glbs[0], "model");
+    return { ...glb, sketchup, resources: [...glb.resources, ...(metadata ? [{ name: "pixelcraft.json", buffer: metadata, mime: "application/json" }] : []),
+      { name: "_original.zip", buffer, mime: "application/zip" }] };
+  }
   if (objs.length !== 1) throw new Error("Package must contain exactly one OBJ model.");
+  if (sketchup && sketchup.sourceUpAxis !== "z") throw new Error("SketchUp OBJ helper metadata must use Z-up.");
   const root = objs[0]; let triangles = 0, texturePixels = 0;
   let vertices = 0;
   for (const line of entries.get(root)!.toString("utf8").split(/\r?\n/)) {
@@ -176,7 +202,7 @@ export async function validateRenderUpload(buffer: Buffer, filename: string, kin
         }
       }
     }
-    let mime = "text/plain";
+    let mime = name === "pixelcraft.json" ? "application/json" : "text/plain";
     if (/\.(png|jpe?g|webp)$/i.test(name)) {
       const stats = await imageStats(data); texturePixels += stats.pixels; mime = stats.mime;
     }
@@ -184,7 +210,7 @@ export async function validateRenderUpload(buffer: Buffer, filename: string, kin
   }
   enforceBudget(triangles, texturePixels);
   if (/\.zip$/i.test(filename)) resources.push({ name: "_original.zip", buffer, mime: "application/zip" });
-  return { format: "obj", root, resources, triangles, texturePixels };
+  return { format: "obj", root, resources, triangles, texturePixels, sketchup };
 }
 function enforceBudget(triangles: number, pixels: number) {
   if (triangles > RENDER_LIMITS.triangles || pixels > RENDER_LIMITS.texturePixels) {

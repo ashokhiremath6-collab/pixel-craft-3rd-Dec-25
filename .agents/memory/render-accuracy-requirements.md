@@ -22,3 +22,9 @@ The user requested both supported model exports and native SketchUp/Google Drive
 **Why:** The user explicitly asked to allow both options after selecting export-first. This expands import planning beyond the local final-render approval, but does not authorize paid services or third-party transfer of design files.
 
 **How to apply:** Plan both input paths into the same immutable scene/version workflow. Do not advertise native import as render-ready without a functioning conversion solution, and never substitute photo-based AI reconstruction for source geometry.
+
+On 2026-10-07, the user explicitly approved a desktop SketchUp helper for native conversion, alongside direct exported-model intake. This is not approval for a server-side SketchUp SDK, an external converter, or a render farm.
+
+**Why:** Designers have desktop SketchUp on Mac or Windows, and the user selected the desktop-helper option after requesting both import paths.
+
+**How to apply:** Use the designer's installed SketchUp exporter and normal app sign-in. Preserve the native original and require review of the converted geometry, camera and measurements before acceptance. Be explicit about exporter/material limitations and desktop-host verification still needed.
