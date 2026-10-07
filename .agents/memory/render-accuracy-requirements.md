@@ -40,3 +40,9 @@ The designer's reported setup on 2026-10-07 is SketchUp 2022 with Enscape alread
 **Why:** This offers an existing native-scene rendering route without the impractical OBJ export or another renderer purchase.
 
 **How to apply:** Prefer a test render using the installed compatible Enscape version before proposing new infrastructure. Do not assume the latest Enscape supports SketchUp 2022, or claim that an Enscape-to-app automation bridge is already implemented or approved.
+
+The user reports that the current Enscape renders are not good enough in quality.
+
+**Why:** Faster transfer into the app would not resolve the visual-quality problem if the same scene and renderer settings remain unchanged.
+
+**How to apply:** Inspect and benchmark an actual lobby render against the supplied references before recommending an Enscape-based production integration. Separate render quality, geometric fidelity and workflow speed; do not promise that automation alone improves all three.
