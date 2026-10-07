@@ -28,3 +28,9 @@ On 2026-10-07, the user explicitly approved a desktop SketchUp helper for native
 **Why:** Designers have desktop SketchUp on Mac or Windows, and the user selected the desktop-helper option after requesting both import paths.
 
 **How to apply:** Use the designer's installed SketchUp exporter and normal app sign-in. Preserve the native original and require review of the converted geometry, camera and measurements before acceptance. Be explicit about exporter/material limitations and desktop-host verification still needed.
+
+The user reported on 2026-10-07 that OBJ export takes at least an hour and is not practical. A native-file workflow must not depend on repeating that slow manual export.
+
+**Why:** Accepting an original for storage did not provide the usable native rendering workflow the user expected.
+
+**How to apply:** Clearly distinguish file acceptance from geometry decoding and rendering. Check available native SketchUp renderers and faster, instance-preserving handoffs before recommending another export. New renderer licences or native conversion infrastructure still require explicit approval.
