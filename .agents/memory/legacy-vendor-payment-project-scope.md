@@ -14,3 +14,9 @@ Payments belong to their assigned project, not to every project that employs the
 **Why:** The user reported a large Delville payment being counted in Shamrock because the contractor serves both projects. Correcting the account must not delete the genuine payment.
 
 **How to apply:** Preserve the payment and its original ownership. Never broaden explicit project attribution using vendor membership or a bank reference alone; require vendor/workspace matching for legacy reference inference.
+
+Determine sole-project legacy ownership from all of the vendor's project links, not only projects visible to the caller.
+
+**Why:** A client authorized for just one of a vendor's several projects would otherwise appear to be the vendor's sole-project client and inherit unrelated unassigned transactions.
+
+**How to apply:** Apply the same inference rule to Client portal payments, invoices and vendor lists. Authorize the selected project first, then filter financial records; caller visibility must not change ownership inference.

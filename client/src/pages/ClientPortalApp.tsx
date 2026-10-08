@@ -607,14 +607,14 @@ const fmtInr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionD
 function VendorLedgerTab({ projectId }: { projectId: string }) {
   const [selectedVendorId, setSelectedVendorId] = useState("");
 
-  const { data: vendors = [], isLoading: vendorsLoading } = useQuery<LedgerVendor[]>({
+  const { data: vendors = [], isLoading: vendorsLoading, isError: vendorsError, refetch: reloadVendors } = useQuery<LedgerVendor[]>({
     queryKey: ['/api/client-portal', projectId, 'vendors-for-ledger'],
-    queryFn: () => fetch(`/api/client-portal/${projectId}/vendors-for-ledger`).then(r => r.json()),
+    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/vendors-for-ledger`)).json(),
   });
 
-  const { data: ledgerData, isLoading: ledgerLoading } = useQuery<{ invoices: LedgerInvoice[]; payments: LedgerPayment[] }>({
+  const { data: ledgerData, isLoading: ledgerLoading, isError: ledgerError, refetch: reloadLedger } = useQuery<{ invoices: LedgerInvoice[]; payments: LedgerPayment[] }>({
     queryKey: ['/api/client-portal', projectId, 'vendor-ledger', selectedVendorId],
-    queryFn: () => fetch(`/api/client-portal/${projectId}/vendor-ledger/${selectedVendorId}`).then(r => r.json()),
+    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/vendor-ledger/${selectedVendorId}`)).json(),
     enabled: !!selectedVendorId,
   });
 
@@ -642,7 +642,9 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
           <CardDescription className="text-sm">Choose a vendor to view their ledger</CardDescription>
         </CardHeader>
         <CardContent className="p-4 pt-0">
-          {vendorsLoading ? (
+          {vendorsError ? (
+            <div role="alert" className="text-sm text-destructive">Could not load this project's vendors. <Button variant="outline" size="sm" onClick={() => reloadVendors()}>Retry</Button></div>
+          ) : vendorsLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading vendors…</div>
           ) : vendors.length === 0 ? (
             <p className="text-sm text-muted-foreground">No vendor transactions recorded yet.</p>
@@ -659,7 +661,9 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
 
       {selectedVendorId && (
         <>
-          {ledgerLoading ? (
+          {ledgerError ? (
+            <div role="alert" className="text-sm text-destructive">Could not load this project's vendor ledger. <Button variant="outline" size="sm" onClick={() => reloadLedger()}>Retry</Button></div>
+          ) : ledgerLoading ? (
             <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
           ) : (
             <>
@@ -748,9 +752,9 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
 function PaymentsSummaryTab({ projectId }: { projectId: string }) {
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
 
-  const { data: allPayments = [], isLoading } = useQuery<SummaryPayment[]>({
+  const { data: allPayments = [], isLoading, isError, refetch } = useQuery<SummaryPayment[]>({
     queryKey: ['/api/client-portal', projectId, 'payments-summary'],
-    queryFn: () => fetch(`/api/client-portal/${projectId}/payments-summary`).then(r => r.json()),
+    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/payments-summary`)).json(),
   });
 
   const vendorMap = allPayments.reduce((acc, p) => {
@@ -769,6 +773,7 @@ function PaymentsSummaryTab({ projectId }: { projectId: string }) {
     return s;
   });
 
+  if (isError) return <div role="alert" className="text-sm text-destructive">Could not load this project's payments. <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button></div>;
   if (isLoading) return <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
 
   return (
@@ -1064,8 +1069,8 @@ function PaymentsSection({ projectId }: { projectId: string }) {
           <TabsTrigger value="summary">Payments Summary</TabsTrigger>
           <TabsTrigger value="requests">Payment Requests</TabsTrigger>
         </TabsList>
-        <TabsContent value="ledger"><VendorLedgerTab projectId={projectId} /></TabsContent>
-        <TabsContent value="summary"><PaymentsSummaryTab projectId={projectId} /></TabsContent>
+        <TabsContent value="ledger"><VendorLedgerTab key={projectId} projectId={projectId} /></TabsContent>
+        <TabsContent value="summary"><PaymentsSummaryTab key={projectId} projectId={projectId} /></TabsContent>
         <TabsContent value="requests"><PaymentRequestsTab projectId={projectId} /></TabsContent>
       </Tabs>
     </div>
