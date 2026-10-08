@@ -30,8 +30,8 @@ import bcrypt from "bcrypt";
 import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import { paymentsForProject } from "@shared/vendorPaymentScope";
-import { getProjectCostAccounting } from "./projectCostAccounting";
 import { getClientPortalAccounts } from "./clientPortalAccounts";
+import { getProjectCostAccounting } from "./projectCostAccounting";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import {
@@ -19389,14 +19389,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   // ── Client Portal: Vendor Ledger & Payments Summary ──────────────────────────
 
   // GET /api/client-portal/:projectId/vendors-for-ledger
-  // Returns only vendors with attributable transactions in the selected project.
+  // Returns only selected-project vendors (read-only, client-accessible).
   app.get("/api/client-portal/:projectId/vendors-for-ledger", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.orgId;
       if (!orgId) return res.status(403).json({ error: "Access denied" });
       const { projectId } = req.params;
       const { eq, and } = await import("drizzle-orm");
-      const { projectClients, vendors, projects } = await import("@shared/schema");
+      const { projects } = await import("@shared/schema");
 
       const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
@@ -19413,8 +19413,9 @@ Return your response in the following JSON format only (no markdown, no code blo
           return res.status(403).json({ error: "Access denied" });
         }
       } else if (!await checkProjectFeature(req, res, projectId, "accounts")) return;
-      const records = await getClientPortalAccounts(orgId, projectId);
-      res.json(records.vendors);
+
+      const ledger = await getClientPortalAccounts(orgId, projectId);
+      res.json(ledger.vendors);
     } catch (err) {
       console.error("GET /api/client-portal/:projectId/vendors-for-ledger error:", err);
       res.status(500).json({ error: "Failed to fetch vendors" });
@@ -19422,14 +19423,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // GET /api/client-portal/:projectId/vendor-ledger/:vendorId
-  // Returns only this project's invoices and payments for the selected vendor.
+  // Returns selected-project invoices + safely attributed payments, read-only.
   app.get("/api/client-portal/:projectId/vendor-ledger/:vendorId", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.orgId;
       if (!orgId) return res.status(403).json({ error: "Access denied" });
       const { projectId, vendorId } = req.params;
       const { eq, and } = await import("drizzle-orm");
-      const { projectClients, vendors, projects } = await import("@shared/schema");
+      const { projects } = await import("@shared/schema");
 
       const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
@@ -19447,13 +19448,14 @@ Return your response in the following JSON format only (no markdown, no code blo
         }
       } else if (!await checkProjectFeature(req, res, projectId, "accounts")) return;
 
-      const [vendor] = await db.select().from(vendors)
-        .where(and(eq(vendors.id, vendorId), eq(vendors.orgId, orgId)))
-        .limit(1);
-      if (!vendor) return res.status(403).json({ error: "Access denied" });
-
-      const { invoices, payments } = await getClientPortalAccounts(orgId, projectId, vendorId);
-      res.json({ invoices, payments });
+      const ledger = await getClientPortalAccounts(orgId, projectId);
+      if (!ledger.vendors.some(vendor => vendor.id === vendorId)) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+      res.json({
+        invoices: ledger.invoices.filter(invoice => invoice.vendorId === vendorId),
+        payments: ledger.payments.filter(payment => payment.vendorId === vendorId),
+      });
     } catch (err) {
       console.error("GET /api/client-portal/:projectId/vendor-ledger/:vendorId error:", err);
       res.status(500).json({ error: "Failed to fetch vendor ledger" });
@@ -19461,14 +19463,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // GET /api/client-portal/:projectId/payments-summary
-  // Returns payments attributable to this project, never all workspace payments.
+  // Returns only selected-project payments with vendor names.
   app.get("/api/client-portal/:projectId/payments-summary", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.orgId;
       if (!orgId) return res.status(403).json({ error: "Access denied" });
       const { projectId } = req.params;
-      const { eq, and, desc } = await import("drizzle-orm");
-      const { projectClients, vendors, projects, vendorPayments } = await import("@shared/schema");
+      const { eq, and } = await import("drizzle-orm");
+      const { projects } = await import("@shared/schema");
 
       const userRoleRow = await getActiveRoleRecord(req);
       const role = userRoleRow?.role?.toLowerCase();
@@ -19486,11 +19488,16 @@ Return your response in the following JSON format only (no markdown, no code blo
         }
       } else if (!await checkProjectFeature(req, res, projectId, "accounts")) return;
 
-      const { payments } = await getClientPortalAccounts(orgId, projectId);
-      res.json(payments.map(payment => ({
-        id: payment.id, vendorId: payment.vendorId, vendorName: payment.vendorName,
-        paymentDate: payment.paymentDate, paymentReference: payment.paymentReference,
-        amount: payment.amount, paymentMethod: payment.paymentMethod, notes: payment.notes,
+      const ledger = await getClientPortalAccounts(orgId, projectId);
+      res.json(ledger.payments.map(payment => ({
+        id: payment.id,
+        vendorId: payment.vendorId,
+        vendorName: payment.vendorName,
+        paymentDate: payment.paymentDate,
+        paymentReference: payment.paymentReference,
+        amount: payment.amount,
+        paymentMethod: payment.paymentMethod,
+        notes: payment.notes,
       })));
     } catch (err) {
       console.error("GET /api/client-portal/:projectId/payments-summary error:", err);

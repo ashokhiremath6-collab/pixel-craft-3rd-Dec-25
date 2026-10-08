@@ -604,22 +604,24 @@ interface SummaryPayment { id: string; vendorId: string; vendorName: string; pay
 const fmtInr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // ── Vendor Ledger Tab ─────────────────────────────────────────────────────────
-function VendorLedgerTab({ projectId }: { projectId: string }) {
+export function VendorLedgerTab({ projectId }: { projectId: string }) {
   const [selectedVendorId, setSelectedVendorId] = useState("");
+  const { user } = useAuth();
 
   const { data: vendors = [], isLoading: vendorsLoading, isError: vendorsError, refetch: reloadVendors } = useQuery<LedgerVendor[]>({
-    queryKey: ['/api/client-portal', projectId, 'vendors-for-ledger'],
-    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/vendors-for-ledger`)).json(),
+    queryKey: ['/api/client-portal', projectId, 'vendors-for-ledger', user?.orgId, user?.id],
+    queryFn: () => apiRequest("GET", `/api/client-portal/${projectId}/vendors-for-ledger`).then(r => r.json()),
   });
 
+  const vendorIsAvailable = vendors.some(vendor => vendor.id === selectedVendorId);
   const { data: ledgerData, isLoading: ledgerLoading, isError: ledgerError, refetch: reloadLedger } = useQuery<{ invoices: LedgerInvoice[]; payments: LedgerPayment[] }>({
-    queryKey: ['/api/client-portal', projectId, 'vendor-ledger', selectedVendorId],
-    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/vendor-ledger/${selectedVendorId}`)).json(),
-    enabled: !!selectedVendorId,
+    queryKey: ['/api/client-portal', projectId, 'vendor-ledger', selectedVendorId, user?.orgId, user?.id],
+    queryFn: () => apiRequest("GET", `/api/client-portal/${projectId}/vendor-ledger/${selectedVendorId}`).then(r => r.json()),
+    enabled: !!selectedVendorId && vendorIsAvailable && !vendorsError,
   });
 
-  const invoices: LedgerInvoice[] = ledgerData?.invoices ?? [];
-  const payments: LedgerPayment[] = ledgerData?.payments ?? [];
+  const invoices: LedgerInvoice[] = vendorIsAvailable && !ledgerError ? ledgerData?.invoices ?? [] : [];
+  const payments: LedgerPayment[] = vendorIsAvailable && !ledgerError ? ledgerData?.payments ?? [] : [];
 
   // Build running balance entries
   type LedgerRow = { id: string; date: Date; type: 'invoice' | 'payment'; reference: string; description: string; debit: number; credit: number; balance: number; };
@@ -643,7 +645,7 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
         </CardHeader>
         <CardContent className="p-4 pt-0">
           {vendorsError ? (
-            <div role="alert" className="text-sm text-destructive">Could not load this project's vendors. <Button variant="outline" size="sm" onClick={() => reloadVendors()}>Retry</Button></div>
+            <div role="alert" className="text-sm text-destructive">Unable to load vendors for this project. <Button variant="outline" size="sm" onClick={() => reloadVendors()}>Retry</Button></div>
           ) : vendorsLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading vendors…</div>
           ) : vendors.length === 0 ? (
@@ -659,10 +661,10 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
         </CardContent>
       </Card>
 
-      {selectedVendorId && (
+      {selectedVendorId && vendorIsAvailable && !vendorsError && (
         <>
           {ledgerError ? (
-            <div role="alert" className="text-sm text-destructive">Could not load this project's vendor ledger. <Button variant="outline" size="sm" onClick={() => reloadLedger()}>Retry</Button></div>
+            <div role="alert" className="text-sm text-destructive">Unable to load the ledger for this project. <Button variant="outline" size="sm" onClick={() => reloadLedger()}>Retry</Button></div>
           ) : ledgerLoading ? (
             <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
           ) : (
@@ -749,12 +751,13 @@ function VendorLedgerTab({ projectId }: { projectId: string }) {
 }
 
 // ── Payments Summary Tab ──────────────────────────────────────────────────────
-function PaymentsSummaryTab({ projectId }: { projectId: string }) {
+export function PaymentsSummaryTab({ projectId }: { projectId: string }) {
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
+  const { user } = useAuth();
 
   const { data: allPayments = [], isLoading, isError, refetch } = useQuery<SummaryPayment[]>({
-    queryKey: ['/api/client-portal', projectId, 'payments-summary'],
-    queryFn: async () => (await apiRequest("GET", `/api/client-portal/${projectId}/payments-summary`)).json(),
+    queryKey: ['/api/client-portal', projectId, 'payments-summary', user?.orgId, user?.id],
+    queryFn: () => apiRequest("GET", `/api/client-portal/${projectId}/payments-summary`).then(r => r.json()),
   });
 
   const vendorMap = allPayments.reduce((acc, p) => {
@@ -773,7 +776,7 @@ function PaymentsSummaryTab({ projectId }: { projectId: string }) {
     return s;
   });
 
-  if (isError) return <div role="alert" className="text-sm text-destructive">Could not load this project's payments. <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button></div>;
+  if (isError) return <div role="alert" className="text-sm text-destructive">Unable to load payments for this project. <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button></div>;
   if (isLoading) return <div className="flex items-center justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
 
   return (
