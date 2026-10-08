@@ -114,7 +114,7 @@ export default function SettingsPage() {
     enabled: isAdmin,
   });
 
-  const { data: allAssignments, isLoading: assignmentsLoading, isError: assignmentsError } = useQuery<UserProjectAssignment[]>({
+  const { data: allAssignments, isLoading: assignmentsLoading, isError: assignmentsError } = useQuery<Array<UserProjectAssignment & { features: ProjectFeatureKey[]; featuresExplicit: boolean }>>({
     queryKey: ["/api/user-project-assignments"],
     enabled: isAdmin,
   });
@@ -1497,6 +1497,9 @@ export default function SettingsPage() {
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                         {projects.map((project) => {
                           const isAssigned = isUserAssignedToProject(pm.id, project.id);
+                          const assignment = allAssignments?.find(a => a.userId === pm.id && a.projectId === project.id);
+                          const needsAccess = isAssigned && !assignment?.featuresExplicit;
+                          const noAccess = isAssigned && assignment?.featuresExplicit && assignment.features.length === 0;
                           const isMutating = assignProjectMutation.isPending || unassignProjectMutation.isPending;
                           return (
                             <div
@@ -1513,7 +1516,17 @@ export default function SettingsPage() {
                               />
                               <label htmlFor={`${pm.id}-${project.id}`} className="text-sm cursor-pointer flex-1">
                                 {project.projectName}
+                                {needsAccess && <span className="block text-xs text-amber-700 dark:text-amber-400">Access not configured</span>}
+                                {noAccess && <span className="block text-xs text-muted-foreground">No features enabled</span>}
                               </label>
+                              {needsAccess && (
+                                <Button
+                                  variant="outline" size="sm" disabled={isMutating}
+                                  onClick={() => handleOpenEditAssignmentFeatures(pm.id, project.id, project.projectName, pm.role ?? "designer")}
+                                >
+                                  Configure access
+                                </Button>
+                              )}
                               {isAssigned && (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>

@@ -56,3 +56,11 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+// Admin access changes happen in another user's session. Project selectors must
+// not retain their old list indefinitely after the saved permissions change.
+queryClient.setQueryDefaults(["/api/projects"], {
+  staleTime: 30 * 1000,
+  refetchInterval: 60 * 1000,
+  refetchOnWindowFocus: true,
+});

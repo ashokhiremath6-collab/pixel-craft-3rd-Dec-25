@@ -39,7 +39,9 @@ export function useProjectFeatureAccess() {
   } = useQuery<FeatureAccessResponse>({
     queryKey: ["/api/project-feature-access/me"],
     enabled: !!user && !isAdmin,
-    staleTime: 2 * 60 * 1000, // 2-minute cache
+    staleTime: 30 * 1000,
+    refetchInterval: 60 * 1000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 

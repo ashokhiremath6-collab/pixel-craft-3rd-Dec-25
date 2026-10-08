@@ -31,6 +31,7 @@ import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import { paymentsForProject } from "@shared/vendorPaymentScope";
 import { getClientPortalAccounts } from "./clientPortalAccounts";
+import { getWorkspaceAssignmentAccess } from "./projectAssignmentAccess";
 import { getProjectCostAccounting } from "./projectCostAccounting";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
@@ -1864,11 +1865,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/user-project-assignments", requireAdminOnly, async (req, res) => {
     try {
       const orgId = (req as any).orgId as string | null;
-      const currentUserId = (req.user as any).id as string;
-      const workspaceProjects = await storage.getProjectsForUser(currentUserId, "admin", orgId);
-      const workspaceProjectIds = new Set(workspaceProjects.map(project => project.id));
-      const assignments = await storage.getAllUserProjectAssignments();
-      res.json(assignments.filter(assignment => workspaceProjectIds.has(assignment.projectId)));
+      if (!orgId) return res.status(400).json({ error: "An active workspace is required" });
+      res.json(await getWorkspaceAssignmentAccess(orgId));
     } catch (error) {
       console.error('Get all user project assignments error:', error);
       res.status(500).json({ error: "Failed to fetch user project assignments" });
@@ -1879,11 +1877,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { userId } = req.params;
       const orgId = (req as any).orgId as string | null;
-      const currentUserId = (req.user as any).id as string;
-      const workspaceProjects = await storage.getProjectsForUser(currentUserId, "admin", orgId);
-      const workspaceProjectIds = new Set(workspaceProjects.map(project => project.id));
-      const assignments = await storage.getUserProjectAssignments(userId);
-      res.json(assignments.filter(assignment => workspaceProjectIds.has(assignment.projectId)));
+      if (!orgId) return res.status(400).json({ error: "An active workspace is required" });
+      res.json(await getWorkspaceAssignmentAccess(orgId, userId));
     } catch (error) {
       console.error('Get user project assignments error:', error);
       res.status(500).json({ error: "Failed to fetch user project assignments" });
@@ -2010,11 +2005,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!project || project.orgId !== orgId) {
         return res.status(404).json({ error: "Project not found" });
       }
-      // Verify an assignment exists in the active workspace.
+      // Legacy null-org assignments inherit only their verified project's workspace.
       const assignments = await storage.getUserProjectAssignments(userId);
-      const assigned = assignments.find(a => a.projectId === projectId && a.orgId === orgId);
+      const assigned = assignments.find(a => a.projectId === projectId && (a.orgId === orgId || a.orgId == null));
       if (!assigned) {
         return res.status(404).json({ error: "Assignment not found" });
+      }
+      if (!await storage.getUserRoleForOrg(userId, orgId)) {
+        return res.status(404).json({ error: "User not found in this workspace" });
       }
       const perm = await storage.setProjectFeaturePermission(userId, projectId, orgId, features);
       const roleRecord = await storage.getUserRoleForOrg(userId, orgId);
@@ -3094,9 +3092,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       // Verify the user is actually assigned to this project
       const assignments = await storage.getUsersAssignedToProject(projectId);
-      const assigned = assignments.find(a => a.userId === userId);
+      const assigned = assignments.find(a => a.userId === userId && (a.orgId === orgId || a.orgId == null));
       if (!assigned) {
         return res.status(404).json({ error: "User not assigned to this project" });
+      }
+      if (!await storage.getUserRoleForOrg(userId, orgId)) {
+        return res.status(404).json({ error: "User not found in this workspace" });
       }
       const { features } = req.body;
       if (!Array.isArray(features)) {

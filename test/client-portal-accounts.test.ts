@@ -196,4 +196,46 @@ describe("Client portal financial project isolation", () => {
     const original = await agent.get(paths(ids.projectA)[2]);
     expect(original.body.some((row: any) => row.paymentReference === "PROJECT-B")).toBe(false);
   });
+
+  it("shows missing legacy access settings and exposes the project after an admin explicitly saves them", async () => {
+    await db.update(userRoles).set({ role: "admin" }).where(eq(userRoles.userId, ids.outsider));
+    await db.insert(userProjectAssignments).values({
+      userId: ids.staff, projectId: ids.projectB, orgId: null, assignedBy: ids.outsider,
+    });
+    try {
+      const admin = await login(outsiderEmail);
+      const staff = await login(staffEmail);
+      const assignments = await admin.get(`/api/user-project-assignments/${ids.staff}`);
+      expect(assignments.status).toBe(200);
+      const legacy = assignments.body.find((row: any) => row.projectId === ids.projectB);
+      expect(legacy.featuresExplicit).toBe(false);
+      expect(legacy.features).toEqual([]);
+      const before = await staff.get("/api/projects");
+      expect(before.status).toBe(200);
+      expect(before.body.some((row: any) => row.id === ids.projectB)).toBe(false);
+
+      const save = await admin.patch(`/api/user-project-assignments/${ids.staff}/${ids.projectB}/features`)
+        .send({ features: ["projects", "accounts"] });
+      expect(save.status, JSON.stringify(save.body)).toBe(200);
+      const after = await staff.get("/api/projects");
+      expect(after.body.map((row: any) => row.id)).toEqual([ids.projectB]);
+      const configured = await admin.get("/api/user-project-assignments");
+      expect(configured.body.find((row: any) => row.userId === ids.staff && row.projectId === ids.projectB).featuresExplicit).toBe(true);
+
+      // Exercise the actual Settings "Edit access" endpoint too.
+      const revoke = await admin.patch(`/api/projects/${ids.projectB}/members/${ids.staff}/features`)
+        .send({ features: [] });
+      expect(revoke.status).toBe(200);
+      const empty = await admin.get(`/api/user-project-assignments/${ids.staff}`);
+      const revoked = empty.body.find((row: any) => row.projectId === ids.projectB);
+      expect(revoked.featuresExplicit).toBe(true);
+      expect(revoked.features).toEqual([]);
+      expect((await staff.get("/api/projects")).body.some((row: any) => row.id === ids.projectB)).toBe(false);
+
+      expect((await admin.patch(`/api/user-project-assignments/${ids.staff}/${ids.projectOtherOrg}/features`)
+        .send({ features: ["projects"] })).status).toBe(404);
+    } finally {
+      await db.update(userRoles).set({ role: "client" }).where(eq(userRoles.userId, ids.outsider));
+    }
+  });
 });
