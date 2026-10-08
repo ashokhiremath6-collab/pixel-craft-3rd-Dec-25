@@ -384,6 +384,7 @@ describe("vendor payment import API", () => {
     await db.delete(vendorPayments).where(inArray(vendorPayments.vendorId, [vendorAId, vendorBId, vendorCId]));
     await db.delete(userProjectFeaturePermissions).where(eq(userProjectFeaturePermissions.userId, projectManagerId));
     await db.delete(userProjectAssignments).where(eq(userProjectAssignments.userId, projectManagerId));
+    await db.delete(projectVendors).where(inArray(projectVendors.vendorId, [vendorAId, vendorBId, vendorCId]));
     await db.delete(vendors).where(inArray(vendors.id, [vendorAId, vendorBId, vendorCId]));
     await db.delete(vendorCategories).where(inArray(vendorCategories.id, [categoryAId, categoryBId]));
     await db.delete(projects).where(inArray(projects.id, [projectId, inaccessibleProjectId]));
@@ -628,6 +629,42 @@ describe("vendor payment import API", () => {
       await db.update(userProjectFeaturePermissions).set({ features: ["accounts"] })
         .where(eq(userProjectFeaturePermissions.userId, projectManagerId));
     }
+  });
+
+  it("scopes summary totals by payment project even when the vendor serves both projects", async () => {
+    const agent = await login(adminEmail);
+    const paymentId = randomUUID();
+    const reference = `SUMMARY-${paymentId}`;
+    await db.insert(projectVendors).values({
+      projectId: inaccessibleProjectId,
+      vendorId: vendorAId,
+      orgId: orgAId,
+    });
+    await db.insert(vendorPayments).values({
+      id: paymentId,
+      vendorId: vendorAId,
+      orgId: orgAId,
+      projectId: inaccessibleProjectId,
+      paymentDate: "2026-09-10",
+      paymentReference: reference,
+      amount: "21800000.00",
+      paymentMethod: "bank_transfer",
+      createdBy: adminId,
+    });
+
+    const otherProject = await agent.get("/api/payments/all").query({ projectId });
+    expect(otherProject.status, JSON.stringify(otherProject.body)).toBe(200);
+    expect(otherProject.body.some((payment: any) => payment.id === paymentId)).toBe(false);
+
+    const owningProject = await agent.get("/api/payments/all").query({ projectId: inaccessibleProjectId });
+    expect(owningProject.status, JSON.stringify(owningProject.body)).toBe(200);
+    expect(owningProject.body.find((payment: any) => payment.id === paymentId)).toMatchObject({
+      projectId: inaccessibleProjectId,
+      amount: "21800000.00",
+    });
+    const manager = await login(projectManagerEmail);
+    const blocked = await manager.get("/api/payments/all").query({ projectId: inaccessibleProjectId });
+    expect(blocked.status).toBe(403);
   });
 
   it("allows a Project Manager with Accounts access to add a ledger payment", async () => {

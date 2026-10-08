@@ -29,6 +29,7 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcrypt";
 import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
+import { paymentsForProject } from "@shared/vendorPaymentScope";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import {
@@ -10230,7 +10231,10 @@ If you cannot find any total amount at all, respond with:
     try {
       const userId = (req.user as any).id;
       const role = await getActiveRequestRole(req);
-      const orgId = (req.user as any).orgId;
+      const orgId = (req as any).orgId;
+      if (!orgId) return res.status(400).json({ error: "Select a workspace to view payments." });
+      const projectId = typeof req.query.projectId === "string" ? req.query.projectId : "";
+      if (projectId && !await checkProjectFeature(req, res, projectId, "accounts")) return;
       const rawPayments = await storage.getAllPaymentsWithVendors(orgId);
       // Deduplicate: same vendor + same payment_reference → keep earliest
       const seenAll = new Map<string, boolean>();
@@ -10241,11 +10245,15 @@ If you cannot find any total amount at all, respond with:
         return true;
       });
       const accessibleVendorIds = await storage.getAccessibleVendorIds(userId, role);
-      if (accessibleVendorIds === null) {
-        return res.json(payments);
-      }
-      const filtered = payments.filter((pay: any) => accessibleVendorIds.has(pay.vendorId));
-      res.json(filtered);
+      const filtered = accessibleVendorIds === null
+        ? payments
+        : payments.filter((pay: any) => accessibleVendorIds.has(pay.vendorId));
+      if (!projectId || filtered.length === 0) return res.json(filtered);
+      const { projectVendors: pv } = await import("@shared/schema");
+      const linkedProjects = await db.selectDistinct({ vendorId: pv.vendorId, projectId: pv.projectId })
+        .from(pv)
+        .where(inArray(pv.vendorId, Array.from(new Set(filtered.map(payment => payment.vendorId)))));
+      res.json(paymentsForProject(filtered, projectId, linkedProjects));
     } catch (error) {
       console.error('Error fetching all payments:', error);
       res.status(500).json({ error: "Failed to fetch all payments" });

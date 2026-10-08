@@ -25,7 +25,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { insertVendorInvoiceSchema, insertVendorPaymentSchema } from "@shared/schema";
-import type { Vendor, VendorInvoice, VendorPayment, Project, PaymentRequest, ProjectVendor } from "@shared/schema";
+import type { Vendor, VendorInvoice, VendorPayment, Project, PaymentRequest } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
 import { format } from "date-fns";
 import { useAuth } from "@/hooks/useAuth";
@@ -276,16 +276,14 @@ export default function AccountsPage() {
     }
   }, [projects, selectedProjectId]);
 
-  // All payments fetched at page level so both Summary tab can use it
+  // Scope the summary at the API; separate cache entries prevent stale project totals.
   const { data: allPayments = [] } = useQuery<Array<VendorPayment & { vendorName: string }>>({
-    queryKey: ['/api/payments/all'],
-  });
-
-  // Fetch project-vendor links for the selected project (so Vendor Ledger dropdown
-  // shows vendors quoted/linked to this project, not just those with a payment.projectId set)
-  const { data: projectVendorLinks = [] } = useQuery<ProjectVendor[]>({
-    queryKey: ['/api/project-vendors/project', selectedProjectId],
-    enabled: !!selectedProjectId,
+    queryKey: ['/api/payments/all', selectedProjectId],
+    queryFn: async () => {
+      const query = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
+      const response = await apiRequest("GET", `/api/payments/all${query}`);
+      return response.json();
+    },
   });
 
   // Build project name lookup
@@ -293,11 +291,6 @@ export default function AccountsPage() {
     acc[p.id] = p.projectName;
     return acc;
   }, {} as Record<string, string>);
-
-  // Vendor IDs linked to the selected project via the project-vendor junction table
-  const projectVendorIds: Set<string> | null = selectedProjectId
-    ? new Set(projectVendorLinks.map(pv => pv.vendorId).filter((id): id is string => !!id))
-    : null;
 
   // Vendor list for the Ledger dropdown — show all org vendors so users
   // can view/record invoices for any vendor, regardless of whether it has
@@ -1875,14 +1868,8 @@ export default function AccountsPage() {
         <TabsContent value="summary" className="space-y-3">
           <PaymentsSummary
             projectId={selectedProjectId}
-            projectVendorIds={projectVendorIds}
             allPayments={allPayments}
             projects={projects}
-            confirmedRequestRefs={new Set(
-              paymentRequestsList
-                .filter(pr => pr.projectId === selectedProjectId && pr.status === 'confirmed')
-                .map(pr => pr.clientUtr || `PR-${pr.id.substring(0, 8).toUpperCase()}`)
-            )}
           />
         </TabsContent>
 
@@ -2741,13 +2728,11 @@ export default function AccountsPage() {
 
 interface PaymentsSummaryProps {
   projectId: string;
-  projectVendorIds: Set<string> | null;
   allPayments: Array<VendorPayment & { vendorName: string }>;
   projects: Project[];
-  confirmedRequestRefs?: Set<string>;
 }
 
-function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, confirmedRequestRefs }: PaymentsSummaryProps) {
+function PaymentsSummary({ projectId, allPayments, projects }: PaymentsSummaryProps) {
   const { toast } = useToast();
   const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
 
@@ -2757,15 +2742,9 @@ function PaymentsSummary({ projectId, projectVendorIds, allPayments, projects, c
     return acc;
   }, {} as Record<string, string>);
 
-  // Filter payments by project: match via vendor-project junction table, projectId stamped on the payment,
-  // or UTR matching a confirmed payment request for this project (backward-compat for pre-fix entries)
-  const filteredPayments = projectVendorIds === null
-    ? allPayments
-    : allPayments.filter(p =>
-        projectVendorIds.has(p.vendorId) ||
-        (p as any).projectId === projectId ||
-        (confirmedRequestRefs && p.paymentReference && confirmedRequestRefs.has(p.paymentReference))
-      );
+  // The API scopes payments to this project, including safe legacy attribution.
+  // Do not widen that result merely because a vendor works on multiple projects.
+  const filteredPayments = allPayments;
 
   // Group filtered payments by vendor
   const vendorPayments = filteredPayments.reduce((acc, payment) => {
