@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcrypt";
 import { randomUUID } from "crypto";
 import { eq, inArray } from "drizzle-orm";
@@ -10,8 +10,10 @@ import {
   activityLog, organisations, projectClients, projects, projectVendors,
   userProjectAssignments, userProjectFeaturePermissions, userRoles, users,
   vendorCategories, vendorInvoices, vendorPayments, vendors,
+  drawings, drawingRevisions, drawingCategories, rooms,
 } from "../shared/schema";
 import { createTestApp } from "./helpers/createTestApp";
+import * as objectStorage from "../server/objectStorage";
 
 describe("Client portal financial project isolation", () => {
   const ids = {
@@ -105,7 +107,11 @@ describe("Client portal financial project isolation", () => {
   }, 30000);
 
   afterAll(async () => {
+    vi.restoreAllMocks();
     await db.delete(activityLog).where(inArray(activityLog.userId, userIds));
+    await db.delete(drawings).where(inArray(drawings.orgId, orgIds));
+    await db.delete(rooms).where(inArray(rooms.orgId, orgIds));
+    await db.delete(drawingCategories).where(inArray(drawingCategories.orgId, orgIds));
     await db.delete(vendorInvoices).where(inArray(vendorInvoices.vendorId, vendorIds));
     await db.delete(vendorPayments).where(inArray(vendorPayments.vendorId, vendorIds));
     await db.delete(projectVendors).where(inArray(projectVendors.vendorId, vendorIds));
@@ -238,4 +244,92 @@ describe("Client portal financial project isolation", () => {
       await db.update(userRoles).set({ role: "client" }).where(eq(userRoles.userId, ids.outsider));
     }
   });
+
+  it("supports isolated permission drawing uploads, rooms, categories, revisions, viewing and deletion", async () => {
+    await db.update(userProjectFeaturePermissions).set({ features: ["accounts", "permission_drawings"] })
+      .where(eq(userProjectFeaturePermissions.userId, ids.staff));
+    const staff = await login(staffEmail);
+    const realFetch = globalThis.fetch;
+    const uploadUrl = "https://storage.googleapis.com/permission-test/uploads/permission-fixture";
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      String(input) === uploadUrl ? Promise.resolve(new Response("", { status: 200 })) : realFetch(input, init));
+    vi.spyOn(objectStorage.ObjectStorageService.prototype, "getObjectEntityUploadURL").mockResolvedValue(uploadUrl);
+    const deleteFile = vi.fn(async () => {});
+    vi.spyOn(objectStorage.ObjectStorageService.prototype, "getObjectEntityFile").mockResolvedValue({
+      bucket: { name: "permission-test" }, name: "uploads/permission-fixture", delete: deleteFile,
+    } as any);
+    vi.spyOn(objectStorage.ObjectStorageService.prototype, "trySetObjectEntityAclPolicy").mockResolvedValue("/objects/uploads/permission-fixture");
+    vi.spyOn(objectStorage, "signObjectURL").mockResolvedValue("https://example.com/permission-fixture.pdf");
+    try {
+      const selector = await staff.get("/api/projects?feature=permission_drawings");
+      expect(selector.status, JSON.stringify(selector.body)).toBe(200);
+      expect(selector.body.map((row: any) => row.id).sort()).toEqual([ids.projectA, ids.projectB].sort());
+      expect((await staff.get("/api/projects")).body).toEqual([]);
+      expect((await staff.get("/api/projects?feature=invalid_feature")).status).toBe(400);
+      const category = await staff.post("/api/working-drawings/categories").send({ name: `Permission category ${tag}` });
+      expect(category.status, JSON.stringify(category.body)).toBe(201);
+      const room = await staff.post("/api/working-drawings/rooms")
+        .send({ projectId: ids.projectA, name: `Permission lobby ${tag}`, roomType: "Interior" });
+      expect(room.status, JSON.stringify(room.body)).toBe(201);
+      expect((await staff.get(`/api/working-drawings/rooms?projectId=${ids.projectA}`)).status).toBe(200);
+      const upload = await staff.post("/api/working-drawings/upload-batch")
+        .field("projectId", ids.projectA).field("drawingType", "permission")
+        .field("roomId", room.body.id).field("category", category.body.name)
+        .attach("files", Buffer.from("%PDF-1.4\nfixture"), { filename: "permission.pdf", contentType: "application/pdf" });
+      expect(upload.status, JSON.stringify(upload.body)).toBe(200);
+      expect(upload.body.results[0].success, JSON.stringify(upload.body)).toBe(true);
+      const drawingId = upload.body.results[0].drawingId;
+      const list = await staff.get(`/api/working-drawings?projectId=${ids.projectA}&drawingType=permission`);
+      expect(list.status).toBe(200);
+      expect(list.body.map((row: any) => row.id)).toEqual([drawingId]);
+      expect(list.body[0].drawingType).toBe("permission");
+      expect(list.body[0].latestRevision.revisionLetter).toBe("A");
+      expect((await staff.get(`/api/working-drawings?projectId=${ids.projectA}&drawingType=invalid`)).status).toBe(400);
+      expect((await staff.get(`/api/working-drawings?projectId=${ids.projectOtherOrg}&drawingType=permission`)).status).toBe(403);
+      const rename = await staff.patch(`/api/working-drawings/${drawingId}`).send({ title: "Authority submission", category: "Building", roomId: null });
+      expect(rename.status).toBe(200);
+      expect(rename.body.title).toBe("Authority submission");
+      const revision = await staff.post(`/api/working-drawings/${drawingId}/revisions`)
+        .attach("file", Buffer.from("%PDF-1.4\nrevision"), { filename: "permission-B.pdf", contentType: "application/pdf" });
+      expect(revision.status, JSON.stringify(revision.body)).toBe(200);
+      const history = await staff.get(`/api/working-drawings/${drawingId}/revisions`);
+      expect(history.status).toBe(200);
+      expect(history.body.map((row: any) => row.revisionLetter).sort()).toEqual(["A", "B"]);
+      expect(history.body.find((row: any) => row.revisionLetter === "A").state).toBe("superseded");
+      const latest = history.body.find((row: any) => row.revisionLetter === "B");
+      const view = await staff.get(`/api/working-drawings/${drawingId}/view-url/${latest.id}`);
+      expect(view.status, JSON.stringify(view.body)).toBe(200);
+      expect(view.body.fileName).toBe("permission-B.pdf");
+      const state = await staff.patch(`/api/working-drawings/${drawingId}/revisions/${latest.id}/state`).send({ state: "draft" });
+      expect(state.status).toBe(200);
+      expect((await staff.patch(`/api/working-drawings/${drawingId}/revisions/${latest.id}/state`)
+        .send({ state: "approved" })).status).toBe(403);
+      await db.update(userRoles).set({ role: "designer" }).where(eq(userRoles.userId, ids.staff));
+      expect((await staff.patch(`/api/working-drawings/${drawingId}/revisions/${latest.id}/state`)
+        .send({ state: "approved" })).status).toBe(200);
+      const client = await login();
+      expect((await client.delete(`/api/working-drawings/${drawingId}`)).status).toBe(403);
+      // A Working-only checklist cannot read, change or delete Permission drawings.
+      await db.update(userProjectFeaturePermissions).set({ features: ["working_drawings"] })
+        .where(eq(userProjectFeaturePermissions.userId, ids.staff));
+      for (const path of [
+        `/api/working-drawings?projectId=${ids.projectA}&drawingType=permission`,
+        `/api/working-drawings/${drawingId}/revisions`,
+        `/api/working-drawings/${drawingId}/view-url/${latest.id}`,
+      ]) expect((await staff.get(path)).status).toBe(403);
+      expect((await staff.patch(`/api/working-drawings/${drawingId}`).send({ title: "Forbidden change" })).status).toBe(403);
+      expect((await staff.delete(`/api/working-drawings/${drawingId}`)).status).toBe(403);
+      expect((await staff.get(`/api/working-drawings?projectId=${ids.projectA}&drawingType=working`)).body).toEqual([]);
+      await db.update(userProjectFeaturePermissions).set({ features: ["permission_drawings"] })
+        .where(eq(userProjectFeaturePermissions.userId, ids.staff));
+      expect((await staff.delete(`/api/working-drawings/${drawingId}`)).status).toBe(200);
+      expect(deleteFile).toHaveBeenCalledTimes(2);
+      expect((await db.select().from(drawingRevisions).where(eq(drawingRevisions.drawingId, drawingId))).length).toBe(0);
+      expect((await staff.delete(`/api/working-drawings/rooms/${room.body.id}?projectId=${ids.projectA}`)).status).toBe(200);
+      expect((await staff.delete(`/api/working-drawings/categories/${category.body.id}`)).status).toBe(200);
+    } finally {
+      vi.restoreAllMocks();
+      await db.update(userRoles).set({ role: "project_manager" }).where(eq(userRoles.userId, ids.staff));
+    }
+  }, 30000);
 });

@@ -428,7 +428,7 @@ function DrawingTableRow({ drawing, onView, onDelete, onMoveCategory, onHistory,
   onMoveCategory: (d: DrawingRow) => void;
   onHistory: (d: DrawingRow) => void;
   onRename: (id: string, title: string) => void;
-  drawingType?: "working" | "concept";
+  drawingType?: "working" | "concept" | "permission";
 }) {
   const [, setLocation] = useLocation();
   const rev = drawing.latestRevision;
@@ -581,7 +581,7 @@ function GroupSection({ label, count, drawings, defaultOpen, onView, onDelete, o
   label: string; count: number; drawings: DrawingRow[]; defaultOpen: boolean;
   onView: (d: DrawingRow) => void; onDelete: (d: DrawingRow) => void; onMoveCategory: (d: DrawingRow) => void;
   onHistory: (d: DrawingRow) => void; onRename: (id: string, title: string) => void;
-  drawingType?: "working" | "concept";
+  drawingType?: "working" | "concept" | "permission";
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const isEmpty = drawings.length === 0;
@@ -784,7 +784,7 @@ function UploadBatchDialog({ open, onOpenChange, rooms, projectId, onComplete, c
   projectId: string;
   onComplete: () => void;
   customCategories: DrawingCategory[];
-  drawingType?: "working" | "concept";
+  drawingType?: "working" | "concept" | "permission";
 }) {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1012,7 +1012,7 @@ function UploadBatchDialog({ open, onOpenChange, rooms, projectId, onComplete, c
 
 // ── Main page ────────────────────────────────────────────────────────────────
 
-export default function WorkingDrawingsPage({ drawingType = "working" }: { drawingType?: "working" | "concept" }) {
+export default function WorkingDrawingsPage({ drawingType = "working" }: { drawingType?: "working" | "concept" | "permission" }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const search = useSearch();
@@ -1035,7 +1035,36 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
   const [newCategory, setNewCategory] = useState("");
   const [customCategoryInput, setCustomCategoryInput] = useState("");
 
-  const { data: projects = [] } = useQuery<Project[]>({ queryKey: ["/api/projects"] });
+  useEffect(() => {
+    setSearchText("");
+    setViewMode("room");
+    setViewingDrawing(null);
+    setViewerUrl(null);
+    setManageOpen(false);
+    setManageCatsOpen(false);
+    setNewCatName("");
+    setUploadOpen(false);
+    setDeletingRoom(null);
+    setDeletingDrawing(null);
+    setMovingDrawing(null);
+    setHistoryDrawing(null);
+    setNewCategory("");
+    setCustomCategoryInput("");
+  }, [drawingType]);
+
+  const projectFeature = drawingType === "concept"
+    ? "concept_drawings"
+    : drawingType === "permission"
+      ? "permission_drawings"
+      : "working_drawings";
+  const { data: projects = [] } = useQuery<Project[]>({
+    queryKey: ["/api/projects", drawingType],
+    queryFn: async () => {
+      const res = await apiRequest("GET", `/api/projects?feature=${projectFeature}`);
+      if (!res.ok) throw new Error("Failed to fetch projects");
+      return res.json();
+    },
+  });
   const activeProjectId = filterProjectId || (sortProjectsForDropdown(projects)[0]?.id ?? "");
 
   const roomsKey = ["/api/working-drawings/rooms", activeProjectId];
@@ -1353,7 +1382,13 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
       <div className="border-b bg-background px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-semibold">{drawingType === "concept" ? "Concept Drawings" : "Working Drawings"}</h1>
+            <h1 className="text-lg font-semibold">
+              {drawingType === "concept"
+                ? "Concept Drawings"
+                : drawingType === "permission"
+                  ? "Permission drawings"
+                  : "Working Drawings"}
+            </h1>
             {activeProject && <p className="text-sm text-muted-foreground mt-0.5">{activeProject.projectName}</p>}
           </div>
           <div className="flex items-center gap-2 flex-wrap">

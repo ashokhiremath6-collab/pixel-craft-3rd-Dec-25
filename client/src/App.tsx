@@ -59,6 +59,7 @@ const ClientAccessPage = lazy(() => import("@/pages/ClientAccessPage"));
 const MoodboardsPage = lazy(() => import("@/pages/MoodboardsPage"));
 const WorkingDrawingsPage = lazy(() => import("@/pages/WorkingDrawingsPage"));
 const ConceptDrawingsPage = lazy(() => import("@/pages/ConceptDrawingsPage"));
+const PermissionDrawingsPage = lazy(() => import("@/pages/PermissionDrawingsPage"));
 const RendersPage = lazy(() => import("@/pages/RendersPage"));
 const AccountsPage = lazy(() => import("@/pages/AccountsPage"));
 const CataloguePage = lazy(() => import("@/pages/CataloguePage"));
@@ -145,6 +146,9 @@ export function Router({ previewRole, readOnlyPreview = false }: { previewRole?:
       )} />
       <Route path="/working-drawings" component={() => (
         <FeatureAccessGate feature="working_drawings" previewRole={previewRole}><WorkingDrawingsPage /></FeatureAccessGate>
+      )} />
+      <Route path="/permission-drawings" component={() => (
+        <FeatureAccessGate feature="permission_drawings" previewRole={previewRole}><PermissionDrawingsPage /></FeatureAccessGate>
       )} />
       <Route path="/concept-drawings" component={() => (
         <FeatureAccessGate feature="concept_drawings" previewRole={previewRole}><ConceptDrawingsPage /></FeatureAccessGate>

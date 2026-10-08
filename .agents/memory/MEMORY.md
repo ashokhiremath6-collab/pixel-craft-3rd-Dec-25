@@ -18,6 +18,7 @@
 - [Always use req.orgId for org scoping — never storage.getUser().orgId](req-orgid-source-of-truth.md) — requireAuth now stamps req.orgId from the session; use that in every route. storage.getUser().orgId returns the user's home org from DB and ignores workspace switching, causing cross-org leakage.
 - [Durable deletion across DB and object storage](durable-object-deletion.md) — mark records pending and hide them before retryable object cleanup; SQL rollback cannot undo file deletion.
 - [Project feature access boundaries](project-feature-access-boundaries.md) — feature checklists limit staff entry per project; active-workspace roles still cap edits, while portal roles keep existing project rules.
+- [Drawing section parity](drawing-section-parity.md) — Permission drawings mirrors Working Drawings; keep records/access separate and selectors scoped to the current drawing feature.
 - [Legacy home-workspace roles](legacy-home-workspace-roles.md) — null-org roles may apply only to the user's home workspace; explicit workspace roles always win.
 - [Vitest DOM coverage configuration](vitest-oxc-jsx.md) — this Vitest/Vite setup needs OXC automatic JSX and first-party test globs for browser-style tests.
 - [Client access authority](client-access-authority.md) — project_clients is the only Client portal authorization source; project contact emails must never grant or restore access.

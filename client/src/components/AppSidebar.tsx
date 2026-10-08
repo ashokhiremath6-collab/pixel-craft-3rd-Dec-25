@@ -49,6 +49,7 @@ const mainItems: NavigationItem[] = [
   { title: "Renders",              url: "/renders",           icon: Sparkles,      feature: "renders" },
   { title: "Concept Drawings",     url: "/concept-drawings",  icon: Lightbulb,     feature: "concept_drawings" },
   { title: "Working Drawings",     url: "/working-drawings",  icon: PenTool,       feature: "working_drawings" },
+  { title: "Permission drawings",  url: "/permission-drawings", icon: PenTool,       feature: "permission_drawings" },
   { title: "Vendors by Category",  url: "/vendors",           icon: Users,         feature: "vendors" },
   { title: "Comparative Quotes",   url: "/quotes",            icon: BarChart3,     feature: "comparative_quotes" },
   { title: "Unit Rate Quotes",     url: "/unit-rates",        icon: DollarSign,    feature: "unit_rate_quotes" },

@@ -33,6 +33,7 @@ import { paymentsForProject } from "@shared/vendorPaymentScope";
 import { getClientPortalAccounts } from "./clientPortalAccounts";
 import { getWorkspaceAssignmentAccess } from "./projectAssignmentAccess";
 import { getProjectCostAccounting } from "./projectCostAccounting";
+import { DRAWING_FEATURES, drawingFeatureForType, parseDrawingType } from "@shared/drawingTypes";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import {
@@ -2609,10 +2610,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // boundaries are enforced inside getProjectsForUser by role + active org).
       const allProjects = await storage.getProjectsForUser(userId, role, activeOrgId);
 
-      // Feature enforcement: filter to projects where 'projects' feature is enabled.
+      // Each section can request its own project selector without requiring
+      // unrelated access to the general Projects section.
+      const requestedFeature = req.query.feature ?? "projects";
+      const { isProjectFeatureKey } = await import("@shared/projectFeatures");
+      if (!isProjectFeatureKey(requestedFeature)) return res.status(400).json({ error: "Invalid project feature" });
       const { getEffectiveFeatureContext, hasFeatureOnProject } = await import("./projectFeatureAccess");
       const featureCtx = await getEffectiveFeatureContext(req);
-      const projects = allProjects.filter((p: any) => hasFeatureOnProject(featureCtx, p.id, "projects"));
+      const projects = allProjects.filter((p: any) => hasFeatureOnProject(featureCtx, p.id, requestedFeature));
 
       res.json(projects);
     } catch (error) {
@@ -17055,13 +17060,20 @@ Return your response in the following JSON format only (no markdown, no code blo
 
   // ── Working Drawings ─────────────────────────────────────────────────────────
 
+  async function checkDrawingAreaAccess(req: any, res: any, projectId: string) {
+    const context = await getEffectiveFeatureContext(req);
+    if (DRAWING_FEATURES.some(feature => hasFeatureOnProject(context, projectId, feature))) return true;
+    res.status(403).json({ error: "Drawing features not enabled for this project" });
+    return false;
+  }
+
   // GET /api/working-drawings/rooms?projectId=xxx
   app.get("/api/working-drawings/rooms", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { projectId } = req.query as { projectId?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "orgId and projectId required" });
-      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
+      if (!await checkDrawingAreaAccess(req, res, projectId)) return;
       const result = await storage.getRoomsForProject(orgId, projectId);
       res.json(result);
     } catch (err) {
@@ -17070,18 +17082,20 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // GET /api/working-drawings?projectId=xxx&search=yyy&drawingType=working|concept
+  // GET /api/working-drawings?projectId=xxx&search=yyy&drawingType=working|concept|permission
   app.get("/api/working-drawings", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const role = req.user?.role;
+      const role = await getActiveRequestRole(req);
       const { projectId, search, drawingType } = req.query as { projectId?: string; search?: string; drawingType?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "orgId and projectId required" });
       if (drawingType === 'concept' && role === 'project_manager') return res.status(403).json({ error: "Forbidden" });
       // Feature check based on drawing type.
-      const wdFeature = drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const type = parseDrawingType(drawingType);
+      if (!type) return res.status(400).json({ error: "Invalid drawingType" });
+      const wdFeature = drawingFeatureForType(type);
       if (!await checkProjectFeature(req, res, projectId, wdFeature)) return;
-      const result = await storage.getDrawingsForProject(orgId, projectId, search || undefined, drawingType || 'working');
+      const result = await storage.getDrawingsForProject(orgId, projectId, search || undefined, type);
       res.json(result);
     } catch (err) {
       console.error("GET /api/working-drawings error:", err);
@@ -17090,7 +17104,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // POST /api/working-drawings/rooms — create room
-  app.post("/api/working-drawings/rooms", requireAuth, async (req: any, res) => {
+  app.post("/api/working-drawings/rooms", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
@@ -17101,7 +17115,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const { projectId, name, roomType } = parsed.data;
-      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
+      if (!await checkDrawingAreaAccess(req, res, projectId)) return;
       const result = await storage.createRoom(orgId, projectId, { name, roomType });
       res.status(201).json(result);
     } catch (err: any) {
@@ -17114,7 +17128,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // PATCH /api/working-drawings/rooms/:id — rename / retype room
-  app.patch("/api/working-drawings/rooms/:id", requireAuth, async (req: any, res) => {
+  app.patch("/api/working-drawings/rooms/:id", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
@@ -17128,7 +17142,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { eq, and: andOp } = await import("drizzle-orm");
       const [roomRow] = await patchRoomDb.select().from(roomsTable).where(andOp(eq(roomsTable.id, id), eq(roomsTable.orgId, orgId)));
       if (!roomRow) return res.status(404).json({ error: "Room not found" });
-      if (!await checkProjectFeature(req, res, roomRow.projectId, "working_drawings")) return;
+      if (!await checkDrawingAreaAccess(req, res, roomRow.projectId)) return;
       const result = await storage.updateRoom(id, orgId, { name: name.trim(), roomType: roomType.trim() });
       if (!result) return res.status(404).json({ error: "Room not found" });
       res.json(result);
@@ -17142,13 +17156,13 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // DELETE /api/working-drawings/rooms/:id — safe delete (blocked if drawings exist)
-  app.delete("/api/working-drawings/rooms/:id", requireAuth, async (req: any, res) => {
+  app.delete("/api/working-drawings/rooms/:id", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
       const { projectId } = req.query as { projectId?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "projectId required" });
-      if (!await checkProjectFeature(req, res, projectId, "working_drawings")) return;
+      if (!await checkDrawingAreaAccess(req, res, projectId)) return;
       const result = await storage.deleteRoom(id, orgId, projectId);
       if (!result.success) {
         return res.status(409).json({ error: `This room has ${result.drawingCount} drawing${result.drawingCount === 1 ? "" : "s"} — move or remove them first.`, drawingCount: result.drawingCount });
@@ -17161,7 +17175,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // PATCH /api/working-drawings/:drawingId — update mutable fields (category, title)
-  app.patch("/api/working-drawings/:drawingId", requireAuth, async (req: any, res) => {
+  app.patch("/api/working-drawings/:drawingId", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { drawingId } = req.params;
@@ -17175,7 +17189,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
       // Feature check based on drawing type.
-      const patchDrawingFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const patchDrawingFeature = drawingFeatureForType(drawing.drawingType);
       if (!await checkProjectFeature(req, res, drawing.projectId, patchDrawingFeature)) return;
 
       const updates: Record<string, unknown> = {};
@@ -17188,6 +17202,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       if ("roomId" in req.body) {
         // Allow null (unassign) or a non-empty string (assign to room)
         updates.roomId = req.body.roomId === null || req.body.roomId === "" ? null : req.body.roomId;
+        if (updates.roomId) {
+          const { rooms } = await import("@shared/schema");
+          const [room] = await reqDb.select({ id: rooms.id }).from(rooms).where(and(
+            eq(rooms.id, updates.roomId as string), eq(rooms.orgId, orgId), eq(rooms.projectId, drawing.projectId),
+          ));
+          if (!room) return res.status(400).json({ error: "Room does not belong to this project" });
+        }
       }
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ error: "Nothing to update" });
@@ -17205,7 +17226,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // DELETE /api/working-drawings/:drawingId — permanently delete a drawing + its files
-  app.delete("/api/working-drawings/:drawingId", requireAuth, async (req: any, res) => {
+  app.delete("/api/working-drawings/:drawingId", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { drawingId } = req.params;
@@ -17219,7 +17240,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
       // Feature check based on drawing type.
-      const delDrawingFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const delDrawingFeature = drawingFeatureForType(drawing.drawingType);
       if (!await checkProjectFeature(req, res, drawing.projectId, delDrawingFeature)) return;
 
       const revisions = await reqDb.select({ filePath: dr.filePath })
@@ -17250,13 +17271,13 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // POST /api/working-drawings/upload-batch — upload multiple drawings at once
-  app.post("/api/working-drawings/upload-batch", requireAuth, drawingBatchUpload.array("files", 30), async (req: any, res) => {
+  app.post("/api/working-drawings/upload-batch", requireProjectManagerOrAdmin, drawingBatchUpload.array("files", 30), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const userId = req.user?.id;
       if (!orgId) return res.status(403).json({ error: "Forbidden" });
 
-      const role = req.user?.role;
+      const role = await getActiveRequestRole(req);
       const { projectId, roomId, category, state, titles, drawingType } = req.body;
       if (!projectId || !category) {
         return res.status(400).json({ error: "projectId and category are required" });
@@ -17265,8 +17286,17 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(403).json({ error: "Forbidden" });
       }
       // Feature check before upload.
-      const batchUploadFeature = drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const type = parseDrawingType(drawingType);
+      if (!type) return res.status(400).json({ error: "Invalid drawingType" });
+      const batchUploadFeature = drawingFeatureForType(type);
       if (!await checkProjectFeature(req, res, projectId, batchUploadFeature)) return;
+      if (roomId && roomId !== "__none__") {
+        const { rooms } = await import("@shared/schema");
+        const [room] = await db.select({ id: rooms.id }).from(rooms).where(and(
+          eq(rooms.id, roomId), eq(rooms.orgId, orgId), eq(rooms.projectId, projectId),
+        ));
+        if (!room) return res.status(400).json({ error: "Room does not belong to this project" });
+      }
 
       const files = req.files as Express.Multer.File[];
       if (!files || files.length === 0) return res.status(400).json({ error: "No files provided" });
@@ -17308,7 +17338,7 @@ Return your response in the following JSON format only (no markdown, no code blo
             title,
             category,
             discipline: "Interior",
-            drawingType: drawingType === 'concept' ? 'concept' : 'working',
+            drawingType: type,
             status: revisionState === "approved" ? "approved" : "planned",
             isTemplatePlaceholder: false,
             createdBy: userId,
@@ -17341,12 +17371,11 @@ Return your response in the following JSON format only (no markdown, no code blo
 
           // Log to activity feed so the dashboard shows this upload
           if (uploadUser) {
-            const drawingKind = drawingType === 'concept' ? 'concept drawing' : 'working drawing';
+            const drawingKind = `${type} drawing`;
             await storage.createActivity({
               userId: uploadUser.id,
               userName: uploadUserName,
               userEmail: uploadUser.email || '',
-          orgId: (req.user as any).orgId,
               activityType: 'working_drawing_upload' as any,
               orgId,
               fileName: file.originalname,
@@ -17355,7 +17384,7 @@ Return your response in the following JSON format only (no markdown, no code blo
                 drawingId,
                 projectId,
                 projectName: uploadProject?.projectName ?? null,
-                drawingType: drawingType === 'concept' ? 'concept' : 'working',
+                drawingType: type,
               },
             });
           }
@@ -17387,9 +17416,9 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawingForUrl] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawingForUrl) return res.status(404).json({ error: "Drawing not found" });
-      const viewUrlFeature = drawingForUrl.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const viewUrlFeature = drawingFeatureForType(drawingForUrl.drawingType);
       if (!await checkProjectFeature(req, res, drawingForUrl.projectId, viewUrlFeature)) return;
-      const rows = await reqDb.select().from(dr).where(and(eq(dr.id, revisionId), eq(dr.orgId, orgId)));
+      const rows = await reqDb.select().from(dr).where(and(eq(dr.id, revisionId), eq(dr.drawingId, drawingId), eq(dr.orgId, orgId)));
       if (!rows[0]) return res.status(404).json({ error: "Revision not found" });
       const filePath = rows[0].filePath;
       const objectStorageService = new ObjectStorageService();
@@ -17413,21 +17442,22 @@ Return your response in the following JSON format only (no markdown, no code blo
       const { db: reqDb } = await import("./db");
       const { drawingRevisions: dr, drawings: drawingsTable, users, drawingApprovals } = await import("@shared/schema");
       const { eq, and, desc } = await import("drizzle-orm");
-      const uploaders = users as typeof users;
-      const approvers = users as typeof users;
+      const { alias } = await import("drizzle-orm/pg-core");
+      const uploaders = alias(users, "revision_uploaders");
+      const approvers = alias(users, "revision_approvers");
       const [drawing] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
       // Feature check.
-      const getRevsFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const getRevsFeature = drawingFeatureForType(drawing.drawingType);
       if (!await checkProjectFeature(req, res, drawing.projectId, getRevsFeature)) return;
       const rows = await reqDb
         .select({
           rev: dr,
-          uploaderName: uploaders.name,
+          uploaderName: sql<string>`nullif(trim(concat(${uploaders.firstName}, ' ', ${uploaders.lastName})), '')`,
           uploaderFirst: uploaders.firstName,
           uploaderLast: uploaders.lastName,
-          approverName: approvers.name,
+          approverName: sql<string>`nullif(trim(concat(${approvers.firstName}, ' ', ${approvers.lastName})), '')`,
           approverFirst: approvers.firstName,
           approverLast: approvers.lastName,
           approvalComment: drawingApprovals.approvalComment,
@@ -17451,7 +17481,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // POST /api/working-drawings/:drawingId/revisions — upload a new revision file
-  app.post("/api/working-drawings/:drawingId/revisions", requireAuth, drawingBatchUpload.single("file"), async (req: any, res) => {
+  app.post("/api/working-drawings/:drawingId/revisions", requireProjectManagerOrAdmin, drawingBatchUpload.single("file"), async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const userId = req.user?.id;
@@ -17468,7 +17498,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (!drawing) return res.status(404).json({ error: "Drawing not found" });
       // Feature check before uploading revision.
-      const postRevFeature = drawing.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+      const postRevFeature = drawingFeatureForType(drawing.drawingType);
       if (!await checkProjectFeature(req, res, drawing.projectId, postRevFeature)) return;
 
       // Determine next revision letter
@@ -17538,7 +17568,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     try {
       const orgId = req.user?.orgId;
       const userId = req.user?.id;
-      const userRole = req.user?.role;
+      const userRole = await getActiveRequestRole(req);
       const { drawingId, revisionId } = req.params;
       const { state } = req.body;
       if (!orgId) return res.status(403).json({ error: "Forbidden" });
@@ -17559,7 +17589,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       const [drawingForRevState] = await reqDb.select().from(drawingsTable)
         .where(and(eq(drawingsTable.id, drawingId), eq(drawingsTable.orgId, orgId)));
       if (drawingForRevState) {
-        const revStateFeature = drawingForRevState.drawingType === 'concept' ? 'concept_drawings' : 'working_drawings';
+        const revStateFeature = drawingFeatureForType(drawingForRevState.drawingType);
         if (!await checkProjectFeature(req, res, drawingForRevState.projectId, revStateFeature)) return;
       }
 
@@ -17640,7 +17670,7 @@ Return your response in the following JSON format only (no markdown, no code blo
       // Require either drawing feature on at least one project.
       const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeature } = await import("./projectFeatureAccess");
       const catCtx = await getEffectiveFeatureContext(req);
-      if (!hasAnyFeature(catCtx, "working_drawings") && !hasAnyFeature(catCtx, "concept_drawings")) {
+      if (!DRAWING_FEATURES.some(feature => hasAnyFeature(catCtx, feature))) {
         return res.status(403).json({ error: "Drawing features not enabled on any project" });
       }
       const { eq } = await import("drizzle-orm");
@@ -17654,14 +17684,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // POST /api/working-drawings/categories — create a custom drawing category
-  app.post("/api/working-drawings/categories", requireAuth, async (req: any, res) => {
+  app.post("/api/working-drawings/categories", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       if (!orgId) return res.status(400).json({ error: "orgId required" });
       // Require either drawing feature on at least one project.
       const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeaturePost } = await import("./projectFeatureAccess");
       const postCatCtx = await getEffectiveFeatureContext(req);
-      if (!hasAnyFeaturePost(postCatCtx, "working_drawings") && !hasAnyFeaturePost(postCatCtx, "concept_drawings")) {
+      if (!DRAWING_FEATURES.some(feature => hasAnyFeaturePost(postCatCtx, feature))) {
         return res.status(403).json({ error: "Drawing features not enabled on any project" });
       }
       const parsed = parseBody(z.object({ name: z.string().trim().min(1, "name is required") }), req.body);
@@ -17678,14 +17708,14 @@ Return your response in the following JSON format only (no markdown, no code blo
   });
 
   // DELETE /api/working-drawings/categories/:id — delete a custom drawing category
-  app.delete("/api/working-drawings/categories/:id", requireAuth, async (req: any, res) => {
+  app.delete("/api/working-drawings/categories/:id", requireProjectManagerOrAdmin, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
       const { id } = req.params;
       // Require either drawing feature on at least one project.
       const { getEffectiveFeatureContext, hasFeatureOnAnyProject: hasAnyFeatureDel } = await import("./projectFeatureAccess");
       const delCatCtx = await getEffectiveFeatureContext(req);
-      if (!hasAnyFeatureDel(delCatCtx, "working_drawings") && !hasAnyFeatureDel(delCatCtx, "concept_drawings")) {
+      if (!DRAWING_FEATURES.some(feature => hasAnyFeatureDel(delCatCtx, feature))) {
         return res.status(403).json({ error: "Drawing features not enabled on any project" });
       }
       const { eq, and } = await import("drizzle-orm");
