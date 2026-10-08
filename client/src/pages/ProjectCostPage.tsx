@@ -14,13 +14,26 @@ import { useLocation } from "wouter";
 interface PaymentsByCategory {
   categoryName: string;
   totalPaid: number;
+  totalAccountedCost: number;
   vendorNames: string[];
+  missingInvoiceVendors: Array<{
+    vendorId: string;
+    vendorName: string;
+    paidAmount: number;
+    invoicedAmount: number;
+    uncoveredAmount: number;
+  }>;
 }
 
 interface InvoicesByCategory {
   categoryName: string;
   totalInvoiced: number;
   vendorNames: string[];
+}
+
+interface ProjectAccountingResponse {
+  paymentsByCategory: PaymentsByCategory[];
+  invoicesByCategory: InvoicesByCategory[];
 }
 
 interface QuotationData {
@@ -144,7 +157,7 @@ function SavedItemRow({ item, onSave, onDelete, canEdit }: EditableRowProps) {
           </span>
         )}
       </td>
-      <td className="px-3 py-1.5 align-middle" />
+      <td className="px-3 py-1.5 align-middle" colSpan={3} />
     </tr>
   );
 }
@@ -200,7 +213,7 @@ function NewItemRow({ onCommit, rowKey }: NewItemRowProps) {
           onBlur={handleBlur}
         />
       </td>
-      <td className="px-3 py-1.5 align-middle" />
+      <td className="px-3 py-1.5 align-middle" colSpan={3} />
     </tr>
   );
 }
@@ -228,17 +241,13 @@ export default function ProjectCostPage() {
     staleTime: 0,
   });
 
-  const { data: paymentsByCategory = [] } = useQuery<PaymentsByCategory[]>({
-    queryKey: ["/api/project-cost", selectedProjectId, "payments-by-category"],
+  const accountingQuery = useQuery<ProjectAccountingResponse>({
+    queryKey: ["/api/project-cost", selectedProjectId, "accounting"],
     enabled: !!selectedProjectId,
     staleTime: 0,
   });
-
-  const { data: invoicesByCategory = [] } = useQuery<InvoicesByCategory[]>({
-    queryKey: ["/api/project-cost", selectedProjectId, "invoices-by-category"],
-    enabled: !!selectedProjectId,
-    staleTime: 0,
-  });
+  const paymentsByCategory = accountingQuery.data?.paymentsByCategory ?? [];
+  const invoicesByCategory = accountingQuery.data?.invoicesByCategory ?? [];
 
   const createItemMutation = useMutation({
     mutationFn: (fields: { categoryName: string; vendorName: string; amount: string }) =>
@@ -337,27 +346,51 @@ export default function ProjectCostPage() {
         .map((i) => [i.categoryName.toLowerCase(), i])
     );
 
-    const rows = rootCategories.map((cat, idx) => {
+    const accountingCategoryNames = [
+      ...paymentsByCategory.map((item) => item.categoryName),
+      ...invoicesByCategory.map((item) => item.categoryName),
+    ].filter((name): name is string => Boolean(name));
+    const categoryMap = new Map(rootCategories.map((cat) => [cat.name.toLowerCase(), cat]));
+    accountingCategoryNames.forEach((name) => {
+      if (!categoryMap.has(name.toLowerCase())) {
+        categoryMap.set(name.toLowerCase(), {
+          id: `accounting-${name.toLowerCase()}`,
+          name,
+          parentId: null,
+        } as VendorCategory);
+      }
+    });
+    const displayCategories = Array.from(categoryMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+
+    const rows = displayCategories.map((cat, idx) => {
       const catQuotes = getSelectedQuotesForCategory(selectedProjectId, cat);
       const catTotal = catQuotes.reduce(
         (s, q) => s + effectiveAmount(q),
         0
       );
-      const vendorNames = [...new Set(catQuotes.map((q) => q.vendorName))];
-      // Fallback: if no selected quote, use actual vendor payments for this category
-      const paymentFallback = catTotal === 0
-        ? (paymentsByCatMap.get(cat.name.toLowerCase()) ?? null)
-        : null;
+      const paymentData = paymentsByCatMap.get(cat.name.toLowerCase()) ?? null;
       const invoiceData = invoicesByCatMap.get(cat.name.toLowerCase()) ?? null;
-      return { cat, catQuotes, catTotal, vendorNames, paymentFallback, invoiceData, idx: idx + 1 };
+      const vendorNames = Array.from(new Set([
+        ...catQuotes.map((q) => q.vendorName),
+        ...(paymentData?.vendorNames ?? []),
+        ...(invoiceData?.vendorNames ?? []),
+      ]));
+      const totalPaid = paymentData?.totalPaid ?? 0;
+      const totalAccountedCost = Math.max(
+        paymentData?.totalAccountedCost ?? totalPaid,
+        invoiceData?.totalInvoiced ?? 0,
+      );
+      return {
+        cat, catQuotes, catTotal, vendorNames, paymentData, invoiceData,
+        totalPaid, totalAccountedCost, idx: idx + 1,
+      };
     });
 
-    const quotesTotal = rows.reduce((sum, r) => sum + r.catTotal + (r.paymentFallback?.totalPaid ?? 0), 0);
+    const quotedTotal = rows.reduce((sum, r) => sum + r.catTotal, 0);
     const customTotal = customItems.reduce((sum, item) => sum + parseFloat(item.amount || "0"), 0);
-    const total = quotesTotal + customTotal;
+    const accountingAvailable = accountingQuery.isSuccess;
+    const total = rows.reduce((sum, row) => sum + Math.max(row.catTotal, row.totalAccountedCost), 0) + customTotal;
     const totalInvoiced = invoicesByCategory.reduce((sum, i) => sum + i.totalInvoiced, 0);
-    const startIdx = rows.length + 1;
-
     return (
       <div className="p-6 space-y-4 max-w-5xl">
         <div className="flex items-center gap-2">
@@ -381,13 +414,30 @@ export default function ProjectCostPage() {
         <div className="flex items-center justify-between gap-4 border rounded-md px-4 py-3 bg-muted/30 flex-wrap">
           <div>
             <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">
-              Total Quoted <span className="normal-case font-normal">(incl. GST)</span>
+              Project cost <span className="normal-case font-normal">(incl. GST)</span>
             </p>
             <p className="text-xl font-bold tabular-nums mt-0.5">
-              {total > 0 ? formatCurrencyCompact(total) : "—"}
+              {accountingAvailable && total > 0 ? formatCurrencyCompact(total) : "—"}
             </p>
           </div>
-          {totalInvoiced > 0 && (
+          <div>
+            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">
+              Selected quotes <span className="normal-case font-normal">(incl. GST)</span>
+            </p>
+            <p className="text-xl font-bold tabular-nums mt-0.5">
+              {quotedTotal > 0 ? formatCurrencyCompact(quotedTotal) : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Total paid</p>
+            <p className="text-xl font-bold tabular-nums mt-0.5">
+              {accountingAvailable ? formatCurrencyCompact(rows.reduce((sum, row) => sum + row.totalPaid, 0)) : "—"}
+            </p>
+          </div>
+          {accountingQuery.isLoading && (
+            <div className="text-xs text-muted-foreground" role="status">Loading accounting totals…</div>
+          )}
+          {accountingAvailable && totalInvoiced > 0 && (
             <div>
               <p className="text-xs text-muted-foreground uppercase tracking-wide font-medium">
                 Total Invoiced
@@ -396,10 +446,10 @@ export default function ProjectCostPage() {
                 {formatCurrencyCompact(totalInvoiced)}
               </p>
               {total > 0 && (
-                <p className={`text-xs mt-0.5 ${totalInvoiced > total ? "text-red-500" : "text-green-600"}`}>
-                  {totalInvoiced > total
-                    ? `+${formatCurrencyCompact(totalInvoiced - total)} over quoted`
-                    : `${formatCurrencyCompact(total - totalInvoiced)} under quoted`}
+                <p className={`text-xs mt-0.5 ${totalInvoiced > quotedTotal + customTotal ? "text-red-500" : "text-green-600"}`}>
+                  {totalInvoiced > quotedTotal + customTotal
+                    ? `+${formatCurrencyCompact(totalInvoiced - quotedTotal - customTotal)} over quote / custom lines`
+                    : `${formatCurrencyCompact(quotedTotal + customTotal - totalInvoiced)} under quote / custom lines`}
                 </p>
               )}
             </div>
@@ -415,8 +465,8 @@ export default function ProjectCostPage() {
           </div>
         </div>
 
-        <div className="border rounded-md overflow-hidden">
-          <table className="w-full text-sm border-collapse">
+        <div className="border rounded-md overflow-x-auto">
+          <table className="w-full min-w-[850px] text-sm border-collapse">
             <thead>
               <tr className="bg-muted/50 border-b">
                 <th className="text-left px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-10">
@@ -428,21 +478,25 @@ export default function ProjectCostPage() {
                 <th className="text-left px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground">
                   Vendor
                 </th>
-                <th className="text-right px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-36">
-                  Quoted (incl. GST)
+                <th className="text-right px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-32">
+                  Quote / custom
+                </th>
+                <th className="text-right px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-32">
+                  Paid
                 </th>
                 <th className="text-right px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-32">
                   Invoiced
                 </th>
+                <th className="text-right px-3 py-2.5 font-semibold text-xs uppercase tracking-wide text-muted-foreground w-36">
+                  Project cost
+                </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ cat, catTotal, vendorNames, paymentFallback, invoiceData, idx }) => {
+              {rows.map(({ cat, catTotal, vendorNames, invoiceData, totalPaid, totalAccountedCost, idx }) => {
                 const hasQuote = catTotal > 0;
-                const displayNames = hasQuote ? vendorNames : (paymentFallback?.vendorNames ?? []);
-                const quotedAmt = hasQuote ? catTotal : (paymentFallback?.totalPaid ?? 0);
                 const invoicedAmt = invoiceData?.totalInvoiced ?? 0;
-                const variance = quotedAmt > 0 && invoicedAmt > 0 ? invoicedAmt - quotedAmt : null;
+                const variance = catTotal > 0 && invoicedAmt > 0 ? invoicedAmt - catTotal : null;
                 return (
                   <tr
                     key={cat.id}
@@ -452,23 +506,22 @@ export default function ProjectCostPage() {
                     <td className="px-3 py-2.5 text-muted-foreground text-xs">{idx}</td>
                     <td className="px-3 py-2.5 font-medium">{cat.name}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">
-                      {displayNames.length > 0 ? displayNames.join(", ") : (
+                      {vendorNames.length > 0 ? vendorNames.join(", ") : (
                         <span className="italic text-muted-foreground/50 text-xs">No quote yet</span>
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums font-medium">
                       {hasQuote ? (
                         <span className="underline decoration-dotted underline-offset-2">{formatCurrencyCompact(catTotal)}</span>
-                      ) : paymentFallback ? (
-                        <span className="text-muted-foreground" title="Based on actual payments made">
-                          {formatCurrencyCompact(paymentFallback.totalPaid)}
-                        </span>
                       ) : (
                         <span className="text-muted-foreground/40">—</span>
                       )}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums">
-                      {invoicedAmt > 0 ? (
+                      {accountingAvailable && totalPaid > 0 ? <span className="font-medium">{formatCurrencyCompact(totalPaid)}</span> : <span className="text-muted-foreground/40">—</span>}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">
+                      {accountingAvailable && invoicedAmt > 0 ? (
                         <div className="flex flex-col items-end gap-0.5">
                           <span className="font-medium">{formatCurrencyCompact(invoicedAmt)}</span>
                           {variance !== null && (
@@ -481,9 +534,50 @@ export default function ProjectCostPage() {
                         <span className="text-muted-foreground/40">—</span>
                       )}
                     </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+                      {accountingAvailable && Math.max(catTotal, totalAccountedCost) > 0
+                        ? formatCurrencyCompact(Math.max(catTotal, totalAccountedCost))
+                        : <span className="text-muted-foreground/40">—</span>}
+                    </td>
                   </tr>
                 );
               })}
+
+              {accountingQuery.isError && (
+                <tr>
+                  <td colSpan={7} className="px-3 py-3 text-sm text-destructive">
+                    Accounting totals could not be loaded.
+                    <button
+                      className="underline underline-offset-2"
+                      onClick={() => accountingQuery.refetch()}
+                    >
+                      Retry
+                    </button>
+                  </td>
+                </tr>
+              )}
+              {accountingQuery.isSuccess && rows.flatMap(({ cat, paymentData }) =>
+                (paymentData?.missingInvoiceVendors ?? [])
+                  .filter((vendor) => vendor.uncoveredAmount > 0)
+                  .map((vendor) => (
+                    <tr key={`reminder-${cat.id}-${vendor.vendorId}`} className="border-b bg-amber-50/70">
+                      <td className="px-3 py-2" />
+                      <td colSpan={6} className="px-3 py-2 text-xs text-amber-900">
+                        <span className="font-semibold">Invoice needed — {vendor.vendorName}</span>
+                        <span className="ml-2">
+                          Paid {formatCurrencyCompact(vendor.paidAmount)}; invoiced {formatCurrencyCompact(vendor.invoicedAmount)}; uncovered {formatCurrencyCompact(vendor.uncoveredAmount)}.
+                          Coverage compares vendor totals for this project; it does not reconcile individual payments to invoices.
+                        </span>
+                        <button
+                          className="ml-2 font-semibold underline underline-offset-2"
+                          onClick={() => navigate(`/accounts?projectId=${encodeURIComponent(selectedProjectId)}&vendorId=${encodeURIComponent(vendor.vendorId)}&action=${canEdit ? "addInvoice" : "viewAccounts"}`)}
+                        >
+                          {canEdit ? "Upload invoice" : "View account"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+              )}
 
               {/* Saved custom items */}
               {!customLoading && customItems.map((item, idx) => (
@@ -515,10 +609,18 @@ export default function ProjectCostPage() {
                   Total Project Cost (incl. GST)
                 </td>
                 <td className="px-3 py-3 text-right font-bold tabular-nums">
-                  {total > 0 ? formatCurrencyCompact(total) : "—"}
+                  {quotedTotal + customTotal > 0 ? formatCurrencyCompact(quotedTotal + customTotal) : "—"}
                 </td>
                 <td className="px-3 py-3 text-right font-bold tabular-nums">
-                  {totalInvoiced > 0 ? formatCurrencyCompact(totalInvoiced) : "—"}
+                  {accountingAvailable && paymentsByCategory.reduce((sum, item) => sum + item.totalPaid, 0) > 0
+                    ? formatCurrencyCompact(paymentsByCategory.reduce((sum, item) => sum + item.totalPaid, 0))
+                    : "—"}
+                </td>
+                <td className="px-3 py-3 text-right font-bold tabular-nums">
+                  {accountingAvailable && totalInvoiced > 0 ? formatCurrencyCompact(totalInvoiced) : "—"}
+                </td>
+                <td className="px-3 py-3 text-right font-bold tabular-nums">
+                  {accountingAvailable && total > 0 ? formatCurrencyCompact(total) : "—"}
                 </td>
               </tr>
             </tfoot>
@@ -569,7 +671,7 @@ export default function ProjectCostPage() {
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                       <div className="text-right">
-                        <p className="text-xs text-muted-foreground">Total cost (incl. GST)</p>
+                        <p className="text-xs text-muted-foreground">Selected quotes (incl. GST)</p>
                         <p className="text-sm font-medium tabular-nums">
                           {total > 0 ? formatCurrencyCompact(total) : "—"}
                         </p>

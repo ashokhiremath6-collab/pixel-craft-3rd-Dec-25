@@ -30,6 +30,7 @@ import bcrypt from "bcrypt";
 import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
 import { storage } from "./storage";
 import { paymentsForProject } from "@shared/vendorPaymentScope";
+import { getProjectCostAccounting } from "./projectCostAccounting";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
 import { getPlanLimits, UNLIMITED } from "./planLimits";
 import {
@@ -3691,53 +3692,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Project Cost Items — custom line items added by designers
+  app.get("/api/project-cost/:projectId/accounting", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
+    try {
+      const orgId = (req as any).orgId;
+      if (!orgId) return res.status(400).json({ error: "Select a workspace to view project costs." });
+      res.json(await getProjectCostAccounting(req.params.projectId, orgId));
+    } catch (err) {
+      console.error("GET /api/project-cost/:projectId/accounting error:", err);
+      res.status(500).json({ error: "Failed to fetch project accounting data" });
+    }
+  });
+
   // Vendor payments summed by category for a project — used as fallback on Project Cost page
   app.get("/api/project-cost/:projectId/payments-by-category", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const { projectId } = req.params;
-      const result = await db.execute(sql`
-        WITH vendor_cat AS (
-          -- Category for each vendor formally linked to this project
-          SELECT DISTINCT ON (pv.vendor_id)
-            pv.vendor_id,
-            COALESCE(vc.name, pv.category) AS category_name
-          FROM project_vendors pv
-          LEFT JOIN vendor_categories vc ON vc.id = pv.category_id
-          WHERE pv.project_id = ${projectId} AND pv.vendor_id IS NOT NULL
-          ORDER BY pv.vendor_id, pv.id
-        ),
-        project_pmts AS (
-          -- Payments tagged with this project directly
-          SELECT vp.vendor_id, vp.amount::numeric AS amount, v.name AS vendor_name
-          FROM vendor_payments vp
-          JOIN vendors v ON v.id = vp.vendor_id
-          WHERE vp.project_id = ${projectId}
-          UNION
-          -- Payments with no projectId but vendor is linked to this project
-          SELECT vp.vendor_id, vp.amount::numeric AS amount, v.name AS vendor_name
-          FROM vendor_payments vp
-          JOIN vendors v ON v.id = vp.vendor_id
-          JOIN vendor_cat vc2 ON vc2.vendor_id = vp.vendor_id
-          WHERE vp.project_id IS NULL
-        )
-        SELECT
-          COALESCE(cat.category_name, pp.vendor_name) AS category_name,
-          SUM(pp.amount) AS total_paid,
-          array_agg(DISTINCT pp.vendor_name) AS vendor_names
-        FROM project_pmts pp
-        LEFT JOIN vendor_cat cat ON cat.vendor_id = pp.vendor_id
-        GROUP BY COALESCE(cat.category_name, pp.vendor_name)
-        HAVING SUM(pp.amount) > 0
-      `);
-      res.json(
-        (result.rows as any[])
-          .filter((r) => r.category_name != null)
-          .map((r) => ({
-            categoryName: r.category_name as string,
-            totalPaid: parseFloat(r.total_paid ?? "0"),
-            vendorNames: (r.vendor_names as string[]) ?? [],
-          }))
-      );
+      const orgId = (req as any).orgId;
+      if (!orgId) return res.status(400).json({ error: "Select a workspace to view project costs." });
+      const result = await getProjectCostAccounting(projectId, orgId);
+      res.json(result.paymentsByCategory);
     } catch (err) {
       console.error("GET /api/project-cost/:projectId/payments-by-category error:", err);
       res.status(500).json({ error: "Failed to fetch payment data" });
@@ -3747,46 +3720,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/project-cost/:projectId/invoices-by-category", requireAuth, requireFeatureOnProject("project_cost"), async (req, res) => {
     try {
       const { projectId } = req.params;
-      const result = await db.execute(sql`
-        WITH vendor_cat AS (
-          SELECT DISTINCT ON (pv.vendor_id)
-            pv.vendor_id,
-            COALESCE(vc.name, pv.category) AS category_name
-          FROM project_vendors pv
-          LEFT JOIN vendor_categories vc ON vc.id = pv.category_id
-          WHERE pv.project_id = ${projectId} AND pv.vendor_id IS NOT NULL
-          ORDER BY pv.vendor_id, pv.id
-        ),
-        project_inv AS (
-          SELECT vi.vendor_id, vi.amount::numeric AS amount, v.name AS vendor_name
-          FROM vendor_invoices vi
-          JOIN vendors v ON v.id = vi.vendor_id
-          WHERE vi.project_id = ${projectId}
-          UNION ALL
-          SELECT vi.vendor_id, vi.amount::numeric AS amount, v.name AS vendor_name
-          FROM vendor_invoices vi
-          JOIN vendors v ON v.id = vi.vendor_id
-          JOIN vendor_cat vc2 ON vc2.vendor_id = vi.vendor_id
-          WHERE vi.project_id IS NULL
-        )
-        SELECT
-          COALESCE(cat.category_name, pi.vendor_name) AS category_name,
-          SUM(pi.amount) AS total_invoiced,
-          array_agg(DISTINCT pi.vendor_name) AS vendor_names
-        FROM project_inv pi
-        LEFT JOIN vendor_cat cat ON cat.vendor_id = pi.vendor_id
-        GROUP BY COALESCE(cat.category_name, pi.vendor_name)
-        HAVING SUM(pi.amount) > 0
-      `);
-      res.json(
-        (result.rows as any[])
-          .filter((r) => r.category_name != null)
-          .map((r) => ({
-            categoryName: r.category_name as string,
-            totalInvoiced: parseFloat(r.total_invoiced ?? "0"),
-            vendorNames: (r.vendor_names as string[]) ?? [],
-          }))
-      );
+      const orgId = (req as any).orgId;
+      if (!orgId) return res.status(400).json({ error: "Select a workspace to view project costs." });
+      const result = await getProjectCostAccounting(projectId, orgId);
+      res.json(result.invoicesByCategory);
     } catch (err) {
       console.error("GET /api/project-cost/:projectId/invoices-by-category error:", err);
       res.status(500).json({ error: "Failed to fetch invoice data" });
@@ -9929,14 +9866,11 @@ If you cannot find any total amount at all, respond with:
     try {
       const { vendorId } = req.params;
       const userId = (req.user as any).id;
-      const sessionOrgId = (req.user as any).orgId;
+      const sessionOrgId = (req as any).orgId;
 
       // Guard: vendor must belong to the caller's org
       const vendor = await storage.getVendor(vendorId);
-      if (!vendor) return res.status(404).json({ error: "Vendor not found" });
-      if (vendor.orgId && sessionOrgId && vendor.orgId !== sessionOrgId) {
-        return res.status(403).json({ error: "Vendor does not belong to your workspace" });
-      }
+      if (!vendor || !sessionOrgId || vendor.orgId !== sessionOrgId) return res.status(404).json({ error: "Vendor not found" });
 
       // Use vendor's own orgId so the invoice is correctly scoped
       const invoiceOrgId = vendor.orgId || sessionOrgId;
@@ -9947,6 +9881,7 @@ If you cannot find any total amount at all, respond with:
         createdBy: userId,
         orgId: invoiceOrgId,
       });
+      if (invoiceData.projectId && !await checkProjectFeature(req, res, invoiceData.projectId, "accounts")) return;
 
       // Duplicate guard: reject if same invoice number already exists for this vendor
       if (invoiceData.invoiceNumber) {

@@ -1,7 +1,7 @@
 import { FileViewerModal } from "@/components/FileViewerModal";
 import { VendorGpayQrUpload } from "@/components/VendorGpayQrUpload";
 import { GpayQrImage } from "@/components/GpayQrImage";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSearch } from "wouter";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -258,12 +258,16 @@ export default function AccountsPage() {
   }, [vendors, search]);
 
   // Fetch all projects (scoped to user's assigned projects for designers)
-  const { data: projects = [] } = useQuery<Project[]>({
+  const { data: projects = [], isLoading: projectsLoading } = useQuery<Project[]>({
     queryKey: ['/api/projects'],
   });
 
   // Prefer Shamrock for now; retain the existing fallback in other workspaces.
   useEffect(() => {
+    const requestedProjectId = new URLSearchParams(search).get("projectId");
+    if (requestedProjectId && (projectsLoading || projects.some((project) => project.id === requestedProjectId))) {
+      return;
+    }
     if (projects.length > 0 && !selectedProjectId) {
       const defaultProject = projects.find(p => p.projectName === "Shamrock")
         ?? projects.find(p => p.projectName === "Maker Tower");
@@ -274,7 +278,29 @@ export default function AccountsPage() {
         setSelectedProjectId(sorted[0].id);
       }
     }
-  }, [projects, selectedProjectId]);
+  }, [projects, selectedProjectId, search, projectsLoading]);
+
+  const handledAccountsDeepLink = useRef("");
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const requestedProjectId = params.get("projectId");
+    const requestedVendorId = params.get("vendorId");
+    const action = params.get("action");
+    if (!requestedProjectId || !requestedVendorId || !user || projectsLoading || !projects.length || !vendors.length) return;
+    const project = projects.find((entry) => entry.id === requestedProjectId);
+    const vendor = vendors.find((entry) => entry.id === requestedVendorId);
+    if (!project || !vendor) return;
+    const key = `${requestedProjectId}:${requestedVendorId}:${action ?? ""}`;
+    if (handledAccountsDeepLink.current === key) return;
+    handledAccountsDeepLink.current = key;
+    setSelectedProjectId(project.id);
+    setSelectedVendorId(vendor.id);
+    setVendorSearch(vendor.name);
+    if (action === "addInvoice" && canManageAccounts) {
+      setAddInvoiceDialogOpen(true);
+    }
+    // Read-only users land on this vendor's ledger without opening the create dialog.
+  }, [search, projects, vendors, projectsLoading, user, canManageAccounts]);
 
   // Scope the summary at the API; separate cache entries prevent stale project totals.
   const { data: allPayments = [] } = useQuery<Array<VendorPayment & { vendorName: string }>>({
@@ -362,6 +388,13 @@ export default function AccountsPage() {
       invoiceDate: format(new Date(), 'yyyy-MM-dd'),
     },
   });
+
+  // Both ordinary invoice entry and Project Cost reminders must retain the project.
+  useEffect(() => {
+    if (addInvoiceDialogOpen && selectedProjectId) {
+      invoiceForm.setValue("projectId", selectedProjectId);
+    }
+  }, [addInvoiceDialogOpen, selectedProjectId, invoiceForm]);
 
   // Payment form
   const paymentForm = useForm<PaymentFormData>({
@@ -463,6 +496,7 @@ export default function AccountsPage() {
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
       queryClient.invalidateQueries({ queryKey: ['/api/dashboard/payment-alerts'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       if (prSaveDialog) queryClient.invalidateQueries({ queryKey: ['/api/vendors', prSaveDialog.vendorId, 'payments'] });
       setPrSaveDialog(null);
       setPrSaveNotes("");
@@ -494,6 +528,7 @@ export default function AccountsPage() {
       setAddLedgerNotes("");
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       if (addLedgerDialog) queryClient.invalidateQueries({ queryKey: ['/api/vendors', addLedgerDialog.vendorId, 'payments'] });
     },
     onError: (err: any) => {
@@ -515,6 +550,7 @@ export default function AccountsPage() {
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
       queryClient.invalidateQueries({ queryKey: ['/api/dashboard/payment-alerts'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       if (directConfirmDialog) queryClient.invalidateQueries({ queryKey: ['/api/vendors', directConfirmDialog.vendorId, 'payments'] });
       setDirectConfirmDialog(null);
       setDirectConfirmUtr("");
@@ -555,6 +591,7 @@ export default function AccountsPage() {
       });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       closePaymentImportDialog();
     },
     onError: (error: Error) => {
@@ -605,6 +642,7 @@ export default function AccountsPage() {
       setInvoiceFile(null);
       invoiceForm.reset();
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
     },
     onError: (error) => {
       setIsUploadingInvoice(false);
@@ -631,6 +669,7 @@ export default function AccountsPage() {
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
     },
     onError: (error) => {
       toast({
@@ -680,6 +719,7 @@ export default function AccountsPage() {
       });
       handleCloseEditInvoice();
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
     },
     onError: (error) => {
       setIsUploadingInvoice(false);
@@ -712,6 +752,7 @@ export default function AccountsPage() {
       handleCloseEditPayment();
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
     },
     onError: (error) => {
       toast({
@@ -737,6 +778,7 @@ export default function AccountsPage() {
       setDeletingEntry(null);
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'invoices'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors', selectedVendorId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       if (variables.type === 'payment') {
         queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
       }

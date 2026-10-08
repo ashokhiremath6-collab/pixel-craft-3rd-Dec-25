@@ -26,6 +26,7 @@ import {
   userRoles,
   users,
   vendorCategories,
+  vendorInvoices,
   vendorPayments,
   vendors,
 } from "../shared/schema";
@@ -382,6 +383,7 @@ describe("vendor payment import API", () => {
     await db.delete(activityLog).where(inArray(activityLog.userId, [adminId, projectManagerId]));
     await db.delete(paymentRequests).where(inArray(paymentRequests.projectId, [projectId, inaccessibleProjectId]));
     await db.delete(vendorPayments).where(inArray(vendorPayments.vendorId, [vendorAId, vendorBId, vendorCId]));
+    await db.delete(vendorInvoices).where(inArray(vendorInvoices.vendorId, [vendorAId, vendorBId, vendorCId]));
     await db.delete(userProjectFeaturePermissions).where(eq(userProjectFeaturePermissions.userId, projectManagerId));
     await db.delete(userProjectAssignments).where(eq(userProjectAssignments.userId, projectManagerId));
     await db.delete(projectVendors).where(inArray(projectVendors.vendorId, [vendorAId, vendorBId, vendorCId]));
@@ -665,6 +667,46 @@ describe("vendor payment import API", () => {
     const manager = await login(projectManagerEmail);
     const blocked = await manager.get("/api/payments/all").query({ projectId: inaccessibleProjectId });
     expect(blocked.status).toBe(403);
+  });
+
+  it("includes unquoted payments in project cost and clears reminders only after full invoice coverage", async () => {
+    const agent = await login(adminEmail);
+    const reference = `COST-${randomUUID()}`;
+    await db.insert(vendorPayments).values({
+      vendorId: vendorCId, projectId, orgId: orgAId,
+      paymentDate: "2026-09-10", paymentReference: reference,
+      amount: "100000.00", paymentMethod: "bank_transfer", createdBy: adminId,
+    });
+    const accounting = () => agent.get(`/api/project-cost/${projectId}/accounting`);
+    const initial = await accounting();
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200);
+    const reminder = initial.body.paymentsByCategory.flatMap((row: any) => row.missingInvoiceVendors)
+      .find((vendor: any) => vendor.vendorId === vendorCId);
+    expect(reminder.paidAmount).toBeGreaterThanOrEqual(100000);
+    expect(reminder.invoicedAmount).toBe(0);
+    expect(reminder.uncoveredAmount).toBe(reminder.paidAmount);
+    const rowBefore = initial.body.paymentsByCategory.find((row: any) => row.vendorNames.includes("Import Vendor C"));
+    expect(rowBefore).toBeTruthy();
+
+    for (const fraction of [0.4, 0.6]) {
+      const amount = (reminder.paidAmount * fraction).toFixed(2);
+      const created = await agent.post(`/api/vendors/${vendorCId}/invoices`).send({
+        projectId, invoiceNumber: `COST-INV-${randomUUID()}`, invoiceDate: "2026-09-10",
+        description: "Invoice covering recorded project payment", amount,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const refreshed = await accounting();
+      expect(refreshed.status).toBe(200);
+      const remaining = refreshed.body.paymentsByCategory.flatMap((row: any) => row.missingInvoiceVendors)
+        .find((vendor: any) => vendor.vendorId === vendorCId);
+      if (fraction === 0.4) expect(remaining.uncoveredAmount).toBe(reminder.paidAmount * 0.6);
+      else expect(remaining).toBeUndefined();
+      const rowAfter = refreshed.body.paymentsByCategory.find((row: any) => row.categoryName === rowBefore.categoryName);
+      expect(rowAfter.totalAccountedCost).toBe(rowBefore.totalAccountedCost);
+    }
+    const manager = await login(projectManagerEmail);
+    const forbidden = await manager.get(`/api/project-cost/${inaccessibleProjectId}/accounting`);
+    expect(forbidden.status).toBe(403);
   });
 
   it("allows a Project Manager with Accounts access to add a ledger payment", async () => {
