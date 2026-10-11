@@ -88,3 +88,31 @@ Preferred communication style: Simple, everyday language.
 - **React Hook Form**: Form state management.
 - **Zod**: Runtime type validation.
 - **Date-fns**: Date manipulation.
+
+
+# Agent working instructions
+
+## Scope
+Work only on the task I have requested. Identify the smallest set of files and changes needed before editing. Inspect related code only as far as needed to understand and complete that task.
+
+Do not start a general code review, architecture review, refactor, redesign, dependency upgrade, or performance project unless I explicitly request it. Do not pursue unrelated issues you notice. Mention them briefly at the end if they are material.
+
+If my request could reasonably mean two different things, ask one focused question before making a large change. For small ambiguities, make a sensible assumption and state it.
+
+## Changes
+Preserve existing behavior outside the requested area. Follow the project's current patterns and reuse existing components. Do not add packages, services, database changes, or new features unless they are necessary for the requested result.
+
+If completing the task requires substantial work beyond the apparent scope, stop and explain the additional work, why it is necessary, and the proposed next step. Wait for my approval before expanding scope.
+
+Do not edit this replit.md file unless I ask you to.
+
+## Verification
+Run the smallest relevant check that shows the requested change works. Fix errors caused by your change. Do not launch broad test suites, repeated reviews, or unrelated cleanup without a specific reason.
+
+## Completion
+Stop when the requested task works and the relevant check passes. Give me a brief report:
+1. What you changed
+2. How you checked it
+3. Any limitation or decision I need to know about
+
+Do not continue with suggested improvements after reporting completion. Wait for my next instruction.
