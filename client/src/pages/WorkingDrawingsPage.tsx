@@ -806,7 +806,7 @@ function UploadBatchDialog({ open, onOpenChange, rooms, projectId, onComplete, c
     const entries: FileEntry[] = Array.from(chosen).map((f) => ({
       id: Math.random().toString(36).slice(2),
       file: f,
-      title: f.name.replace(/\.[^/.]+$/, ""),
+      title: drawingType === "permission" ? f.name : f.name.replace(/\.[^/.]+$/, ""),
       status: "queued",
     }));
     setFiles((prev) => [...prev, ...entries]);

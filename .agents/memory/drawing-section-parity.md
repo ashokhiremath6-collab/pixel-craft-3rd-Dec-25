@@ -14,3 +14,9 @@ Project selectors must use the current section's saved access, not require unrel
 **Why:** A staff member can legitimately receive access to just one drawing section. A generic Projects-only selector would hide their assigned project despite the correct section access.
 
 **How to apply:** Keep section-specific project queries distinct in the cache. Do not automatically expand existing saved checklists when adding new sections.
+
+CAD and PDF counterparts in Permission drawings should remain separate files; do not automatically overwrite the CAD or treat the PDF as its next revision.
+
+**Why:** A PDF counterpart failed after a successful CAD upload because both defaulted to the same extension-free title. Retaining format distinctions resolves the collision without altering the accepted CAD record or changing the revision workflow.
+
+**How to apply:** Preserve filename extensions in this section's default upload titles. Explicit duplicate titles should ask the user to change the title or deliberately upload a revision, not silently replace existing content.

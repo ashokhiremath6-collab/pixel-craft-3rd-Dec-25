@@ -17301,11 +17301,13 @@ Return your response in the following JSON format only (no markdown, no code blo
       const files = req.files as Express.Multer.File[];
       if (!files || files.length === 0) return res.status(400).json({ error: "No files provided" });
 
+      const defaultTitles = files.map(file => type === "permission"
+        ? file.originalname : file.originalname.replace(/\.[^/.]+$/, ""));
       let titlesArray: string[];
       try {
-        titlesArray = titles ? JSON.parse(titles) : files.map((f: Express.Multer.File) => f.originalname.replace(/\.[^/.]+$/, ""));
+        titlesArray = titles ? JSON.parse(titles) : defaultTitles;
       } catch {
-        titlesArray = files.map((f: Express.Multer.File) => f.originalname.replace(/\.[^/.]+$/, ""));
+        titlesArray = defaultTitles;
       }
 
       const revisionState = ["draft", "for_review", "approved"].includes(state) ? state : "draft";
@@ -17325,8 +17327,24 @@ Return your response in the following JSON format only (no markdown, no code blo
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const title = (titlesArray[i] || file.originalname.replace(/\.[^/.]+$/, "")).trim() || file.originalname;
+        const title = (titlesArray[i] || defaultTitles[i]).trim() || file.originalname;
         try {
+          // Check the existing title constraint before storing a Permission
+          // drawing file. Never overwrite a CAD file with its PDF counterpart.
+          if (type === "permission") {
+            const normalizedRoomId = roomId && roomId !== "__none__" ? roomId : null;
+            const [existing] = await reqDb.select({ id: drawingsTable.id }).from(drawingsTable).where(and(
+              eq(drawingsTable.orgId, orgId),
+              eq(drawingsTable.projectId, projectId),
+              eq(drawingsTable.title, title),
+              normalizedRoomId ? eq(drawingsTable.roomId, normalizedRoomId) : sql`${drawingsTable.roomId} IS NULL`,
+            )).limit(1);
+            if (existing) {
+              results.push({ success: false, fileName: file.originalname,
+                error: "A drawing with this title already exists. Change the title, or upload it as a new revision of the existing drawing." });
+              continue;
+            }
+          }
           const objectPath = await uploadToObjectStorage(file.buffer, file.originalname, userId, file.mimetype, orgId);
 
           const drawingId = randomUUID();
@@ -17392,7 +17410,11 @@ Return your response in the following JSON format only (no markdown, no code blo
           results.push({ success: true, drawingId, title });
         } catch (fileErr: any) {
           console.error(`[drawing-batch-upload] failed for ${file.originalname}:`, fileErr);
-          results.push({ success: false, fileName: file.originalname, error: fileErr?.message ?? "Upload failed" });
+          const duplicateTitle = type === "permission" && fileErr?.code === "23505"
+            && String(fileErr?.constraint).startsWith("drawings_project_title");
+          results.push({ success: false, fileName: file.originalname, error: duplicateTitle
+            ? "A drawing with this title already exists. Change the title, or upload it as a new revision of the existing drawing."
+            : fileErr?.message ?? "Upload failed" });
         }
       }
 

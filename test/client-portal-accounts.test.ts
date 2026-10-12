@@ -272,6 +272,30 @@ describe("Client portal financial project isolation", () => {
         .send({ projectId: ids.projectA, name: `Permission lobby ${tag}`, roomType: "Interior" });
       expect(room.status, JSON.stringify(room.body)).toBe(201);
       expect((await staff.get(`/api/working-drawings/rooms?projectId=${ids.projectA}`)).status).toBe(200);
+      // Reproduce a legacy CAD title with its extension stripped, followed by
+      // a PDF of the same name. These must remain independent files.
+      const cadUpload = await staff.post("/api/working-drawings/upload-batch")
+        .field("projectId", ids.projectA).field("drawingType", "permission")
+        .field("category", category.body.name).field("titles", JSON.stringify(["Permit plan"]))
+        .attach("files", Buffer.from("CAD fixture"), { filename: "Permit plan.dwg" });
+      expect(cadUpload.body.results[0].success, JSON.stringify(cadUpload.body)).toBe(true);
+      const pdfUpload = await staff.post("/api/working-drawings/upload-batch")
+        .field("projectId", ids.projectA).field("drawingType", "permission").field("category", category.body.name)
+        .attach("files", Buffer.from("%PDF-1.4\nfixture"), { filename: "Permit plan.pdf", contentType: "application/pdf" });
+      expect(pdfUpload.body.results[0].success, JSON.stringify(pdfUpload.body)).toBe(true);
+      expect(pdfUpload.body.results[0].title).toBe("Permit plan.pdf");
+      expect(pdfUpload.body.results[0].drawingId).not.toBe(cadUpload.body.results[0].drawingId);
+      const storageCalls = vi.mocked(globalThis.fetch).mock.calls.length;
+      const duplicatePdf = await staff.post("/api/working-drawings/upload-batch")
+        .field("projectId", ids.projectA).field("drawingType", "permission").field("category", category.body.name)
+        .attach("files", Buffer.from("%PDF-1.4\nfixture"), { filename: "Permit plan.pdf", contentType: "application/pdf" });
+      expect(duplicatePdf.body.results[0].success).toBe(false);
+      expect(duplicatePdf.body.results[0].error).toContain("Change the title");
+      expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(storageCalls);
+      for (const id of [cadUpload.body.results[0].drawingId, pdfUpload.body.results[0].drawingId]) {
+        expect((await staff.delete(`/api/working-drawings/${id}`)).status).toBe(200);
+      }
+      deleteFile.mockClear();
       const upload = await staff.post("/api/working-drawings/upload-batch")
         .field("projectId", ids.projectA).field("drawingType", "permission")
         .field("roomId", room.body.id).field("category", category.body.name)
