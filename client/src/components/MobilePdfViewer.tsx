@@ -45,7 +45,11 @@ export function MobilePdfViewer({ fileUrl, zoom, fitWidth, onDownload }: MobileP
         const pdfjs = await import("pdfjs-dist");
         if (cancelled) return;
         pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-        task = pdfjs.getDocument({ url: fileUrl, withCredentials: true });
+        // Signed storage URLs authorize themselves and use wildcard CORS.
+        // Sending cookies makes browsers reject that response. App endpoints
+        // still need the session cookie for their authorization checks.
+        const sameOrigin = new URL(fileUrl, window.location.href).origin === window.location.origin;
+        task = pdfjs.getDocument({ url: fileUrl, withCredentials: sameOrigin });
         const document = await task.promise;
         if (!cancelled) {
           setPdf(document);
