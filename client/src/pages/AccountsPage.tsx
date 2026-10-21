@@ -2507,10 +2507,10 @@ export default function AccountsPage() {
               {/* GPay fields */}
               {bankDetailsForm.watch("paymentMethod") === "gpay" ? (
                 <>
-                <FormField control={bankDetailsForm.control} name="gpayNumber" render={({ field }) => (
+                <FormField key="gpayNumber" control={bankDetailsForm.control} name="gpayNumber" render={({ field }) => (
                   <FormItem>
                     <FormLabel>GPay / UPI Phone Number</FormLabel>
-                    <FormControl><Input {...field} value={field.value || ""} placeholder="e.g. 9876543210" /></FormControl>
+                    <FormControl><Input {...field} type="tel" autoComplete="tel" value={field.value || ""} placeholder="e.g. 9876543210" /></FormControl>
                     <p className="text-xs text-muted-foreground mt-1">The mobile number registered with GPay. Clients will be asked to pay to this number.</p>
                   </FormItem>
                 )} />
@@ -2519,7 +2519,7 @@ export default function AccountsPage() {
               ) : (
                 /* Bank fields */
                 <>
-                  <FormField control={bankDetailsForm.control} name="bankName" render={({ field }) => (
+                  <FormField key="bankName" control={bankDetailsForm.control} name="bankName" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Bank Name</FormLabel>
                       <FormControl><BankNameField field={field} /></FormControl>
