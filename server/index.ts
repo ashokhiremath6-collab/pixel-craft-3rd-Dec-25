@@ -253,7 +253,8 @@ app.use((req, res, next) => {
       INSERT INTO vendor_categories (id, name, parent_id, is_active)
       SELECT gen_random_uuid(), v.name, NULL, true
       FROM (VALUES
-        ('Special Hardware')
+        ('Special Hardware'),
+        ('Roofing')
       ) AS v(name)
       WHERE NOT EXISTS (
         SELECT 1 FROM vendor_categories vc WHERE vc.name = v.name
