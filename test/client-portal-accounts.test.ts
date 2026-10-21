@@ -193,6 +193,48 @@ describe("Client portal financial project isolation", () => {
     for (const path of paths(ids.projectB)) expect((await staff.get(path)).status).toBe(403);
   });
 
+  it("accepts invoice-only and payment-only vendor links for payment details without crossing project boundaries", async () => {
+    const staff = await login(staffEmail);
+    const url = `/api/vendors/${ids.unlinkedVendor}/payment-details`;
+    const details = { paymentMethod: "gpay", gpayNumber: "9876543210" };
+    const invoiceId = randomUUID();
+    expect((await staff.patch(url).send(details)).status).toBe(403);
+    expect((await staff.patch(`/api/vendors/${ids.foreignVendor}/payment-details`).send(details)).status).toBe(404);
+    // Existing quote-based access remains valid.
+    expect((await staff.patch(`/api/vendors/${ids.sharedVendor}/payment-details`).send(details)).status).toBe(200);
+    try {
+      await db.insert(vendorInvoices).values({
+        id: invoiceId, vendorId: ids.unlinkedVendor, projectId: ids.projectA,
+        orgId: ids.orgA, createdBy: ids.staff, amount: "100.00",
+        invoiceNumber: "GPAY-LINK", invoiceDate: "2026-10-21",
+        description: "Payment details access test",
+      });
+      const saved = await staff.patch(url).send(details);
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      const [persisted] = await db.select().from(vendors).where(eq(vendors.id, ids.unlinkedVendor));
+      expect(persisted.gpayNumber).toBe(details.gpayNumber);
+      expect(persisted.paymentMethod).toBe("gpay");
+      // The QR endpoint uses the same authorization; missing image is reached
+      // only after the vendor's invoice-based project access succeeds.
+      const qr = await staff.post(`/api/vendors/${ids.unlinkedVendor}/gpay-qr`);
+      expect(qr.status).toBe(400);
+      expect(qr.body.error).toBe("Select a QR image");
+      await db.update(vendorInvoices).set({ projectId: ids.projectB }).where(eq(vendorInvoices.id, invoiceId));
+      expect((await staff.patch(url).send(details)).status).toBe(403);
+      expect((await staff.post(`/api/vendors/${ids.unlinkedVendor}/gpay-qr`)).status).toBe(404);
+      await db.delete(vendorInvoices).where(eq(vendorInvoices.id, invoiceId));
+      await db.update(vendorPayments).set({ projectId: ids.projectA }).where(eq(vendorPayments.vendorId, ids.unlinkedVendor));
+      expect((await staff.patch(url).send(details)).status).toBe(200);
+      await db.update(vendorPayments).set({ projectId: ids.projectB }).where(eq(vendorPayments.vendorId, ids.unlinkedVendor));
+      expect((await staff.patch(url).send(details)).status).toBe(403);
+    } finally {
+      await db.delete(vendorInvoices).where(eq(vendorInvoices.id, invoiceId));
+      await db.update(vendorPayments).set({ projectId: null }).where(eq(vendorPayments.vendorId, ids.unlinkedVendor));
+      await db.update(vendors).set({ paymentMethod: "bank_transfer", gpayNumber: null })
+        .where(inArray(vendors.id, [ids.sharedVendor, ids.unlinkedVendor]));
+    }
+  });
+
   it("keeps project separation even when the same client is authorized for both projects", async () => {
     await db.insert(projectClients).values({ projectId: ids.projectB, orgId: ids.orgA, clientEmail: email });
     const agent = await login();

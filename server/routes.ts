@@ -2334,20 +2334,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Accounting records also establish a vendor's project relationship; vendors
+  // entered directly in the ledger need not have a comparative-quote link.
+  const canEditVendorPaymentDetails = async (req: any, vendorId: string) => {
+    const vendor = await storage.getVendor(vendorId);
+    if (!vendor || !req.orgId || vendor.orgId !== req.orgId) return null;
+    const ctx = await getEffectiveFeatureContext(req);
+    if (ctx.role === "admin") return vendor;
+    const links = await db.execute(sql`
+      SELECT DISTINCT p.id AS project_id
+      FROM projects p
+      JOIN (
+        SELECT project_id FROM project_vendors WHERE vendor_id = ${vendorId} AND org_id = ${req.orgId}
+        UNION
+        SELECT project_id FROM vendor_invoices WHERE vendor_id = ${vendorId} AND org_id = ${req.orgId}
+        UNION
+        SELECT project_id FROM vendor_payments WHERE vendor_id = ${vendorId} AND org_id = ${req.orgId}
+      ) linked ON linked.project_id = p.id
+      WHERE p.org_id = ${req.orgId}
+    `);
+    return links.rows.some(link => hasFeatureOnProject(ctx, link.project_id as string, "accounts")) ? vendor : null;
+  };
+
   app.patch("/api/vendors/:id/payment-details", requireProjectManagerOrAdmin, requireFeatureOnAnyProject("accounts"), async (req, res) => {
     try {
       const vendor = await storage.getVendor(req.params.id);
       if (!vendor || !req.orgId || vendor.orgId !== req.orgId) {
         return res.status(404).json({ error: "Vendor not found" });
       }
-      const ctx = await getEffectiveFeatureContext(req);
-      if (ctx.role !== "admin") {
-        const { projectVendors } = await import("@shared/schema");
-        const links = await db.select({ projectId: projectVendors.projectId })
-          .from(projectVendors).where(eq(projectVendors.vendorId, vendor.id));
-        if (!links.some(link => hasFeatureOnProject(ctx, link.projectId, "accounts"))) {
-          return res.status(403).json({ error: "Accounts access to this vendor's project is required" });
-        }
+      if (!await canEditVendorPaymentDetails(req, vendor.id)) {
+        return res.status(403).json({ error: "Accounts access to this vendor's project is required" });
       }
       const parsed = insertVendorSchema.pick({
         bankName: true, accountHolderName: true, accountNumber: true,
@@ -2370,18 +2386,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const { bucketName, objectName } = parseObjectPath(`${dir}/vendor-gpay-qr/${vendorId}`);
     return objectStorageClient.bucket(bucketName).file(objectName);
   };
-  const canEditVendorQr = async (req: any, vendorId: string) => {
-    const vendor = await storage.getVendor(vendorId);
-    if (!vendor || !req.orgId || vendor.orgId !== req.orgId) return null;
-    const ctx = await getEffectiveFeatureContext(req);
-    if (ctx.role !== "admin") {
-      const { projectVendors } = await import("@shared/schema");
-      const links = await db.select({ projectId: projectVendors.projectId })
-        .from(projectVendors).where(eq(projectVendors.vendorId, vendorId));
-      if (!links.some(link => hasFeatureOnProject(ctx, link.projectId, "accounts"))) return null;
-    }
-    return vendor;
-  };
+  const canEditVendorQr = canEditVendorPaymentDetails;
   const serveVendorQr = async (vendorId: string, res: Response) => {
     const file = vendorQrFile(vendorId);
     const [exists] = await file.exists();

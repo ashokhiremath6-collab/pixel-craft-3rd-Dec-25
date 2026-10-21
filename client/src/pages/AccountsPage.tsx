@@ -478,8 +478,12 @@ export default function AccountsPage() {
       setBankDetailsOpen(false);
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
     },
-    onError: () => {
-      toast({ variant: "destructive", title: "Failed to save payment details" });
+    onError: (error: Error) => {
+      let description = error.message;
+      try {
+        description = JSON.parse(error.message.replace(/^\d+:\s*/, "")).error || description;
+      } catch { /* Keep the request's message for non-JSON responses. */ }
+      toast({ variant: "destructive", title: "Failed to save payment details", description });
     },
   });
 
