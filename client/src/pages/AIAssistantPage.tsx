@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLocation, useSearch } from "wouter";
 import { cn } from "@/lib/utils";
 import { AccessDenied } from "@/components/AccessDenied";
+import DesignAnswer from "@/components/DesignAnswer";
 
 interface Attachment {
   name: string;
@@ -1184,7 +1185,10 @@ export default function AIAssistantPage() {
                       </>
                     ) : (
                       <>
-                        <MarkdownRenderer text={msg.content} />
+                        <DesignAnswer
+                          text={msg.content}
+                          renderMarkdown={(text) => <MarkdownRenderer text={text} />}
+                        />
                         <div className="flex justify-end mt-2">
                           <CopyButton text={msg.content} />
                         </div>

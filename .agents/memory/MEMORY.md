@@ -39,3 +39,4 @@
 - [Local render approval](local-render-approval.md) — local Cycles pilot and initial recipe approved; no external rendering, native conversion or web jobs authorized.
 - [Offline assembly parity](assembled-render-parity.md) — capture actual preview assembly; reject import ambiguities instead of silently repairing accepted appearance.
 - [Startup maintenance performance](startup-maintenance-performance.md) — batch startup repair queries; preserve production schema and isolation safeguards despite cold-start pressure.
+- [Explanatory design sketches](design-advice-sketches.md) — include useful question-specific sketches in advice; distinguish supplied dimensions from assumptions and retain conceptual-drawing caveats.

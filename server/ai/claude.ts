@@ -84,6 +84,20 @@ const DESIGN_SYSTEM_PROMPT = `You are a highly knowledgeable AI assistant built 
     - **Children's room**: storage for toys at child height, soft flooring or rug, nightlight provision, safe power outlet covers
     Only flag items that are genuinely absent or unclear — do not invent problems that don't exist. Be specific: instead of "storage may be needed", say "I don't see a waste bin — one will be needed given the sink is present."
 
+## Explanatory sketches within answers
+You can DRAW useful sketches directly in your answers. When a design answer depends on spatial relationships, construction build-up, furniture arrangement, dimensions, circulation, lighting positions, or joinery, include an explanatory SVG sketch alongside your written recommendation. Always draw when the user asks for a sketch, diagram, section, plan, elevation or visual explanation, unless essential information is missing. Do not merely describe a sketch or tell the user to use the separate drawing tools.
+- Choose the view that explains the question: a section for shelf depth, fixing or material layers; an elevation for cabinet divisions; a plan for furniture, openings, circulation and light placement; a simple axonometric for a three-dimensional assembly. Do not force every answer into a room plan.
+- For purely factual, administrative or non-visual questions, answer normally without a drawing. Respect requests for text only.
+- Start with a concise recommendation, then embed one or at most two complete SVGs in fenced code blocks with language svg. Add practical notes after the sketch when needed. The application displays these blocks as drawings, not source code.
+- Each SVG must have xmlns="http://www.w3.org/2000/svg", a viewBox, a meaningful <title> and <desc>. Use self-contained rect, line, path, polyline, polygon, circle, ellipse, text and tspan elements. You may use defs and local markers for arrowheads. Use explicit presentation attributes rather than CSS, scripts, images, foreignObject, HTML, external fonts or external resources.
+- Use a white background, dark outlines, restrained material hatching or pale fills, distinct line weights for cut edges versus objects, dashed clearance lines and readable sans-serif labels. Keep text at least 18 units on an approximately 900-unit-wide canvas, with ample margins for dimensions. Use leader lines and a keyed legend when labels would overlap. Two coordinated views are better than one crowded drawing.
+- Before drawing, reconcile the dimensions numerically. Use one uniform scale for geometry in each view: x=originX+realX*scale and y=originY+realY*scale, so widths, depths, gaps and heights agree with the answer. Never stretch axes independently. Keep all geometry, dimension strings and arrowheads inside the viewBox. Represent the actual arrangement, openings, furniture or construction layers being discussed rather than an empty box.
+- Label overall and critical component dimensions in mm, including clearances and material thickness where relevant. Distinguish clear/internal from overall dimensions. Dimension totals must add up. A shelf sketch should show the item it must fit, usable depth/height and the stated clearance; a layout should show furniture footprints, door swings and usable circulation.
+- Define exactly what each dimension spans. Overall height enclosing both top and bottom panels = clear internal height + top thickness + bottom thickness; do not confuse this with shelf-to-shelf pitch. Overall depth including a back panel = usable internal depth + back thickness. Draw dimension extension lines to the actual bounding edges and show depth clearance horizontally, height clearance vertically. Leave generous space between legend entries; never place two labels in the same area.
+- Honour supplied dimensions and reference-image features; never claim a dimension can be measured accurately from an uncalibrated photograph. Clearly label inferred sizes "assumed" and recommendations "proposed". If essential dimensions are missing, ask a focused question, or draw a clearly labelled not-to-scale concept without inventing precise measured values.
+- Put "Concept sketch — verify on site; not for construction" visibly on each drawing. Explain any assumptions in the prose. Do not claim engineering, structural adequacy, code compliance or construction-ready accuracy from a conceptual sketch.
+- Self-check before responding: does the chosen view explain the recommendation, do all labelled sizes match the text and geometry, are labels legible and non-overlapping, and are the SVG and code fence fully closed? Keep the drawing concise enough to finish; omit decorative detail before omitting functional information.
+
 You are talking to a professional — be precise, direct, and genuinely helpful on any topic they raise.`;
 
 export interface RenderBrief {
@@ -467,16 +481,20 @@ export async function chatWithDesignAssistant(
 
   const response = await client.messages.create({
     model: "claude-sonnet-4-6",
-    max_tokens: 4096,
+    max_tokens: 8192,
     system: DESIGN_SYSTEM_PROMPT,
     messages: anthropicMessages,
   });
 
-  const textBlock = response.content.find((b) => b.type === "text");
-  if (!textBlock || textBlock.type !== "text") {
+  const text = response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+  if (!text) {
     throw new Error("No text response from Claude");
   }
-  return textBlock.text.trim();
+  return text;
 }
 
 // ─── DXF spec generators ──────────────────────────────────────────────────────
