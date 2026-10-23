@@ -78,9 +78,10 @@ export async function backfillVendorPaymentProjectIds(): Promise<void> {
       INNER JOIN payment_requests pr
         ON vp.vendor_id = pr.vendor_id
        AND (vp.org_id = pr.org_id OR vp.org_id IS NULL)
-       AND lower(trim(vp.payment_reference)) = lower(trim(pr.client_utr))
+       AND lower(trim(vp.payment_reference)) = lower(trim(
+         COALESCE(NULLIF(trim(pr.client_utr), ''), 'PR-' || UPPER(SUBSTRING(pr.id::text, 1, 8)))
+       ))
       WHERE vp.project_id IS NULL
-        AND pr.client_utr IS NOT NULL
         AND pr.status = 'confirmed'
         AND pr.project_id IS NOT NULL
       GROUP BY vp.id

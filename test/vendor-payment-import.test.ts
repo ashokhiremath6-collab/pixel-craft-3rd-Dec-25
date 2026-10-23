@@ -767,6 +767,30 @@ describe("vendor payment import API", () => {
     expect(request.status).toBe("client_paid");
   });
 
+  it.each([null, ""])("repairs a legacy project assignment using its generated reference when UTR is %s", async (clientUtr) => {
+    const requestId = randomUUID();
+    await db.insert(paymentRequests).values({
+      id: requestId, orgId: orgAId, vendorId: vendorAId, projectId,
+      amount: "152220.00", description: "Legacy payment without bank reference",
+      status: "confirmed", clientUtr, requestedBy: adminId,
+      confirmedBy: adminId, confirmedAt: new Date("2026-06-21T00:00:00.000Z"),
+    });
+    const [payment] = await db.insert(vendorPayments).values({
+      vendorId: vendorAId, projectId: null, orgId: orgAId,
+      amount: "152220.00", paymentDate: "2026-06-21",
+      paymentReference: `PR-${requestId.substring(0, 8).toUpperCase()}`,
+      paymentMethod: "bank_transfer", createdBy: adminId,
+    }).returning();
+    await backfillVendorPaymentProjectIds();
+    await backfillVendorPaymentProjectIds();
+    const [repaired] = await db.select().from(vendorPayments).where(eq(vendorPayments.id, payment.id));
+    expect(repaired.projectId).toBe(projectId);
+    expect(repaired.amount).toBe("152220.00");
+    const matching = await db.select().from(vendorPayments)
+      .where(eq(vendorPayments.paymentReference, payment.paymentReference!));
+    expect(matching).toHaveLength(1);
+  });
+
   it("backfills the same reference once per vendor even when reconciliation runs concurrently", async () => {
     const requestAId = randomUUID();
     const requestCId = randomUUID();

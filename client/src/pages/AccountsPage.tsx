@@ -305,6 +305,9 @@ export default function AccountsPage() {
   // Scope the summary at the API; separate cache entries prevent stale project totals.
   const { data: allPayments = [] } = useQuery<Array<VendorPayment & { vendorName: string }>>({
     queryKey: ['/api/payments/all', selectedProjectId],
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
     queryFn: async () => {
       const query = selectedProjectId ? `?projectId=${encodeURIComponent(selectedProjectId)}` : "";
       const response = await apiRequest("GET", `/api/payments/all${query}`);
@@ -497,6 +500,7 @@ export default function AccountsPage() {
     },
     onSuccess: () => {
       toast({ title: "Saved to accounts and confirmed" });
+      queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
       queryClient.invalidateQueries({ queryKey: ['/api/dashboard/payment-alerts'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
@@ -528,6 +532,7 @@ export default function AccountsPage() {
     },
     onSuccess: () => {
       toast({ title: "Added to ledger", description: "Payment entry has been recorded in the vendor ledger." });
+      queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
       setAddLedgerDialog(null);
       setAddLedgerNotes("");
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
@@ -551,6 +556,7 @@ export default function AccountsPage() {
     },
     onSuccess: () => {
       toast({ title: "Payment confirmed and saved to accounts" });
+      queryClient.invalidateQueries({ queryKey: ['/api/payments/all'] });
       queryClient.invalidateQueries({ queryKey: ['/api/payment-requests'] });
       queryClient.invalidateQueries({ queryKey: ['/api/dashboard/payment-alerts'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
