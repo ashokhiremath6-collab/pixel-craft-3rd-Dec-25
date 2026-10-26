@@ -14,7 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
-import { progressReportSaveError, validateProgressReportFiles } from "@/lib/progressReportUpload";
+import { saveProgressReport } from "@/lib/progressReportUpload";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -168,22 +168,7 @@ export default function ProgressReportsPage() {
   };
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
-      const fileError = validateProgressReportFiles(files);
-      if (fileError) throw new Error(fileError);
-      const payload = new FormData();
-      Object.entries(form).forEach(([key, value]) => payload.append(key, String(value)));
-      files.forEach(file => payload.append("files", file));
-      const response = await fetch(editing ? `/api/progress-reports/${editing.id}` : "/api/progress-reports", {
-        method: editing ? "PUT" : "POST",
-        credentials: "include",
-        body: payload,
-      });
-      if (!response.ok) {
-        throw await progressReportSaveError(response);
-      }
-      return response.json();
-    },
+    mutationFn: () => saveProgressReport(form, files, editing?.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/progress-reports"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activities"] });

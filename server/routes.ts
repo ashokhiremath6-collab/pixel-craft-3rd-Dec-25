@@ -1,4 +1,5 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { prepareProgressReportUploads, readProgressReportUploads, discardProgressReportUploads } from "./progressReportDirectUpload";
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
 import type { Express, Response } from "express";
 import express from "express";
@@ -13314,6 +13315,31 @@ If you cannot find any total amount at all, respond with:
     }
   });
 
+  app.post("/api/progress-reports/upload-urls", requireAuth, async (req: any, res) => {
+    try {
+      const access = await getProgressReportAccess(req);
+      const projectId = req.body?.projectId;
+      if (!["admin", "project_manager"].includes(access.role) || !access.orgId ||
+          !access.projectIds.includes(projectId)) {
+        return res.status(403).json({ error: "Access denied to this project" });
+      }
+      if (!await checkProjectFeature(req, res, projectId, "progress_reports")) return;
+      res.json({ uploads: await prepareProgressReportUploads(req, access.orgId) });
+    } catch (error: any) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "Choose up to 10 supported attachments, each no larger than 50 MB." });
+      res.status(error.status || 500).json({ error: error.status ? error.message : "Could not prepare report attachment upload." });
+    }
+  });
+
+  app.delete("/api/progress-reports/uploads", requireAuth, async (req: any, res) => {
+    try {
+      await discardProgressReportUploads(req);
+      res.json({ ok: true });
+    } catch {
+      res.status(400).json({ error: "Could not clear unfinished report uploads." });
+    }
+  });
+
   app.post("/api/progress-reports", requireAuth, handleProgressReportUpload, async (req: any, res) => {
     const uploadedObjectPaths: string[] = [];
     let uploadsCommitted = false;
@@ -13329,7 +13355,13 @@ If you cannot find any total amount at all, respond with:
       }
       if (!await checkProjectFeature(req, res, parsed.data.projectId, "progress_reports")) return;
 
-      const uploadedFiles = req.files as Express.Multer.File[] | undefined;
+      const uploadedFiles = [
+        ...((req.files || []) as Express.Multer.File[]),
+        ...await readProgressReportUploads(req, access.orgId, parsed.data.projectId, hasProgressReportFileSignature),
+      ];
+      if (uploadedFiles.length > MAX_PROGRESS_REPORT_FILES) {
+        return res.status(400).json({ error: "A progress report can have up to 10 attachments" });
+      }
       if (uploadedFiles?.length) {
         const incomingBytes = uploadedFiles.reduce((total, file) => total + file.size, 0);
         await checkOrgLimit(access.orgId, "storageGb", incomingBytes);
@@ -13383,7 +13415,8 @@ If you cannot find any total amount at all, respond with:
       if (handleLimitError(res, error)) return;
       if (error instanceof multer.MulterError) return res.status(400).json({ error: error.message });
       console.error("Error creating progress report:", error);
-      res.status(500).json({ error: "Failed to create progress report" });
+      res.status(error.status === 400 || error instanceof z.ZodError ? 400 : 500)
+        .json({ error: error.status === 400 || error instanceof z.ZodError ? error.message : "Failed to create progress report" });
     }
   });
 
@@ -13426,7 +13459,10 @@ If you cannot find any total amount at all, respond with:
         updatedAt: new Date(),
       };
 
-      const uploadedFiles = req.files as Express.Multer.File[] | undefined;
+      const uploadedFiles = [
+        ...((req.files || []) as Express.Multer.File[]),
+        ...await readProgressReportUploads(req, access.orgId, parsed.data.projectId, hasProgressReportFileSignature),
+      ];
       let updated: any;
       if (uploadedFiles?.length) {
         const incomingBytes = uploadedFiles.reduce((total, file) => total + file.size, 0);
@@ -13519,7 +13555,8 @@ If you cannot find any total amount at all, respond with:
       if (handleLimitError(res, error)) return;
       if (error instanceof multer.MulterError) return res.status(400).json({ error: error.message });
       console.error("Error updating progress report:", error);
-      res.status(500).json({ error: "Failed to update progress report" });
+      res.status(error.status === 400 || error instanceof z.ZodError ? 400 : 500)
+        .json({ error: error.status === 400 || error instanceof z.ZodError ? error.message : "Failed to update progress report" });
     }
   });
 

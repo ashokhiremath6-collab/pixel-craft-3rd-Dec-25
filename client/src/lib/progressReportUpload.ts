@@ -12,6 +12,53 @@ export function validateProgressReportFiles(files: File[]): string | null {
   return null;
 }
 
+// File bytes go straight to storage, not through the application's request-size limit.
+export async function saveProgressReport(
+  fields: Record<string, string>, files: File[], reportId?: string,
+) {
+  const error = validateProgressReportFiles(files);
+  if (error) throw new Error(error);
+  let uploads: Array<{ id: string; uploadUrl: string }> = [];
+  try {
+    if (files.length) {
+      const prepared = await fetch("/api/progress-reports/upload-urls", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: fields.projectId,
+          files: files.map(file => ({ name: file.name, size: file.size, type: file.type })),
+        }),
+      });
+      if (!prepared.ok) throw await progressReportSaveError(prepared);
+      uploads = (await prepared.json()).uploads;
+      for (let index = 0; index < files.length; index++) {
+        const uploaded = await fetch(uploads[index].uploadUrl, {
+          method: "PUT", credentials: "omit",
+          headers: { "Content-Type": files[index].type },
+          body: files[index],
+        });
+        if (!uploaded.ok) throw new Error(`Could not upload ${files[index].name} (HTTP ${uploaded.status}). Your report has not been saved; please retry.`);
+      }
+    }
+    const response = await fetch(reportId ? `/api/progress-reports/${reportId}` : "/api/progress-reports", {
+      method: reportId ? "PUT" : "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...fields, uploadIds: uploads.map(upload => upload.id) }),
+    });
+    if (!response.ok) throw await progressReportSaveError(response);
+    return await response.json();
+  } finally {
+    if (uploads.length) {
+      // Best effort cleanup must not turn a successful save into a failure.
+      await fetch("/api/progress-reports/uploads", {
+        method: "DELETE", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadIds: uploads.map(upload => upload.id) }),
+      }).catch(() => undefined);
+    }
+  }
+}
+
 export async function progressReportSaveError(response: Response): Promise<Error> {
   const body = await response.json().catch(() => null);
   if (body && typeof body.error === "string" && body.error.trim()) {

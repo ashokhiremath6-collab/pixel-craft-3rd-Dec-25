@@ -63,7 +63,11 @@ describe("project manager editing progress report attachments", () => {
       `https://storage.googleapis.com/test-bucket/.private/uploads/${++nextUpload}`);
     vi.spyOn(ObjectStorageService.prototype, "getObjectEntityFile").mockImplementation(async path => ({
       delete: async () => { deletedObjects.push(path); },
+      getMetadata: async () => [{ size: String(pdf.length) }],
+      download: async () => [pdf],
     }) as any);
+    vi.spyOn(ObjectStorageService.prototype, "normalizeObjectEntityPath").mockImplementation(path =>
+      `/objects/uploads/${path.split("/uploads/")[1]}`);
     vi.spyOn(ObjectStorageService.prototype, "trySetObjectEntityAclPolicy").mockResolvedValue(undefined as any);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -185,5 +189,40 @@ describe("project manager editing progress report attachments", () => {
     expect(report.summary).toBe("Updated with attachment");
     expect(attachments).toHaveLength(10);
     expect(attachments.some(file => file.filePath === putObjects[2])).toBe(false);
+  });
+
+  it("lets a project manager save directly uploaded attachments using a small JSON request", async () => {
+    const prepared = await agent.post("/api/progress-reports/upload-urls").send({
+      projectId, files: [{ name: "direct.pdf", type: "application/pdf", size: pdf.length }],
+    });
+    expect(prepared.status, JSON.stringify(prepared.body)).toBe(200);
+    const uploadId = prepared.body.uploads[0].id;
+    const response = await agent.post("/api/progress-reports").send({
+      ...reportFields("Direct storage upload"), uploadIds: [uploadId],
+    });
+    expect(response.status, JSON.stringify(response.body)).toBe(201);
+    try {
+      const attachments = await db.select().from(progressReportAttachments)
+        .where(eq(progressReportAttachments.reportId, response.body.id));
+      expect(attachments).toHaveLength(1);
+      expect(attachments[0]).toMatchObject({ fileName: "direct.pdf", fileSize: String(pdf.length), orgId });
+      expect(attachments[0].filePath).not.toBe(`/objects/uploads/${prepared.body.uploads[0].uploadUrl.split("/uploads/")[1]}`);
+      const cleaned = await agent.delete("/api/progress-reports/uploads").send({ uploadIds: [uploadId] });
+      expect(cleaned.status).toBe(200);
+    } finally {
+      await db.delete(progressReportAttachments).where(eq(progressReportAttachments.reportId, response.body.id));
+      await db.delete(progressReports).where(eq(progressReports.id, response.body.id));
+    }
+  });
+
+  it("rejects guessed upload IDs and unauthorized projects without saving a report", async () => {
+    const denied = await agent.post("/api/progress-reports/upload-urls").send({
+      projectId: randomUUID(), files: [{ name: "direct.pdf", type: "application/pdf", size: pdf.length }],
+    });
+    expect(denied.status).toBe(403);
+    const forged = await agent.post("/api/progress-reports").send({
+      ...reportFields("Do not save"), uploadIds: [randomUUID()],
+    });
+    expect(forged.status).toBe(400);
   });
 });
