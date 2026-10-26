@@ -1,4 +1,6 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { registerDrawingEmailRoutes } from "./drawingEmailRoutes";
+import { drawingPdfName } from "@shared/drawingShare";
 import { prepareProgressReportUploads, readProgressReportUploads, discardProgressReportUploads } from "./progressReportDirectUpload";
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
 import type { Express, Response } from "express";
@@ -17101,6 +17103,7 @@ Return your response in the following JSON format only (no markdown, no code blo
   }
 
   // ── Working Drawings ─────────────────────────────────────────────────────────
+  registerDrawingEmailRoutes(app);
 
   async function checkDrawingAreaAccess(req: any, res: any, projectId: string) {
     const context = await getEffectiveFeatureContext(req);
@@ -17486,7 +17489,11 @@ Return your response in the following JSON format only (no markdown, no code blo
       const objectStorageService = new ObjectStorageService();
       const objectFile = await objectStorageService.getObjectEntityFile(filePath);
       const signedUrl = await signObjectURL({ bucketName: objectFile.bucket.name, objectName: objectFile.name, method: "GET", ttlSec: 3600 });
-      res.json({ url: signedUrl, fileName: rows[0].fileName, fileSize: rows[0].fileSize, mimeType: rows[0].fileMimeType });
+      const project = await storage.getProject(drawingForUrl.projectId);
+      const shareFileName = rows[0].fileMimeType === "application/pdf" || /\.pdf$/i.test(rows[0].fileName)
+        ? drawingPdfName(project?.projectName || "Project", drawingForUrl.title, rows[0].revisionLetter)
+        : rows[0].fileName;
+      res.json({ url: signedUrl, fileName: rows[0].fileName, shareFileName, fileSize: rows[0].fileSize, mimeType: rows[0].fileMimeType });
     } catch (err) {
       console.error("GET /api/working-drawings view-url error:", err);
       res.status(500).json({ error: "Failed to generate URL" });

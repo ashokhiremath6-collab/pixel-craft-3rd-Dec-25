@@ -47,6 +47,9 @@ async function sendEmail(opts: {
   html: string;
   text: string;
   fromName?: string;
+  attachments?: Array<{ filename: string; content: Buffer }>;
+  replyTo?: string;
+  requireDelivery?: boolean;
 }): Promise<void> {
   const senderName = opts.fromName || FROM_NAME;
   // 1. Try Resend first
@@ -58,6 +61,8 @@ async function sendEmail(opts: {
       subject: opts.subject,
       html: opts.html,
       text: opts.text,
+      attachments: opts.attachments,
+      replyTo: opts.replyTo,
     });
     if (error) throw new Error(`Resend error: ${error.message}`);
     return;
@@ -72,15 +77,48 @@ async function sendEmail(opts: {
       subject: opts.subject,
       html: opts.html,
       text: opts.text,
+      attachments: opts.attachments,
+      replyTo: opts.replyTo,
     });
     return;
   }
 
   // 3. No email service configured — log to console only
+  if (opts.requireDelivery) throw new Error("Email sending is not configured.");
   console.warn(
     "[EMAIL] No email service configured (set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS). " +
       "Email not sent to: " + opts.to
   );
+}
+
+export async function sendDrawingPdfEmail(opts: {
+  to: string; projectName: string; drawingTitle: string; revision: string;
+  orgName: string; senderName: string; senderEmail?: string;
+  message: string; filename: string; content: Buffer;
+}) {
+  const escape = (value: string) => value.replace(/[&<>"']/g, character =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
+  const label = `${opts.projectName} — ${opts.drawingTitle} — Rev ${opts.revision}`.replace(/[\r\n]/g, " ");
+  const details = `${opts.senderName} from ${opts.orgName} has sent you the attached drawing.`;
+  await sendEmail({
+    to: opts.to,
+    subject: label,
+    replyTo: opts.senderEmail,
+    requireDelivery: true,
+    attachments: [{ filename: opts.filename, content: opts.content }],
+    text: `${label}\n\n${details}\n\n${opts.message}\n\nThe PDF is attached. No Pixelcraft account or Acrobat subscription is required.\n\nSent using Pixelcraft Designs.`,
+    html: `<div style="background:#f4f6fa;padding:24px;font-family:Arial,sans-serif;color:#17243a">
+      <div style="max-width:600px;margin:auto;background:white;border-radius:12px;padding:28px">
+      <div style="color:#073679;font-size:20px;font-weight:bold">Pixelcraft Designs</div>
+      <p style="color:#64748b">${escape(opts.orgName)}</p>
+      <h2>${escape(opts.drawingTitle)}</h2>
+      <p><strong>${escape(opts.projectName)}</strong> &middot; Revision ${escape(opts.revision)}</p>
+      <p>${escape(details)}</p>
+      ${opts.message ? `<p style="white-space:pre-wrap">${escape(opts.message)}</p>` : ""}
+      <p><strong>Attached:</strong> ${escape(opts.filename)}</p>
+      <p style="color:#64748b;font-size:13px">Open the attached PDF directly. No Pixelcraft account or Acrobat subscription is required.</p>
+      </div></div>`,
+  });
 }
 
 /**

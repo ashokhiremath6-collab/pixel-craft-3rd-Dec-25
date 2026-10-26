@@ -26,3 +26,9 @@ Forward drawings as actual PDF attachments, not private app URLs or temporary si
 **Why:** Recipients may not have app access, signed links expire, and iOS native sharing requires a fresh user gesture; waiting for a file download inside that gesture can lose permission to open the share sheet.
 
 **How to apply:** Keep the existing authorization on file retrieval, pass a prepared PDF File to native sharing, and offer an explicit file-download alternative when sharing is unsupported.
+
+Direct email from Pixelcraft is the approved drawing-forwarding workflow, alongside native sharing for WhatsApp and other apps.
+
+**Why:** The user confirmed forwarding worked but found the Acrobat email with a storage-ID filename inelegant; they explicitly chose direct email while keeping native sharing.
+
+**How to apply:** Use the project, drawing title and selected revision in the email and attachment name. Attach the actual PDF, not a private viewer link, and never claim a send succeeded when no mail service is configured.

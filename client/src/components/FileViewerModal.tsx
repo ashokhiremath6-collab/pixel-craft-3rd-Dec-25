@@ -6,6 +6,7 @@ import { openPdf } from "@/lib/fileUtils";
 import { DxfViewer, DwgWarning } from "@/components/DxfViewer";
 import { MobilePdfViewer } from "@/components/MobilePdfViewer";
 import { PdfShareButton } from "@/components/PdfShareButton";
+import { DrawingEmailForm } from "@/components/DrawingEmailForm";
 
 interface FileViewerModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ interface FileViewerModalProps {
   subtitle?: string;
   defaultZoom?: number;
   allowPdfSharing?: boolean;
+  emailDrawing?: { endpoint: string; fileName: string };
 }
 
 type FileType = "pdf" | "image" | "text" | "word" | "excel" | "cad-dxf" | "cad-dwg" | "detecting";
@@ -70,7 +72,7 @@ function wordPreviewDocument(content: string) {
 </html>`;
 }
 
-export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100, allowPdfSharing = false }: FileViewerModalProps) {
+export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100, allowPdfSharing = false, emailDrawing }: FileViewerModalProps) {
   const [zoom, setZoom] = useState(defaultZoom);
   const [fitWidth, setFitWidth] = useState(true);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -491,6 +493,9 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
           </div>
           {isOpen && allowPdfSharing && fileType === "pdf" && (
             <PdfShareButton key={fileUrl} fileUrl={fileUrl} fileName={fileName} />
+          )}
+          {isOpen && emailDrawing && fileType === "pdf" && (
+            <DrawingEmailForm key={emailDrawing.endpoint} endpoint={emailDrawing.endpoint} fileName={emailDrawing.fileName} />
           )}
         </DialogHeader>
 
