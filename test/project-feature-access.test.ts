@@ -4,6 +4,7 @@ import {
   buildMeResponse,
   canViewDashboardActivity,
   getEffectiveFeatureContext,
+  hasFeatureOnProject,
 } from "../server/projectFeatureAccess";
 
 const reqFor = (userId: string, orgId: string) =>
@@ -44,6 +45,14 @@ afterEach(() => {
 });
 
 describe("saved project feature access", () => {
+  it("lets a project manager view concept drawings only for projects with saved access", async () => {
+    mockStaffAccess("project_manager", ["concept_drawings"]);
+    const context = await getEffectiveFeatureContext(reqFor("user-1", "org-1"));
+    expect(hasFeatureOnProject(context, "project-1", "concept_drawings")).toBe(true);
+    expect(hasFeatureOnProject(context, "another-project", "concept_drawings")).toBe(false);
+    expect(hasFeatureOnProject(context, "project-1", "working_drawings")).toBe(false);
+  });
+
   it("grants exactly the saved selections", async () => {
     mockStaffAccess("project_manager", ["projects", "chat"]);
 

@@ -17128,10 +17128,8 @@ Return your response in the following JSON format only (no markdown, no code blo
   app.get("/api/working-drawings", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
-      const role = await getActiveRequestRole(req);
       const { projectId, search, drawingType } = req.query as { projectId?: string; search?: string; drawingType?: string };
       if (!orgId || !projectId) return res.status(400).json({ error: "orgId and projectId required" });
-      if (drawingType === 'concept' && role === 'project_manager') return res.status(403).json({ error: "Forbidden" });
       // Feature check based on drawing type.
       const type = parseDrawingType(drawingType);
       if (!type) return res.status(400).json({ error: "Invalid drawingType" });
