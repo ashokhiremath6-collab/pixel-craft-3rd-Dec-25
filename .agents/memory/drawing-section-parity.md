@@ -20,3 +20,9 @@ CAD and PDF counterparts in Permission drawings should remain separate files; do
 **Why:** A PDF counterpart failed after a successful CAD upload because both defaulted to the same extension-free title. Retaining format distinctions resolves the collision without altering the accepted CAD record or changing the revision workflow.
 
 **How to apply:** Preserve filename extensions in this section's default upload titles. Explicit duplicate titles should ask the user to change the title or deliberately upload a revision, not silently replace existing content.
+
+Forward drawings as actual PDF attachments, not private app URLs or temporary signed links. Prepare the file before the share-button click.
+
+**Why:** Recipients may not have app access, signed links expire, and iOS native sharing requires a fresh user gesture; waiting for a file download inside that gesture can lose permission to open the share sheet.
+
+**How to apply:** Keep the existing authorization on file retrieval, pass a prepared PDF File to native sharing, and offer an explicit file-download alternative when sharing is unsupported.

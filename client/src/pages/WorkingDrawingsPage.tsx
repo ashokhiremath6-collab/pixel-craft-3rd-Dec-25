@@ -1796,6 +1796,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
       {viewingDrawing && viewerUrl && (
         <FileViewerModal
           isOpen
+          allowPdfSharing
           onClose={() => { setViewingDrawing(null); setViewerUrl(null); }}
           fileUrl={viewerUrl.url}
           fileName={viewerUrl.name}

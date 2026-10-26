@@ -5,6 +5,7 @@ import { X, ExternalLink, Download, ZoomIn, ZoomOut, RotateCcw, Maximize2, Loade
 import { openPdf } from "@/lib/fileUtils";
 import { DxfViewer, DwgWarning } from "@/components/DxfViewer";
 import { MobilePdfViewer } from "@/components/MobilePdfViewer";
+import { PdfShareButton } from "@/components/PdfShareButton";
 
 interface FileViewerModalProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface FileViewerModalProps {
   fileName?: string;
   subtitle?: string;
   defaultZoom?: number;
+  allowPdfSharing?: boolean;
 }
 
 type FileType = "pdf" | "image" | "text" | "word" | "excel" | "cad-dxf" | "cad-dwg" | "detecting";
@@ -68,7 +70,7 @@ function wordPreviewDocument(content: string) {
 </html>`;
 }
 
-export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100 }: FileViewerModalProps) {
+export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100, allowPdfSharing = false }: FileViewerModalProps) {
   const [zoom, setZoom] = useState(defaultZoom);
   const [fitWidth, setFitWidth] = useState(true);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -487,6 +489,9 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
               </Button>
             </div>
           </div>
+          {isOpen && allowPdfSharing && fileType === "pdf" && (
+            <PdfShareButton key={fileUrl} fileUrl={fileUrl} fileName={fileName} />
+          )}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 bg-muted/30 flex flex-col overflow-hidden">
