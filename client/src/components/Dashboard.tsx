@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { drawingActivityDestination } from "@/lib/drawingActivity";
+import { FileViewerModal } from "@/components/FileViewerModal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -936,6 +937,7 @@ export default function Dashboard({
     staleTime: 5 * 60 * 1000,
   });
   const [logoError, setLogoError] = useState(false);
+  const [activityInvoice, setActivityInvoice] = useState<{ url: string; name: string } | null>(null);
 
   const [isQuotationDetailModalOpen, setIsQuotationDetailModalOpen] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(() => localStorage.getItem('dashboard_show_all_projects') === 'true');
@@ -1091,6 +1093,13 @@ export default function Dashboard({
         {/* ── Client Payment Alerts ── */}
         <PaymentAlertsPanel />
 
+        <FileViewerModal
+          isOpen={!!activityInvoice}
+          onClose={() => setActivityInvoice(null)}
+          fileUrl={activityInvoice?.url ?? ""}
+          fileName={activityInvoice?.name}
+        />
+
         {/* ── Latest Activity — PROMINENT HERO SECTION ── */}
         <ContentCard>
           <div className="flex items-center justify-between px-5 sm:px-8 pt-6 pb-3 gap-4 flex-wrap">
@@ -1150,6 +1159,19 @@ export default function Dashboard({
                 const isInvoice = activity.activityType.startsWith('invoice_');
                 const invoiceVendorName = isInvoice ? ((activityMeta as any)?.vendorName ?? null) : null;
                 const invoiceNumber = isInvoice ? (activity.fileName ?? null) : null;
+                const invoiceId = isInvoice && typeof (activity.metadata as any)?.invoiceId === "string"
+                  ? (activity.metadata as any).invoiceId as string
+                  : null;
+                const openActivity = () => {
+                  if (invoiceId) {
+                    setActivityInvoice({
+                      url: `/api/invoices/${encodeURIComponent(invoiceId)}/attachment`,
+                      name: `${invoiceVendorName ?? "Invoice"} - ${invoiceNumber ?? "Invoice"}.pdf`,
+                    });
+                  } else if (navPath) {
+                    handleNavigate(navPath);
+                  }
+                };
 
                 // Quotation cards — extract vendor name from description
                 // description format: "uploaded quotation for {VendorName} - {ProjectName}"
@@ -1172,10 +1194,10 @@ export default function Dashboard({
                     data-testid={`activity-${activity.id}`}
                     className={`flex items-start gap-3 px-4 py-3.5 rounded-[14px] relative${navPath ? " cursor-pointer hover-elevate" : ""}`}
                     style={{ background: cfg.accent, border: `1px solid ${cfg.iconBg}` }}
-                    onClick={navPath ? () => handleNavigate(navPath) : undefined}
+                    onClick={navPath ? openActivity : undefined}
                     role={navPath ? "button" : undefined}
                     tabIndex={navPath ? 0 : undefined}
-                    onKeyDown={navPath ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleNavigate(navPath); } } : undefined}
+                    onKeyDown={navPath ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActivity(); } } : undefined}
                   >
                     {/* New indicator dot */}
                     {recent && (
