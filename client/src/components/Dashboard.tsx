@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { drawingActivityDestination } from "@/lib/drawingActivity";
 import { FileViewerModal } from "@/components/FileViewerModal";
+import { resolveActivityDestination, type ActivityDestination, type ActivityFile } from "@/lib/activityDestination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -208,46 +209,6 @@ function relativeTime(dateStr: string | Date) {
 
 function isVeryRecent(dateStr: string | Date) {
   return differenceInHours(new Date(), new Date(dateStr)) < 12;
-}
-
-function getActivityNavPath(activityType: string, projectId: string | null, meta: Record<string, unknown> | null): string | null {
-  const pid = projectId || (meta?.projectId as string | null);
-  if (activityType === 'progress_report_create') {
-    const reportId = meta?.reportId;
-    return typeof reportId === 'string' ? `/progress-reports?reportId=${encodeURIComponent(reportId)}` : '/progress-reports';
-  }
-  if (activityType === 'chat_message') return '/chat';
-  if (activityType.startsWith('floor_plan_')) return pid ? `/floor-plans?projectId=${pid}` : '/floor-plans';
-  if (activityType.startsWith('moodboard_')) return pid ? `/moodboards?projectId=${pid}` : '/moodboards';
-  if (activityType.startsWith('render_')) {
-    const rid = meta?.moodboardId as string | null;
-    if (pid && rid) return `/renders?projectId=${pid}&renderId=${rid}`;
-    return pid ? `/renders?projectId=${pid}` : '/renders';
-  }
-  if (activityType.startsWith('working_drawing_')) {
-    return drawingActivityDestination(pid, meta).path;
-  }
-  if (activityType.startsWith('schedule_') || activityType === 'schedule') return pid ? `/gantt?projectId=${pid}` : '/gantt';
-  if (activityType.startsWith('task_')) {
-    const tid = meta?.taskId as string | null;
-    if (pid && tid) return `/gantt?projectId=${pid}&taskId=${tid}`;
-    return pid ? `/gantt?projectId=${pid}` : '/gantt';
-  }
-  if (activityType.startsWith('quote_') || activityType.startsWith('boq_')) {
-    const pvId = meta?.projectVendorId as string | null;
-    if (pid && pvId) return `/quotes?project=${pid}&file=${pvId}`;
-    if (pid) return `/quotes?project=${pid}`;
-    return '/quotes';
-  }
-  if (activityType.startsWith('specification_')) return '/specifications';
-  if (activityType.startsWith('catalogue_')) {
-    const cid = meta?.catalogueItemId as string | null;
-    return cid ? `/catalogue?item=${cid}` : '/catalogue';
-  }
-  if (activityType.startsWith('meeting_minutes_')) return '/meeting-minutes';
-  if (activityType.startsWith('works_order_')) return `/works-orders`;
-  if (activityType.startsWith('invoice_')) return '/accounts';
-  return null;
 }
 
 type BreakdownSortMode = 'overdue' | 'remaining' | 'alpha' | 'least_complete';
@@ -938,6 +899,23 @@ export default function Dashboard({
   });
   const [logoError, setLogoError] = useState(false);
   const [activityInvoice, setActivityInvoice] = useState<{ url: string; name: string } | null>(null);
+  const [activityDetails, setActivityDetails] = useState<Exclude<ActivityDestination, { kind: "navigate" }> | null>(null);
+  const [openingActivity, setOpeningActivity] = useState<string | null>(null);
+  const { toast } = useToast();
+  const openDashboardActivity = async (activity: ActivityLog) => {
+    if (openingActivity) return;
+    setOpeningActivity(activity.id);
+    try {
+      const destination = await resolveActivityDestination(activity);
+      if (destination.kind === "navigate") handleNavigate(destination.path);
+      else if (destination.kind === "files" && destination.files.length === 1) setActivityInvoice(destination.files[0]);
+      else setActivityDetails(destination);
+    } catch (error) {
+      toast({ title: "Could not open activity", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setOpeningActivity(null);
+    }
+  };
 
   const [isQuotationDetailModalOpen, setIsQuotationDetailModalOpen] = useState(false);
   const [showAllProjects, setShowAllProjects] = useState(() => localStorage.getItem('dashboard_show_all_projects') === 'true');
@@ -1099,6 +1077,27 @@ export default function Dashboard({
           fileUrl={activityInvoice?.url ?? ""}
           fileName={activityInvoice?.name}
         />
+        <Dialog open={!!activityDetails} onOpenChange={open => { if (!open) setActivityDetails(null); }}>
+          <DialogContent className="max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{activityDetails?.kind === "record" ? activityDetails.title : "Activity attachments"}</DialogTitle>
+              <DialogDescription>{activityDetails?.kind === "record" ? "Details of the selected activity’s record." : "Choose the file you want to open."}</DialogDescription>
+            </DialogHeader>
+            {activityDetails?.kind === "files" && activityDetails.files.map((file: ActivityFile, index) => (
+              <Button key={`${file.url}:${index}`} variant="outline" className="justify-start whitespace-normal h-auto py-3 text-left"
+                onClick={() => { setActivityDetails(null); setActivityInvoice(file); }}>
+                <FileText className="h-4 w-4 mr-2 shrink-0" />{file.name}
+              </Button>
+            ))}
+            {activityDetails?.kind === "record" && (
+              <dl className="space-y-3">
+                {activityDetails.fields.map(([label, value]) => (
+                  <div key={label}><dt className="text-sm text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-words">{value}</dd></div>
+                ))}
+              </dl>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* ── Latest Activity — PROMINENT HERO SECTION ── */}
         <ContentCard>
@@ -1149,7 +1148,6 @@ export default function Dashboard({
                 const projectName = proj?.projectName ?? activityMeta?.projectName ?? null;
                 const recent = isVeryRecent(activity.createdAt);
                 const verb = getActivityVerb(activity.activityType);
-                const navPath = getActivityNavPath(activity.activityType, effectiveProjectId, activityMeta as Record<string, unknown> | null);
                 const isWorksOrder = activity.activityType.startsWith('works_order_');
                 const woVendorName = isWorksOrder ? (activityMeta?.vendorName ?? null) : null;
                 const woCategoryName = isWorksOrder ? (activityMeta?.categoryName ?? null) : null;
@@ -1159,19 +1157,6 @@ export default function Dashboard({
                 const isInvoice = activity.activityType.startsWith('invoice_');
                 const invoiceVendorName = isInvoice ? ((activityMeta as any)?.vendorName ?? null) : null;
                 const invoiceNumber = isInvoice ? (activity.fileName ?? null) : null;
-                const invoiceId = isInvoice && typeof (activity.metadata as any)?.invoiceId === "string"
-                  ? (activity.metadata as any).invoiceId as string
-                  : null;
-                const openActivity = () => {
-                  if (invoiceId) {
-                    setActivityInvoice({
-                      url: `/api/invoices/${encodeURIComponent(invoiceId)}/attachment`,
-                      name: `${invoiceVendorName ?? "Invoice"} - ${invoiceNumber ?? "Invoice"}.pdf`,
-                    });
-                  } else if (navPath) {
-                    handleNavigate(navPath);
-                  }
-                };
 
                 // Quotation cards — extract vendor name from description
                 // description format: "uploaded quotation for {VendorName} - {ProjectName}"
@@ -1192,12 +1177,13 @@ export default function Dashboard({
                   <div
                     key={activity.id}
                     data-testid={`activity-${activity.id}`}
-                    className={`flex items-start gap-3 px-4 py-3.5 rounded-[14px] relative${navPath ? " cursor-pointer hover-elevate" : ""}`}
+                    className="flex items-start gap-3 px-4 py-3.5 rounded-[14px] relative cursor-pointer hover-elevate"
                     style={{ background: cfg.accent, border: `1px solid ${cfg.iconBg}` }}
-                    onClick={navPath ? openActivity : undefined}
-                    role={navPath ? "button" : undefined}
-                    tabIndex={navPath ? 0 : undefined}
-                    onKeyDown={navPath ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActivity(); } } : undefined}
+                    onClick={() => openDashboardActivity(activity)}
+                    role="button"
+                    tabIndex={0}
+                    aria-busy={openingActivity === activity.id}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDashboardActivity(activity); } }}
                   >
                     {/* New indicator dot */}
                     {recent && (
@@ -1255,22 +1241,15 @@ export default function Dashboard({
                       ) : (
                         /* Default: file name */
                         displayFileName && (
-                          navPath ? (
-                            <button
+                            <span
                               className="text-sm font-medium mt-0.5 truncate flex items-center gap-1 hover:underline text-left w-full"
                               style={{ color: "#111827" }}
                               data-testid={`text-filename-${activity.id}`}
                               title={displayFileName}
-                              onClick={e => { e.stopPropagation(); handleNavigate(navPath); }}
                             >
                               <span className="truncate">{displayFileName}</span>
                               <ExternalLink className="h-3 w-3 flex-shrink-0" style={{ color: "#9ca3af" }} />
-                            </button>
-                          ) : (
-                            <div className="text-sm font-medium mt-0.5 truncate" style={{ color: "#111827" }} data-testid={`text-filename-${activity.id}`} title={displayFileName}>
-                              {displayFileName}
-                            </div>
-                          )
+                            </span>
                         )
                       )}
 

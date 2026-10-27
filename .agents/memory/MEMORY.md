@@ -40,3 +40,4 @@
 - [Offline assembly parity](assembled-render-parity.md) — capture actual preview assembly; reject import ambiguities instead of silently repairing accepted appearance.
 - [Startup maintenance performance](startup-maintenance-performance.md) — batch startup repair queries; preserve production schema and isolation safeguards despite cold-start pressure.
 - [Explanatory design sketches](design-advice-sketches.md) — include useful question-specific sketches in advice; distinguish supplied dimensions from assumptions and retain conceptual-drawing caveats.
+- [Dashboard activity fidelity](dashboard-activity-fidelity.md) — open the event's specific file or record; never substitute a section landing page or guess a newer revision.

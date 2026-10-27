@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useSearch } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -76,6 +77,11 @@ export default function ProjectChatPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedProjectId, setSelectedProjectId] = useState<string>("__none__");
+  const search = useSearch();
+  const linkedProjectId = new URLSearchParams(search).get("projectId");
+  const linkedMessageId = new URLSearchParams(search).get("messageId");
+  const handledMessageLink = useRef("");
+  const handledProjectLink = useRef("");
   const [draft, setDraft] = useState("");
   const [fileAttachment, setFileAttachment] = useState<File | null>(null);
   const [localPreview, setLocalPreview] = useState<string | null>(null);
@@ -201,14 +207,28 @@ export default function ProjectChatPage() {
   }, [activeProjectId, userId, messages.length]);
 
   useEffect(() => {
+    if (linkedProjectId === activeProjectId && linkedMessageId) {
+      const target = document.getElementById(`chat-message-${linkedMessageId}`);
+      const key = `${linkedProjectId}:${linkedMessageId}`;
+      if (target && handledMessageLink.current !== key) {
+        target.scrollIntoView({ block: "center" });
+        handledMessageLink.current = key;
+      }
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, linkedProjectId, linkedMessageId, activeProjectId]);
 
   useEffect(() => {
+    if (linkedProjectId && handledProjectLink.current !== linkedProjectId && projects.some(project => project.id === linkedProjectId)) {
+      handledProjectLink.current = linkedProjectId;
+      setSelectedProjectId(linkedProjectId);
+      return;
+    }
     if (projects.length > 0 && selectedProjectId === "__none__") {
       setSelectedProjectId((projects[0] as any).id);
     }
-  }, [projects, selectedProjectId]);
+  }, [projects, selectedProjectId, linkedProjectId]);
 
   function clearAttachment() {
     setFileAttachment(null);
@@ -301,7 +321,7 @@ export default function ProjectChatPage() {
               : null;
 
             return (
-              <div key={msg.id} className={`group flex gap-3 ${isMe ? "flex-row-reverse" : ""}`}>
+              <div key={msg.id} id={`chat-message-${msg.id}`} className={`group flex gap-3 ${isMe ? "flex-row-reverse" : ""} ${linkedMessageId === msg.id ? "ring-2 ring-primary rounded-lg p-2" : ""}`}>
                 <Avatar className="h-8 w-8 shrink-0 mt-0.5">
                   <AvatarFallback className="text-xs bg-muted">
                     {getInitials(msg.authorName)}

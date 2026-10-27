@@ -17443,6 +17443,7 @@ Return your response in the following JSON format only (no markdown, no code blo
               description: `uploaded ${drawingKind}: ${title}`,
               metadata: {
                 drawingId,
+                revisionId,
                 projectId,
                 projectName: uploadProject?.projectName ?? null,
                 drawingType: type,
