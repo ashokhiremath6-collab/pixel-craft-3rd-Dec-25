@@ -13,4 +13,8 @@ Report attachment bytes should travel directly to private storage; report saves 
 
 **Why:** The user reported HTTP 413 despite the app's existing 50 MB per-file allowance. Raising the app limit cannot reliably resolve a rejection at another request boundary; production telemetry did not identify the rejecting layer.
 
+The user subsequently confirmed that the project manager successfully uploaded a report after the direct-storage change.
+
+**Why:** This confirms a real upload succeeded, not just automated checks. It does not identify the original rejecting layer or guarantee every future upload.
+
 **How to apply:** Bind temporary upload IDs to the user's session, workspace and project; validate actual size and file signature before saving. Copy verified bytes to a new private object so an unexpired staging upload URL cannot overwrite a saved attachment. Retain existing project authorization, quota checks, transactional attachment limits and failed-save cleanup.
