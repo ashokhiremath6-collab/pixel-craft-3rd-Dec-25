@@ -50,6 +50,10 @@ it.each(["bank_transfer", "gpay"])("lets staff type and save a GPay number start
   fixture.vendors[0].paymentMethod = paymentMethod;
   render(<AccountsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "Payment Details" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.className).toContain("max-h-[90dvh]");
+  expect(dialog.className).toContain("overflow-y-auto");
+  expect(dialog.className).toContain("overscroll-contain");
   fireEvent.click(screen.getByRole("button", { name: "GPay / UPI" }));
   const phone = screen.getByLabelText("GPay / UPI Phone Number") as HTMLInputElement;
   phone.focus();
@@ -94,4 +98,17 @@ it("reloads saved statement data on return instead of retaining an indefinitely 
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
+});
+
+it("keeps the GPay payment request scrollable with its send button inside the dialog", async () => {
+  fixture.vendors[0].paymentMethod = "gpay";
+  render(<AccountsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Request Payment/ }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.className).toContain("max-h-[90dvh]");
+  expect(dialog.className).toContain("overflow-y-auto");
+  expect(dialog.className).toContain("overscroll-contain");
+  expect(dialog.contains(screen.getByRole("button", { name: "Send Request" }))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
