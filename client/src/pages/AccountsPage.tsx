@@ -2314,7 +2314,7 @@ export default function AccountsPage() {
 
       {/* ── Request Payment Dialog (outside Tabs so it renders on any tab) ── */}
       <Dialog open={requestPaymentOpen} onOpenChange={setRequestPaymentOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
+        <DialogContent scrollableOverlay className="max-w-full sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Request Payment from Client</DialogTitle>
             <DialogDescription>Send a payment request to the client for a vendor payment. They will receive an email with payment details.</DialogDescription>
@@ -2472,7 +2472,7 @@ export default function AccountsPage() {
 
       {/* ── Payment Details Dialog (outside Tabs so it renders on any tab) ── */}
       <Dialog open={bankDetailsOpen} onOpenChange={setBankDetailsOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain">
+        <DialogContent scrollableOverlay className="max-w-full sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Payment Details</DialogTitle>
             <DialogDescription>

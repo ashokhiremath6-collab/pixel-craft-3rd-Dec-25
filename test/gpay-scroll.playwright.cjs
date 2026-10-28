@@ -47,16 +47,20 @@ const assert = require("node:assert/strict");
       await dialog.waitFor();
       await page.getByRole("img", { name: "Vendor GPay payment QR code" }).waitFor();
       await page.waitForTimeout(400);
-      const before = await dialog.evaluate(el => ({ height: el.clientHeight, total: el.scrollHeight, top: el.scrollTop, max: getComputedStyle(el).maxHeight }));
-      const box = await dialog.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, 1400);
-      await page.waitForTimeout(250);
-      const after = await dialog.evaluate(el => ({ top: el.scrollTop, height: el.clientHeight, total: el.scrollHeight }));
-      console.log({ viewport, before, after });
-      assert(after.top > before.top, "Trackpad/wheel must scroll the payment request");
-      const send = await page.getByRole("button", { name: "Send Request" }).boundingBox();
-      assert(send.y >= 0 && send.y + send.height <= viewport.height, "Send Request must be on screen after scrolling");
+      const scroll = page.locator("[data-dialog-scroll-container]");
+      for (const pointer of ["form", "backdrop"]) {
+        await scroll.evaluate(el => { el.scrollTop = 0; });
+        const before = await scroll.evaluate(el => el.scrollTop);
+        const box = await dialog.boundingBox();
+        await page.mouse.move(pointer === "backdrop" ? 5 : box.x + box.width / 2, 200);
+        await page.mouse.wheel(0, 1600);
+        await page.waitForTimeout(250);
+        const after = await scroll.evaluate(el => el.scrollTop);
+        console.log({ viewport, pointer, before, after });
+        assert(after > before, `Wheel over ${pointer} must scroll the payment request`);
+        const send = await page.getByRole("button", { name: "Send Request" }).boundingBox();
+        assert(send.y >= 0 && send.y + send.height <= viewport.height, "Send Request must be on screen after scrolling");
+      }
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
       await page.close();
     }
