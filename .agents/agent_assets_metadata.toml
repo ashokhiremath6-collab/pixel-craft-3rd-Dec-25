@@ -52,3 +52,17 @@ mtime_ms = 1791298310225
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/c9e2a3ac-2406-4451-bd19-1d2a0a103ae2/66e46f75-f634-41a3-a6c6-87bc860fa16c"
 storage_version_token = "1791298328615710"
 content_type = "image/png"
+
+[[outputs]]
+id = "K8uFul7Jzwe5AdPGZoNcZ"
+uri = "file://attached_assets/Shamrock_Meeting_Minutes_17_October_2026.pdf"
+type = "pdf"
+title = "Shamrock meeting minutes — converted PDF"
+description = "Seven-page PDF converted locally from the uploaded Apple Pages document. Fonts and pagination may differ from the original."
+logical_id = "6069b17b-bc49-43fa-b03c-2b7b888d99bc"
+content_hash = "sha256:b2d5c5794e30ec8facd26de5e20c96bb2197ea9270ee9997389bd13e698f5f3e"
+size = 106493
+mtime_ms = 1793165239869
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/6069b17b-bc49-43fa-b03c-2b7b888d99bc/220d5d43-be6e-427d-b403-1f7d6affb9db"
+storage_version_token = "1793165253642775"
+content_type = "application/pdf"
