@@ -101,11 +101,7 @@ export async function canAccessObject({
     console.log("✅ ACL policy retrieved:", aclPolicy);
     
     if (!aclPolicy) {
-      // No ACL policy set — allow authenticated users to read, deny unauthenticated
-      if (requestedPermission === ObjectPermission.READ && userId) {
-        console.log("✅ No ACL policy — authenticated user READ allowed");
-        return true;
-      }
+      // Legacy files without metadata require record-level authorization instead.
       console.log("❌ No ACL policy and no userId — denying access");
       return false;
     }
@@ -123,13 +119,7 @@ export async function canAccessObject({
       return false;
     }
 
-    // Allow ALL authenticated users to READ any object
-    if (requestedPermission === ObjectPermission.READ) {
-      console.log("✅ Authenticated user requesting READ - allowing access");
-      return true;
-    }
-
-    // For WRITE permission, check ownership and ACL rules
+    // Private READ and WRITE both require ownership or an explicit ACL grant.
     if (aclPolicy.owner === userId) {
       console.log("✅ User is owner - allowing access");
       return true;

@@ -3,6 +3,7 @@ import { registerDrawingEmailRoutes } from "./drawingEmailRoutes";
 import { drawingPdfName } from "@shared/drawingShare";
 import { prepareProgressReportUploads, readProgressReportUploads, discardProgressReportUploads } from "./progressReportDirectUpload";
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
+import { canReadPrivateObject } from "./privateObjectAccess";
 import type { Express, Response } from "express";
 import express from "express";
 import {
@@ -53,7 +54,6 @@ import {
   isEligibleMemberPreviewRole,
 } from "./localAuth";
 import { ObjectStorageService, ObjectNotFoundError, objectStorageClient, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
-import { ObjectPermission } from "./objectAcl";
 import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, generateInitialRoomEdit, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
 import { chatWithDesignAssistant, generateRenderBrief, generateFloorPlanSVG, generateElevationSVG, generateFloorPlanDXFSpec, generateElevationDXFSpec, reviewDesignFile, DesignChatMessage, DesignChatAttachment } from "./ai/claude";
 import { generateDXF } from "./utils/dxfGenerator";
@@ -311,11 +311,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log("✅ Object file retrieved successfully");
       
       console.log("🔐 Checking access permissions...");
-      const canAccess = await objectStorageService.canAccessObjectEntity({
-        objectFile,
-        userId: userId,
-        requestedPermission: ObjectPermission.READ,
-      });
+      const canAccess = await canReadPrivateObject(req, req.path);
       console.log("🔑 Access check result:", canAccess);
       
       if (!canAccess) {
@@ -361,11 +357,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Check access permissions
       const userId = (req.user as any).id;
-      const canAccess = await objectStorageService.canAccessObjectEntity({
-        objectFile,
-        userId: userId,
-        requestedPermission: ObjectPermission.READ,
-      });
+      const canAccess = await canReadPrivateObject(req, filePath);
       
       if (!canAccess) {
         return res.status(403).json({ error: "Access denied" });
@@ -515,11 +507,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try {
           const objectFile = await objectStorageService.getObjectEntityFile(actualPath);
           const userId = (req.user as any).id;
-          const canAccess = await objectStorageService.canAccessObjectEntity({
-            objectFile,
-            userId: userId,
-            requestedPermission: ObjectPermission.READ,
-          });
+          const canAccess = await canReadPrivateObject(req, actualPath);
           if (canAccess) {
             return await objectStorageService.downloadObject(objectFile, res);
           } else {
@@ -535,6 +523,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Fall back to local filesystem for legacy files
+      if (!await canReadPrivateObject(req, actualPath || req.path)) {
+        return res.status(403).json({ error: "Access denied" });
+      }
       const uploadsDir = path.join(process.cwd(), 'uploads');
       const filePath = path.join(uploadsDir, filename);
       
@@ -637,11 +628,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try {
           const objectFile = await objectStorageService.getObjectEntityFile(actualPath);
           const userId = (req.user as any).id;
-          const canAccess = await objectStorageService.canAccessObjectEntity({
-            objectFile,
-            userId: userId,
-            requestedPermission: ObjectPermission.READ,
-          });
+          const canAccess = await canReadPrivateObject(req, actualPath);
           if (canAccess) {
             return await objectStorageService.downloadObject(objectFile, res);
           } else {
@@ -657,6 +644,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Fall back to local filesystem for legacy files
+      if (!await canReadPrivateObject(req, actualPath || req.path)) {
+        return res.status(403).json({ error: "Access denied" });
+      }
       const floorPlansDir = path.join(process.cwd(), 'uploads', 'floor-plans');
       const filePath = path.join(floorPlansDir, filename);
       
@@ -776,11 +766,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try {
           const objectFile = await objectStorageService.getObjectEntityFile(actualPath);
           const userId = (req.user as any).id;
-          const canAccess = await objectStorageService.canAccessObjectEntity({
-            objectFile,
-            userId: userId,
-            requestedPermission: ObjectPermission.READ,
-          });
+          const canAccess = await canReadPrivateObject(req, actualPath);
           if (canAccess) {
             return await objectStorageService.downloadObject(objectFile, res);
           } else {
@@ -796,6 +782,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Fall back to local filesystem for legacy files
+      if (!await canReadPrivateObject(req, actualPath || req.path)) {
+        return res.status(403).json({ error: "Access denied" });
+      }
       const moodboardsDir = path.join(process.cwd(), 'uploads', 'moodboards');
       const filePath = path.join(moodboardsDir, filename);
       
@@ -16272,6 +16261,7 @@ Return your response in the following JSON format only (no markdown, no code blo
         planStatus: org.planStatus,
         currentPeriodEnd: org.currentPeriodEnd,
         hasStripeCustomer: !!org.stripeCustomerId,
+        checkoutEnabled: false,
       });
     } catch (error) {
       console.error('Error fetching billing status:', error);

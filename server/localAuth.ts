@@ -162,55 +162,11 @@ export async function setupAuth(app: Express) {
     });
   });
 
-  // POST /api/auth/register — legacy internal endpoint (kept for existing admin users)
-  app.post("/api/auth/register", async (req, res) => {
-    try {
-      const { email, password, firstName, lastName } = req.body;
-      if (!email || !password) {
-        return res.status(400).json({ error: "Email and password are required." });
-      }
-      if (password.length < 8) {
-        return res.status(400).json({ error: "Password must be at least 8 characters." });
-      }
-
-      const normalizedEmail = email.toLowerCase().trim();
-      const existing = await storage.getUserByEmail(normalizedEmail);
-      if (existing) {
-        if (existing.passwordHash) {
-          return res.status(409).json({
-            error: "An account already exists with this email. Please sign in.",
-          });
-        } else {
-          return res.status(409).json({
-            error:
-              "This email is already registered. Please use \"Forgot password?\" to set your password.",
-          });
-        }
-      }
-
-      const hash = await bcrypt.hash(password, 12);
-      const userId = randomUUID();
-
-      const user = await storage.upsertUser({
-        id: userId,
-        email: normalizedEmail,
-        firstName: firstName?.trim() || null,
-        lastName: lastName?.trim() || null,
-        passwordHash: hash,
-        emailVerificationToken: null,
-        emailVerifiedAt: new Date(),
-      });
-
-      await assignDefaultRole(user.id, normalizedEmail);
-
-      return res.status(201).json({
-        success: true,
-        message: "Account created! You can now sign in.",
-      });
-    } catch (err) {
-      console.error("[AUTH] Register error:", err);
-      return res.status(500).json({ error: "Registration failed. Please try again." });
-    }
+  // Retired: never create a verified account from an unverified email address.
+  app.post("/api/auth/register", (_req, res) => {
+    return res.status(410).json({
+      error: "Please use organisation signup or your invitation link.",
+    });
   });
 
   // POST /api/auth/register-org — self-service sign-up: creates org + admin user + sends verification email

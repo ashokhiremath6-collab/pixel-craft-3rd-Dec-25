@@ -168,7 +168,6 @@ export async function sendPasswordResetEmail(
   baseUrl?: string
 ): Promise<void> {
   const resetUrl = `${baseUrl || getBaseUrl()}/reset-password?token=${token}`;
-  console.info(`[EMAIL] Password reset link for ${email}: ${resetUrl}`);
 
   await sendEmail({
     to: email,
@@ -209,7 +208,6 @@ export async function sendInvitationEmail(
   rfqDocumentUrl?: string
 ): Promise<void> {
   const inviteUrl = `${baseUrl || getBaseUrl()}/invite/${token}`;
-  console.info(`[EMAIL] Invitation link for ${email}: ${inviteUrl}`);
 
   const isVendor = role === 'vendor';
   const subjectLine = isVendor
@@ -866,7 +864,6 @@ export async function sendVerificationEmail(
   baseUrl?: string
 ): Promise<void> {
   const verifyUrl = `${baseUrl || getBaseUrl()}/api/auth/verify-email/${token}`;
-  console.info(`[EMAIL] Verification link for ${email}: ${verifyUrl}`);
 
   await sendEmail({
     to: email,

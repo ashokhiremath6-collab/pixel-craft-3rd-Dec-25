@@ -7,6 +7,7 @@ import { cleanupDeletedProjectRenders } from "./renderWorkspaceCleanup";
 import { WebhookHandlers } from "./webhookHandlers";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
+import { requestLogPath } from "./requestLog";
 import {
   backfillConfirmedPaymentRequestPayments,
   backfillVendorPaymentProjectIds,
@@ -44,22 +45,12 @@ app.use(express.urlencoded({ extended: false, limit: '100mb' }));
 
 app.use((req, res, next) => {
   const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
+  const path = requestLogPath(req.path);
 
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api") || path.startsWith("/objects")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
 
       if (logLine.length > 80) {
         logLine = logLine.slice(0, 79) + "…";

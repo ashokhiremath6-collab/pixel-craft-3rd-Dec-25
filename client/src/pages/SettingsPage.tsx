@@ -44,6 +44,7 @@ interface BillingStatus {
   planStatus: string;
   currentPeriodEnd: string | null;
   hasStripeCustomer: boolean;
+  checkoutEnabled?: boolean;
 }
 
 type UserWithRole = User & {
@@ -832,6 +833,11 @@ export default function SettingsPage() {
                 )}
 
                 <div className="space-y-3">
+                  {!billingStatus?.checkoutEnabled && (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      Online plan upgrades and billing management are not available yet. Your current plan remains unchanged.
+                    </p>
+                  )}
                   <p className="text-sm font-medium">
                     {billingStatus.planStatus === 'active' ? 'Change plan' : 'Choose a plan'}
                   </p>
@@ -896,7 +902,7 @@ export default function SettingsPage() {
                             <Button
                               size="sm"
                               variant={isCurrent ? 'secondary' : 'default'}
-                              disabled={checkoutMutation.isPending || isCurrent}
+                              disabled={!billingStatus?.checkoutEnabled || checkoutMutation.isPending || isCurrent}
                               onClick={() => checkoutMutation.mutate(tier.key)}
                             >
                               <Zap className="h-3 w-3 mr-1" />
@@ -913,7 +919,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                {billingStatus.hasStripeCustomer && (
+                {billingStatus?.checkoutEnabled && billingStatus.hasStripeCustomer && (
                   <Button
                     variant="outline"
                     disabled={portalMutation.isPending}

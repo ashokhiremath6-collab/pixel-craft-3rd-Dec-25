@@ -43,3 +43,4 @@
 - [Dashboard activity fidelity](dashboard-activity-fidelity.md) — open the event's specific file or record; never substitute a section landing page or guess a newer revision.
 - [Pages preview fidelity](pages-preview-fidelity.md) — local conversion can make Pages minutes readable, but fonts and pagination may differ from Apple Pages.
 - [Repeated live-UI failures](live-ui-version-verification.md) — verify the published lazy-loaded component before revising a fix that already works in preview.
+- [Private-file authorization](private-file-authorization.md) — editable attachment references must not grant access to other projects' files; ambiguous sharing fails closed.
