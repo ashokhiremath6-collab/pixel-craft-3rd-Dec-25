@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useRoute } from "wouter";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -32,17 +32,20 @@ export default function PaymentRequestPublicPage() {
   const [, params] = useRoute("/pay/:token");
   const token = params?.token ?? "";
   const [utr, setUtr] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const queryClient = useQueryClient();
+  const queryKey = ["/api/payment-requests/public", token];
 
   const { data: pr, isLoading, error } = useQuery<PublicPaymentRequest>({
-    queryKey: ["/api/payment-requests/public", token],
+    queryKey,
     queryFn: () =>
-      fetch(`/api/payment-requests/public/${token}`).then(async r => {
+      fetch(`/api/payment-requests/public/${token}`, { cache: "no-store" }).then(async r => {
         if (!r.ok) throw new Error(await r.text());
         return r.json();
       }),
     enabled: !!token,
     retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
   const confirmMutation = useMutation({
@@ -52,10 +55,12 @@ export default function PaymentRequestPublicPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clientUtr: utr }),
       }).then(async r => {
-        if (!r.ok) throw new Error(await r.text());
-        return r.json();
+        const body = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(body?.error || "Could not record your payment reference. Please try again.");
+        return body;
       }),
-    onSuccess: () => setConfirmed(true),
+    onSuccess: updated => queryClient.setQueryData<PublicPaymentRequest>(queryKey, old => old ? { ...old, ...updated } : old),
+    onError: () => { void queryClient.invalidateQueries({ queryKey }); },
   });
 
   const amount = pr
@@ -63,7 +68,8 @@ export default function PaymentRequestPublicPage() {
     : "";
 
   const alreadyPaid = pr?.status === "client_paid" || pr?.status === "confirmed";
-  const isGpay = pr?.paymentMethod === "gpay";
+  const isGpay = pr?.paymentMethod === "gpay" || pr?.paymentMethod === "upi";
+  const active = pr?.status === "pending" || pr?.status === "acknowledged";
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] flex items-center justify-center p-4">
@@ -92,7 +98,7 @@ export default function PaymentRequestPublicPage() {
             </div>
           )}
 
-          {pr && !confirmed && (
+          {pr && (
             <>
               <div className="bg-[#0071e3] px-6 py-5">
                 {pr.invoiceValue && (
@@ -100,7 +106,7 @@ export default function PaymentRequestPublicPage() {
                     Invoice value: ₹{Number(pr.invoiceValue).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                 )}
-                <p className="text-xs font-semibold text-blue-200 uppercase tracking-wide mb-1">Amount to be paid</p>
+                <p className="text-xs font-semibold text-blue-200 uppercase tracking-wide mb-1">{alreadyPaid ? "Payment amount" : "Amount to be paid"}</p>
                 <p className="text-3xl font-bold text-white">{amount}</p>
                 {pr.projectName && (
                   <p className="text-sm text-blue-200 mt-1">{pr.projectName}</p>
@@ -118,7 +124,7 @@ export default function PaymentRequestPublicPage() {
                 </div>
 
                 {/* GPay payment details */}
-                {pr.paymentMethod === "gpay" && (
+                {isGpay && !alreadyPaid && (
                   <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-3">
                     <div className="flex items-center gap-2 mb-1">
                       <Smartphone className="h-4 w-4 text-[#6e6e73]" />
@@ -141,7 +147,7 @@ export default function PaymentRequestPublicPage() {
                 )}
 
                 {/* Bank transfer payment details */}
-                {pr.paymentMethod !== "gpay" && (pr.bankName || pr.accountNumber || pr.ifscCode) && (
+                {!isGpay && !alreadyPaid && (pr.bankName || pr.accountNumber || pr.ifscCode) && (
                   <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-2">
                     <div className="flex items-center gap-2 mb-1">
                       <Building2 className="h-4 w-4 text-[#6e6e73]" />
@@ -172,13 +178,19 @@ export default function PaymentRequestPublicPage() {
                   <div className="rounded-xl bg-green-50 border border-green-200 p-4 flex items-center gap-3">
                     <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
                     <div>
-                      <p className="font-semibold text-green-800 text-sm">Payment already confirmed</p>
+                      <p className="font-semibold text-green-800 text-sm">
+                        {pr.status === "confirmed" ? "Payment verified by your designer" : "Payment reference recorded"}
+                      </p>
+                      <p className="text-xs text-green-700 mt-1">
+                        {pr.status === "confirmed" ? "No further submission is needed." : "Awaiting your designer's verification. You do not need to submit it again."}
+                        {" "}If the reference needs correcting, please contact your designer.
+                      </p>
                       {pr.clientUtr && (
                         <p className="text-xs text-green-700 mt-0.5">{isGpay ? "GPay transaction ID" : "UTR"}: {pr.clientUtr}</p>
                       )}
                     </div>
                   </div>
-                ) : (
+                ) : active ? (
                   <div className="space-y-3 pt-2 border-t border-[#e5e5ea]">
                     {isGpay ? (
                       <p className="text-sm text-[#3d3d3d]">
@@ -202,7 +214,7 @@ export default function PaymentRequestPublicPage() {
                       />
                     </div>
                     {confirmMutation.error && (
-                      <p className="text-sm text-red-600">{String(confirmMutation.error)}</p>
+                      <p role="alert" className="text-sm text-red-600">{confirmMutation.error.message}</p>
                     )}
                     <Button
                       className="w-full"
@@ -212,20 +224,11 @@ export default function PaymentRequestPublicPage() {
                       {confirmMutation.isPending ? "Confirming…" : "I've Made the Payment"}
                     </Button>
                   </div>
-                )}
+                ) : <p className="text-sm text-[#6e6e73]">This payment request is no longer active. Please contact your designer.</p>}
               </div>
             </>
           )}
 
-          {confirmed && (
-            <div className="p-10 text-center space-y-3">
-              <CheckCircle2 className="h-12 w-12 text-green-500 mx-auto" />
-              <p className="text-xl font-semibold text-[#1d1d1f]">Payment confirmed!</p>
-              <p className="text-sm text-[#6e6e73]">
-                Your designer has been notified. {isGpay ? "GPay transaction ID" : "UTR"} <strong>{utr.trim()}</strong> has been recorded.
-              </p>
-            </div>
-          )}
         </div>
 
         <p className="text-center text-xs text-[#a1a1a6] mt-5">

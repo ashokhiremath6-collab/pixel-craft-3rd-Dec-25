@@ -4,6 +4,7 @@ import { drawingPdfName } from "@shared/drawingShare";
 import { prepareProgressReportUploads, readProgressReportUploads, discardProgressReportUploads } from "./progressReportDirectUpload";
 import { TRIAL_DURATION_DAYS, WARN_WITHIN_DAYS, SUPPRESS_WITHIN_DAYS } from "./config";
 import { canReadPrivateObject } from "./privateObjectAccess";
+import { confirmPublicPayment } from "./lib/publicPaymentConfirmation";
 import type { Express, Response } from "express";
 import express from "express";
 import {
@@ -18790,33 +18791,21 @@ Return your response in the following JSON format only (no markdown, no code blo
         clientUtr: z.string().trim().optional().default(""),
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-      const { clientUtr } = parsed.data;
-
-      const { eq } = await import("drizzle-orm");
-
-      const [pr] = await db.select().from(paymentRequests)
-        .where(eq(paymentRequests.clientToken, token)).limit(1);
-      if (!pr) return res.status(404).json({ error: "Payment request not found" });
-      if (pr.status === "confirmed" || pr.status === "client_paid") {
-        return res.status(409).json({ error: "Already confirmed" });
-      }
-      if (pr.status !== "pending" && pr.status !== "acknowledged") {
-        return res.status(409).json({ error: "This payment request is no longer active" });
-      }
-      // GPay uses its transaction ID; bank transfers use the UTR. Both are
-      // stored in the legacy clientUtr column for ledger compatibility.
       const { vendors } = await import("@shared/schema");
-      const [prVendor] = await db.select({ paymentMethod: vendors.paymentMethod })
-        .from(vendors).where(eq(vendors.id, pr.vendorId)).limit(1);
-      const reference = validatePaymentConfirmationReference(clientUtr, prVendor?.paymentMethod);
-      if (reference.error) return res.status(400).json({ error: reference.error });
-
-      const [updated] = await db.update(paymentRequests)
-        .set({ status: "client_paid", clientUtr: reference.value, clientPaidAt: new Date() })
-        .where(eq(paymentRequests.clientToken, token))
-        .returning();
-
-      res.json(updated);
+      const result = await confirmPublicPayment(token, parsed.data.clientUtr, {
+        find: async value => (await db.select().from(paymentRequests)
+          .where(eq(paymentRequests.clientToken, value)).limit(1))[0],
+        paymentMethod: async vendorId => (await db.select({ method: vendors.paymentMethod })
+          .from(vendors).where(eq(vendors.id, vendorId)).limit(1))[0]?.method,
+        record: async (id, value, reference) => (await db.update(paymentRequests)
+          .set({ status: "client_paid", clientUtr: reference, clientPaidAt: new Date() })
+          .where(and(
+            eq(paymentRequests.id, id),
+            eq(paymentRequests.clientToken, value),
+            inArray(paymentRequests.status, ["pending", "acknowledged"]),
+          )).returning())[0],
+      });
+      res.status(result.status).json(result.body);
     } catch (err) {
       console.error("POST /api/payment-requests/public/:token/confirm error:", err);
       res.status(500).json({ error: "Failed to confirm payment" });
