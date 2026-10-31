@@ -1,6 +1,7 @@
 import { FileViewerModal } from "@/components/FileViewerModal";
 import { VendorGpayQrUpload } from "@/components/VendorGpayQrUpload";
 import { GpayQrImage } from "@/components/GpayQrImage";
+import { PaymentEmailSearch } from "@/components/PaymentEmailSearch";
 import { useState, useEffect, useRef } from "react";
 import { useSearch } from "wouter";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
@@ -2003,6 +2004,7 @@ export default function AccountsPage() {
                               </span>
                             </div>
                             <p className="text-xs text-muted-foreground">{pr.description}</p>
+                            <PaymentEmailSearch requestId={pr.id} />
                             {pr.remarks && (
                               <p className="text-xs text-muted-foreground italic">{pr.remarks}</p>
                             )}
@@ -2128,6 +2130,7 @@ export default function AccountsPage() {
                           </span>
                         </div>
                         <p className="text-xs text-muted-foreground">{pr.description}</p>
+                        <PaymentEmailSearch requestId={pr.id} />
                         {pr.remarks && (
                           <p className="text-xs text-muted-foreground italic">{pr.remarks}</p>
                         )}

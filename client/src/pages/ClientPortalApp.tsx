@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { PaymentEmailSearch } from "@/components/PaymentEmailSearch";
 import { GpayQrImage } from "@/components/GpayQrImage";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -917,6 +918,7 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
             <div>
               <div className="font-semibold">{pr.vendorName}</div>
               <div className="text-sm text-muted-foreground mt-0.5">{pr.description}</div>
+              <PaymentEmailSearch requestId={pr.id} />
             </div>
             <div className="text-right flex-shrink-0">
               <div className="text-lg font-bold">₹{Number(pr.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
@@ -997,6 +999,7 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
                   <div>
                     <div className="font-medium">{pr.vendorName}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">{pr.description}</div>
+                    <PaymentEmailSearch requestId={pr.id} />
                     {pr.clientUtr && <div className="text-xs mt-1">{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></div>}
                   </div>
                   <div className="text-right flex-shrink-0">
@@ -1020,6 +1023,7 @@ function PaymentRequestsTab({ projectId }: { projectId: string }) {
                   <div>
                     <div className="font-medium">{pr.vendorName}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">{pr.description}</div>
+                    <PaymentEmailSearch requestId={pr.id} />
                     {pr.clientUtr && <div className="text-xs mt-1">{pr.paymentMethod === "gpay" ? "GPay transaction ID" : "UTR"}: <span className="font-mono">{pr.clientUtr}</span></div>}
                   </div>
                   <div className="text-right flex-shrink-0">

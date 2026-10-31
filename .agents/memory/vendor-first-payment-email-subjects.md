@@ -8,3 +8,9 @@ Payment-request email subjects should put the vendor name before the amount, pro
 **Why:** The user's mobile Gmail inbox truncated the old studio-first subject before the vendor appeared, making multiple payment requests indistinguishable. Repeated same-vendor requests should also have distinct short references rather than collapsing into one conversation.
 
 **How to apply:** When changing payment email formatting, preserve vendor-first ordering, a request-specific suffix, and a searchable brand term. Changes to subjects only affect newly sent emails, not existing inbox messages.
+
+Keep the short reference stable across email and app search actions, and retain the searchable “Pixelcraft Payment” tag in new emails.
+
+**Why:** Users need to return to the particular request email after paying to enter their UTR. Changing the reference format would prevent app searches from locating already-sent messages.
+
+**How to apply:** Search using the existing public request-ID prefix, never the confirmation-link bearer token. Mail search includes archived mail; it does not create provider-side inbox labels or retroactively rename old subjects.

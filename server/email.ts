@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { Resend } from "resend";
+import { PAYMENT_EMAIL_TAG, paymentEmailReference } from "@shared/paymentEmailSearch";
 
 const FROM_NAME = "Pixelcraft Designs";
 
@@ -565,7 +566,16 @@ export function paymentRequestEmailSubject(opts: {
   requestId?: string;
 }): string {
   const amount = `₹${opts.amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `Pay ${opts.vendorName} · ${amount}${opts.projectName ? ` · ${opts.projectName}` : ""}${opts.requestId ? ` · #${opts.requestId.slice(0, 8)}` : ""} · ${FROM_NAME}`;
+  return `Pay ${opts.vendorName} · [${PAYMENT_EMAIL_TAG}] · ${amount}${opts.projectName ? ` · ${opts.projectName}` : ""}${opts.requestId ? ` · #${paymentEmailReference(opts.requestId)}` : ""} · ${FROM_NAME}`;
+}
+
+function paymentEmailSearchHelp(requestId?: string): { html: string; text: string } {
+  const reference = requestId ? paymentEmailReference(requestId) : "";
+  const text = `${reference ? `Request reference: #${reference}\n` : ""}Find this email later: search your inbox for "${PAYMENT_EMAIL_TAG}"${reference ? ` or "${reference}"` : ""}. Open this email's confirmation button to enter your UTR or GPay transaction ID.`;
+  return {
+    text,
+    html: `<p style="font-size:13px;line-height:1.6;color:#3d3d3d;border-top:1px solid #ddd;padding-top:12px;">${reference ? `<strong>Request reference: #${reference}</strong><br>` : ""}Find this email later: search your inbox for <strong>${PAYMENT_EMAIL_TAG}</strong>${reference ? ` or <strong>${reference}</strong>` : ""}.<br>Open this email's confirmation button to enter your UTR or GPay transaction ID.</p>`,
+  };
 }
 
 export async function sendPaymentRequestEmail(opts: {
@@ -647,13 +657,14 @@ export async function sendPaymentRequestEmail(opts: {
             <a href="${opts.tokenLink}" style="display:inline-block;background:#0071e3;color:#fff;font-size:15px;font-weight:600;padding:12px 28px;border-radius:8px;text-decoration:none;">
               Confirm Payment Made
             </a>
+            ${paymentEmailSearchHelp(opts.requestId).html}
             <p style="color:#6e6e73;font-size:13px;margin:20px 0 0;">
               This is a record of a payment request created in ${studioLabel} on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST.
             </p>
           </div>
         </div>
       `,
-      text: `Payment request raised — ${studioLabel}\n\nHi ${opts.recipientName},\n\nA payment request has been raised.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the transfer, confirm it here (no login required):\n${opts.tokenLink}`,
+      text: `Payment request raised — ${studioLabel}\n\nHi ${opts.recipientName},\n\nA payment request has been raised.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the transfer, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
     });
   }
 }
@@ -736,13 +747,14 @@ export async function sendPaymentRequestClientEmail(opts: {
           <a href="${opts.tokenLink}" style="display:inline-block;background:#0071e3;color:#fff;font-size:15px;font-weight:600;padding:12px 28px;border-radius:8px;text-decoration:none;">
             View &amp; Confirm Payment
           </a>
+          ${paymentEmailSearchHelp(opts.requestId).html}
           <p style="color:#6e6e73;font-size:13px;margin:20px 0 0;">
             Request raised on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST. If you have any questions, please contact your designer directly.
           </p>
         </div>
       </div>
     `,
-    text: `Payment request from ${studioLabel}\n\nHi ${opts.clientName},\n\nYour designer has raised a payment request.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the payment, confirm it here (no login required):\n${opts.tokenLink}`,
+    text: `Payment request from ${studioLabel}\n\nHi ${opts.clientName},\n\nYour designer has raised a payment request.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the payment, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
   });
 }
 
