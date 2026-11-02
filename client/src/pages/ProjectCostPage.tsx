@@ -22,6 +22,7 @@ interface PaymentsByCategory {
     paidAmount: number;
     invoicedAmount: number;
     uncoveredAmount: number;
+    invoiceCount?: number;
   }>;
 }
 
@@ -559,24 +560,33 @@ export default function ProjectCostPage() {
               {accountingQuery.isSuccess && rows.flatMap(({ cat, paymentData }) =>
                 (paymentData?.missingInvoiceVendors ?? [])
                   .filter((vendor) => vendor.uncoveredAmount > 0)
-                  .map((vendor) => (
-                    <tr key={`reminder-${cat.id}-${vendor.vendorId}`} className="border-b bg-amber-50/70">
+                  .map((vendor) => {
+                    // Older cached responses may not yet include invoiceCount.
+                    const hasInvoice = (vendor.invoiceCount ?? (vendor.invoicedAmount > 0 ? 1 : 0)) > 0;
+                    return (
+                    <tr key={`reminder-${cat.id}-${vendor.vendorId}`} className={`border-b ${hasInvoice ? "bg-slate-50" : "bg-amber-50/70"}`}>
                       <td className="px-3 py-2" />
-                      <td colSpan={6} className="px-3 py-2 text-xs text-amber-900">
-                        <span className="font-semibold">Invoice needed — {vendor.vendorName}</span>
+                      <td colSpan={6} className={`px-3 py-2 text-xs ${hasInvoice ? "text-slate-700" : "text-amber-900"}`}>
+                        <span className="font-semibold">
+                          {hasInvoice ? "Review invoice/payment difference" : "Invoice needed"} — {vendor.vendorName}
+                        </span>
                         <span className="ml-2">
-                          Paid {formatCurrencyCompact(vendor.paidAmount)}; invoiced {formatCurrencyCompact(vendor.invoicedAmount)}; uncovered {formatCurrencyCompact(vendor.uncoveredAmount)}.
-                          Coverage compares vendor totals for this project; it does not reconcile individual payments to invoices.
+                          {hasInvoice && "Invoices are already recorded. "}
+                          Paid {formatCurrencyCompact(vendor.paidAmount)}; invoiced {formatCurrencyCompact(vendor.invoicedAmount)}; difference {formatCurrencyCompact(vendor.uncoveredAmount)}.
+                          {" "}{hasInvoice
+                            ? "Review existing invoices and payments before uploading anything else. A difference does not necessarily mean an invoice is missing."
+                            : "No invoice is recorded for this vendor in this project."}
                         </span>
                         <button
                           className="ml-2 font-semibold underline underline-offset-2"
-                          onClick={() => navigate(`/accounts?projectId=${encodeURIComponent(selectedProjectId)}&vendorId=${encodeURIComponent(vendor.vendorId)}&action=${canEdit ? "addInvoice" : "viewAccounts"}`)}
+                          onClick={() => navigate(`/accounts?projectId=${encodeURIComponent(selectedProjectId)}&vendorId=${encodeURIComponent(vendor.vendorId)}&action=${canEdit && !hasInvoice ? "addInvoice" : "viewAccounts"}`)}
                         >
-                          {canEdit ? "Upload invoice" : "View account"}
+                          {hasInvoice ? "View invoices" : canEdit ? "Upload invoice" : "View account"}
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
               )}
 
               {/* Saved custom items */}

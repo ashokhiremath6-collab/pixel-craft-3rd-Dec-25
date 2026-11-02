@@ -44,6 +44,21 @@ describe("project cost recorded spending", () => {
   it("keeps the remainder alert for partial invoice coverage", () => {
     const result = calculate([{ ...payments[0], id: "partial", amount: "18000000" }]);
     expect(result.paymentsByCategory[0].missingInvoiceVendors[0].uncoveredAmount).toBe(3800000);
+    expect(result.paymentsByCategory[0].missingInvoiceVendors[0].invoiceCount).toBe(1);
+  });
+
+  it("distinguishes a recorded zero-value invoice from no invoice", () => {
+    const result = calculate([{ ...payments[0], id: "zero-invoice", amount: "0" }]);
+    const reminders = result.paymentsByCategory.flatMap(row => row.missingInvoiceVendors);
+    expect(reminders.find(vendor => vendor.vendorId === "contractor")?.invoiceCount).toBe(1);
+    expect(reminders.find(vendor => vendor.vendorId === "nursery")?.invoiceCount).toBe(0);
+  });
+
+  it("does not count another project's invoices toward this project's reminders", () => {
+    const result = calculate([{ ...payments[0], id: "other-project", projectId: "shamrock" }]);
+    const reminder = result.paymentsByCategory.flatMap(row => row.missingInvoiceVendors)
+      .find(vendor => vendor.vendorId === "contractor");
+    expect(reminder).toMatchObject({ invoiceCount: 0, invoicedAmount: 0, uncoveredAmount: 21800000 });
   });
 
   it("does not let another vendor's invoice conceal missing invoices in the same category", () => {

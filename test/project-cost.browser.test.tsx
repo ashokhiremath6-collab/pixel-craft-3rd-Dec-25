@@ -86,6 +86,35 @@ describe("project cost paid amounts and invoice reminders", () => {
     expect(screen.queryByText("437.00 lacs")).toBeNull();
   });
 
+  it.each([undefined, 1])("shows existing invoices as a review, not a request to upload again (count %s)", invoiceCount => {
+    state.accounting.paymentsByCategory[0].missingInvoiceVendors[0] = {
+      vendorId: "contractor", vendorName: "Contractor", paidAmount: 21800000,
+      invoicedAmount: 18000000, uncoveredAmount: 3800000, invoiceCount,
+    };
+    openProject();
+    expect(screen.queryByText("Invoice needed — Contractor")).toBeNull();
+    expect(screen.getByText("Review invoice/payment difference — Contractor")).toBeTruthy();
+    expect(screen.getByText(/Invoices are already recorded/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload invoice" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View invoices" }));
+    expect(state.navigate).toHaveBeenCalledWith("/accounts?projectId=delville&vendorId=contractor&action=viewAccounts");
+  });
+
+  it("recognises a recorded zero-value invoice and does not request a duplicate upload", () => {
+    state.accounting.paymentsByCategory[0].missingInvoiceVendors[0].invoiceCount = 1;
+    openProject();
+    expect(screen.getByText("Review invoice/payment difference — Contractor")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload invoice" })).toBeNull();
+  });
+
+  it("lets a project manager review existing invoices without starting an upload", () => {
+    state.role = "project_manager";
+    state.accounting.paymentsByCategory[0].missingInvoiceVendors[0].invoicedAmount = 18000000;
+    openProject();
+    fireEvent.click(screen.getByRole("button", { name: "View invoices" }));
+    expect(state.navigate).toHaveBeenCalledWith("/accounts?projectId=delville&vendorId=contractor&action=viewAccounts");
+  });
+
   it("offers a view-only action to a project manager", () => {
     state.role = "project_manager";
     openProject();

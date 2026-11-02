@@ -23,14 +23,15 @@ export function projectCostAccounting(
   });
   const vendorMap = new Map(vendors.map(vendor => [vendor.id, vendor]));
   const categoryMap = new Map(categories.map(category => [category.id, category]));
-  const totals = new Map<string, { paid: number; invoiced: number }>();
+  const totals = new Map<string, { paid: number; invoiced: number; invoiceCount: number }>();
   const add = (entries: MoneyEntry[], field: "paid" | "invoiced") => {
     for (const entry of paymentsForProject(entries, projectId, links)) {
       if (!vendorMap.has(entry.vendorId)) continue;
       const amount = Number(entry.amount);
       if (!Number.isFinite(amount)) throw new Error("Invalid recorded account amount");
-      const total = totals.get(entry.vendorId) ?? { paid: 0, invoiced: 0 };
+      const total = totals.get(entry.vendorId) ?? { paid: 0, invoiced: 0, invoiceCount: 0 };
       total[field] += Math.round(amount * 100);
+      if (field === "invoiced") total.invoiceCount += 1;
       totals.set(entry.vendorId, total);
     }
   };
@@ -42,7 +43,7 @@ export function projectCostAccounting(
     totalAccountedCost: number; vendorNames: string[];
     missingInvoiceVendors: Array<{
       vendorId: string; vendorName: string; paidAmount: number;
-      invoicedAmount: number; uncoveredAmount: number;
+      invoicedAmount: number; uncoveredAmount: number; invoiceCount: number;
     }>;
   }>();
   for (const [vendorId, total] of Array.from(totals.entries())) {
@@ -75,6 +76,7 @@ export function projectCostAccounting(
         vendorId, vendorName: vendor.name, paidAmount: total.paid / 100,
         invoicedAmount: total.invoiced / 100,
         uncoveredAmount: (total.paid - total.invoiced) / 100,
+        invoiceCount: total.invoiceCount,
       });
     }
     groups.set(key, group);
