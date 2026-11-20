@@ -1023,7 +1023,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
   const [searchText, setSearchText] = useState("");
   const [viewMode, setViewMode] = useState<"room" | "category">("room");
   const [viewingDrawing, setViewingDrawing] = useState<DrawingRow | null>(null);
-  const [viewerUrl, setViewerUrl] = useState<{ url: string; name: string; revisionId: string } | null>(null);
+  const [viewerUrl, setViewerUrl] = useState<{ url: string; name: string; revisionId: string; downloadUrl?: string } | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [manageCatsOpen, setManageCatsOpen] = useState(false);
   const [newCatName, setNewCatName] = useState("");
@@ -1122,7 +1122,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
         const res = await apiRequest("GET", `/api/working-drawings/${target.id}/view-url/${target.latestRevision!.id}`);
         const data = await res.json();
         setViewingDrawing(target);
-        setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName ?? target.latestRevision!.fileName, revisionId: target.latestRevision!.id });
+        setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName ?? target.latestRevision!.fileName, revisionId: target.latestRevision!.id, downloadUrl: data.downloadUrl });
       } catch {
         // If URL fetch fails, fall back to just selecting the drawing
         setViewingDrawing(target);
@@ -1357,7 +1357,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
       const res = await apiRequest("GET", `/api/working-drawings/${drawing.id}/view-url/${drawing.latestRevision.id}`);
       const data = await res.json();
       setViewingDrawing(drawing);
-      setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName, revisionId: drawing.latestRevision.id });
+      setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName, revisionId: drawing.latestRevision.id, downloadUrl: data.downloadUrl });
     } catch {
       toast({ title: "Could not open file", description: "Try again in a moment.", variant: "destructive" });
     }
@@ -1368,7 +1368,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
       const res = await apiRequest("GET", `/api/working-drawings/${drawingId}/view-url/${revId}`);
       const data = await res.json();
       const drawing = historyDrawing;
-      if (drawing) { setViewingDrawing(drawing); setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName, revisionId: revId }); }
+      if (drawing) { setViewingDrawing(drawing); setViewerUrl({ url: data.url, name: data.shareFileName ?? data.fileName, revisionId: revId, downloadUrl: data.downloadUrl }); }
     } catch {
       toast({ title: "Could not open file", description: "Try again in a moment.", variant: "destructive" });
     }
@@ -1799,6 +1799,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
           allowPdfSharing
           onClose={() => { setViewingDrawing(null); setViewerUrl(null); }}
           fileUrl={viewerUrl.url}
+          downloadUrl={viewerUrl.downloadUrl}
           fileName={viewerUrl.name}
           emailDrawing={{
             endpoint: `/api/working-drawings/${viewingDrawing.id}/revisions/${viewerUrl.revisionId}/email`,

@@ -55,6 +55,7 @@ import {
   isEligibleMemberPreviewRole,
 } from "./localAuth";
 import { ObjectStorageService, ObjectNotFoundError, objectStorageClient, parseObjectPath, signObjectURL, downloadObjectBuffer } from "./objectStorage";
+import { pipeline } from "node:stream/promises";
 import { RENDER_STYLES, generateInteriorRender, generateConceptRender, generatePhotorealConversion, generateInitialRoomEdit, detectRoomType, extractRoomName, paraphraseBrief, extractQuoteTotalFromImage } from "./ai/gemini";
 import { chatWithDesignAssistant, generateRenderBrief, generateFloorPlanSVG, generateElevationSVG, generateFloorPlanDXFSpec, generateElevationDXFSpec, reviewDesignFile, DesignChatMessage, DesignChatAttachment } from "./ai/claude";
 import { generateDXF } from "./utils/dxfGenerator";
@@ -17460,7 +17461,7 @@ Return your response in the following JSON format only (no markdown, no code blo
     }
   });
 
-  // GET /api/working-drawings/:id/view-url — signed download URL for a drawing's file
+  // Issue preview URLs or stream a named CAD attachment after the same access checks.
   app.get("/api/working-drawings/:drawingId/view-url/:revisionId", requireAuth, async (req: any, res) => {
     try {
       const orgId = req.user?.orgId;
@@ -17476,18 +17477,40 @@ Return your response in the following JSON format only (no markdown, no code blo
       const viewUrlFeature = drawingFeatureForType(drawingForUrl.drawingType);
       if (!await checkProjectFeature(req, res, drawingForUrl.projectId, viewUrlFeature)) return;
       const rows = await reqDb.select().from(dr).where(and(eq(dr.id, revisionId), eq(dr.drawingId, drawingId), eq(dr.orgId, orgId)));
-      if (!rows[0]) return res.status(404).json({ error: "Revision not found" });
-      const filePath = rows[0].filePath;
+      const revision = rows[0];
+      if (!revision) return res.status(404).json({ error: "Revision not found" });
+      const isCad = /\.(dwg|dxf)$/i.test(revision.fileName);
+      if (req.query.download === "1" && !isCad) {
+        return res.status(400).json({ error: "This download option is only for CAD files" });
+      }
       const objectStorageService = new ObjectStorageService();
-      const objectFile = await objectStorageService.getObjectEntityFile(filePath);
+      const objectFile = await objectStorageService.getObjectEntityFile(revision.filePath);
+      if (req.query.download === "1") {
+        // A cross-origin storage link cannot reliably honor the browser's download filename.
+        res.attachment(revision.fileName);
+        res.set({
+          "Content-Type": "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+        });
+        await pipeline(objectFile.createReadStream(), res);
+        return;
+      }
       const signedUrl = await signObjectURL({ bucketName: objectFile.bucket.name, objectName: objectFile.name, method: "GET", ttlSec: 3600 });
       const project = await storage.getProject(drawingForUrl.projectId);
-      const shareFileName = rows[0].fileMimeType === "application/pdf" || /\.pdf$/i.test(rows[0].fileName)
-        ? drawingPdfName(project?.projectName || "Project", drawingForUrl.title, rows[0].revisionLetter)
-        : rows[0].fileName;
-      res.json({ url: signedUrl, fileName: rows[0].fileName, shareFileName, fileSize: rows[0].fileSize, mimeType: rows[0].fileMimeType });
+      const shareFileName = revision.fileMimeType === "application/pdf" || /\.pdf$/i.test(revision.fileName)
+        ? drawingPdfName(project?.projectName || "Project", drawingForUrl.title, revision.revisionLetter)
+        : revision.fileName;
+      res.json({
+        url: signedUrl, fileName: revision.fileName, shareFileName, fileSize: revision.fileSize, mimeType: revision.fileMimeType,
+        ...(isCad ? { downloadUrl: `/api/working-drawings/${encodeURIComponent(drawingId)}/view-url/${encodeURIComponent(revisionId)}?download=1` } : {}),
+      });
     } catch (err) {
       console.error("GET /api/working-drawings view-url error:", err);
+      if (res.headersSent || res.destroyed) return;
+      res.removeHeader("Content-Disposition");
+      if (err instanceof ObjectNotFoundError) return res.status(404).json({ error: "Drawing file not found" });
+      if (req.query.download === "1") return res.status(500).json({ error: "Could not download drawing" });
       res.status(500).json({ error: "Failed to generate URL" });
     }
   });

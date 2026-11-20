@@ -284,23 +284,15 @@ export function DwgWarning({ fileName, onDownload }: DwgWarningProps) {
         <AlertTriangle className="h-8 w-8 text-amber-600 dark:text-amber-400" />
       </div>
       <div className="space-y-2">
-        <h3 className="font-semibold text-base">AutoCAD Required to Open This File</h3>
+        <h3 className="font-semibold text-base">Download to open this DWG drawing</h3>
         <p className="text-sm text-muted-foreground">
-          <strong>.DWG</strong> is AutoCAD's proprietary binary format. It cannot be previewed in the browser.
-          You need AutoCAD (or a compatible viewer) installed on your computer to open it.
+          Pixelcraft does not preview DWG files. Download the original and open it from your downloads in AutoCAD or another DWG-compatible viewer.
         </p>
       </div>
-      <div className="bg-muted/50 rounded-lg p-4 text-sm text-left space-y-2 w-full">
-        <p className="font-medium text-foreground">Free options to view DWG files:</p>
-        <ul className="text-muted-foreground space-y-1">
-          <li>• <strong>AutoDesk DWG TrueView</strong> — free viewer from Autodesk</li>
-          <li>• <strong>eDrawings Viewer</strong> — free, multi-format</li>
-          <li>• <strong>LibreCAD</strong> — free open-source CAD app</li>
-        </ul>
-      </div>
+      {fileName && <p className="text-sm break-all text-muted-foreground">{fileName}</p>}
       <Button onClick={onDownload} className="w-full">
         <Download className="h-4 w-4 mr-2" />
-        Download {fileName || "DWG File"} to open in AutoCAD
+        Download original DWG
       </Button>
     </div>
   );

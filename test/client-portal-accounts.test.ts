@@ -5,6 +5,7 @@ import { eq, inArray } from "drizzle-orm";
 import supertest from "supertest";
 import type { Express } from "express";
 import type { Server } from "http";
+import { Readable } from "node:stream";
 import { db } from "../server/db";
 import {
   activityLog, organisations, projectClients, projects, projectVendors,
@@ -284,6 +285,53 @@ describe("Client portal financial project isolation", () => {
         .send({ features: ["projects"] })).status).toBe(404);
     } finally {
       await db.update(userRoles).set({ role: "client" }).where(eq(userRoles.userId, ids.outsider));
+    }
+  });
+
+  it("downloads the original CAD attachment only for authorized project members", async () => {
+    const drawingId = randomUUID();
+    const revisionId = randomUUID();
+    const cadBytes = Buffer.concat([Buffer.from("AC1027"), Buffer.from([0, 255, 128, 10])]);
+    const fileName = "Survey contour.dwg";
+    await db.insert(drawings).values({
+      id: drawingId, orgId: ids.orgA, projectId: ids.projectA,
+      title: "Survey contour", category: "Survey Drawing", drawingType: "working",
+    });
+    await db.insert(drawingRevisions).values({
+      id: revisionId, orgId: ids.orgA, drawingId, revisionLetter: "A",
+      filePath: "/objects/uploads/cad-download-fixture", fileName,
+      fileMimeType: "application/octet-stream", fileSize: cadBytes.length, state: "draft",
+    });
+    const createReadStream = vi.fn(() => Readable.from([cadBytes]));
+    const getFile = vi.spyOn(objectStorage.ObjectStorageService.prototype, "getObjectEntityFile").mockResolvedValue({
+      bucket: { name: "test" }, name: "uploads/cad-download-fixture", createReadStream,
+    } as any);
+    const sign = vi.spyOn(objectStorage, "signObjectURL").mockResolvedValue("https://example.com/storage-id");
+    const setFeatures = (features: string[]) => db.update(userProjectFeaturePermissions).set({ features })
+      .where(eq(userProjectFeaturePermissions.userId, ids.staff));
+    try {
+      await setFeatures(["working_drawings"]);
+      const staff = await login(staffEmail);
+      const path = `/api/working-drawings/${drawingId}/view-url/${revisionId}`;
+      const view = await staff.get(path);
+      expect(view.status, JSON.stringify(view.body)).toBe(200);
+      expect(view.body.downloadUrl).toBe(`${path}?download=1`);
+      const download = await staff.get(view.body.downloadUrl);
+      expect(download.status).toBe(200);
+      expect(download.headers["content-disposition"]).toBe(`attachment; filename="${fileName}"`);
+      expect(download.headers["cache-control"]).toBe("private, no-store");
+      expect(download.headers.location).toBeUndefined();
+      expect(download.body).toEqual(cadBytes);
+
+      expect((await supertest(app).get(view.body.downloadUrl)).status).toBe(401);
+      await setFeatures(["accounts"]);
+      expect((await staff.get(view.body.downloadUrl)).status).toBe(403);
+      expect(createReadStream).toHaveBeenCalledTimes(1);
+    } finally {
+      getFile.mockRestore();
+      sign.mockRestore();
+      await setFeatures(["accounts"]);
+      await db.delete(drawings).where(eq(drawings.id, drawingId));
     }
   });
 

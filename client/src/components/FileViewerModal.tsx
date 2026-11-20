@@ -12,6 +12,7 @@ interface FileViewerModalProps {
   isOpen: boolean;
   onClose: () => void;
   fileUrl: string;
+  downloadUrl?: string;
   fileName?: string;
   subtitle?: string;
   defaultZoom?: number;
@@ -72,7 +73,7 @@ function wordPreviewDocument(content: string) {
 </html>`;
 }
 
-export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, defaultZoom = 100, allowPdfSharing = false, emailDrawing }: FileViewerModalProps) {
+export function FileViewerModal({ isOpen, onClose, fileUrl, downloadUrl, fileName, subtitle, defaultZoom = 100, allowPdfSharing = false, emailDrawing }: FileViewerModalProps) {
   const [zoom, setZoom] = useState(defaultZoom);
   const [fitWidth, setFitWidth] = useState(true);
   const [textContent, setTextContent] = useState<string | null>(null);
@@ -236,7 +237,7 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
 
   const handleDownload = () => {
     const link = document.createElement("a");
-    link.href = fileUrl;
+    link.href = downloadUrl ?? fileUrl;
     link.download = fileName || "download";
     link.click();
   };
@@ -479,9 +480,11 @@ export function FileViewerModal({ isOpen, onClose, fileUrl, fileName, subtitle, 
                   <div className="w-px h-6 bg-border mx-1" />
                 </>
               )}
-              <Button variant="ghost" size="icon" onClick={handleOpenExternal} title="Open in new tab" data-testid="button-open-external">
-                <ExternalLink className="w-4 h-4" />
-              </Button>
+              {fileType !== "cad-dwg" && (
+                <Button variant="ghost" size="icon" onClick={handleOpenExternal} title="Open in new tab" data-testid="button-open-external">
+                  <ExternalLink className="w-4 h-4" />
+                </Button>
+              )}
               <Button variant="ghost" size="icon" onClick={handleDownload} title="Download file" data-testid="button-download-file">
                 <Download className="w-4 h-4" />
               </Button>

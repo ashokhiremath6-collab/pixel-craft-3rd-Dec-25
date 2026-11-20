@@ -32,3 +32,9 @@ Direct email from Pixelcraft is the approved drawing-forwarding workflow, alongs
 **Why:** The user confirmed forwarding worked but found the Acrobat email with a storage-ID filename inelegant; they explicitly chose direct email while keeping native sharing.
 
 **How to apply:** Use the project, drawing title and selected revision in the email and attachment name. Attach the actual PDF, not a private viewer link, and never claim a send succeeded when no mail service is configured.
+
+CAD downloads must retain the original filename, including its extension, independent of the storage ID.
+
+**Why:** A browser can ignore a page's suggested name on a cross-origin storage link, leaving the downloaded drawing hard to identify or open.
+
+**How to apply:** Send a named attachment from the authenticated app origin. Preserve the file bytes and apply the same drawing, revision, and project access checks as for preview. Keep DWG download distinct from in-app preview.
