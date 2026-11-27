@@ -31,6 +31,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); });
 const mount = () => render(<QueryClientProvider client={client}><PaymentRequestPublicPage /></QueryClientProvider>);
 describe("public payment request status", () => {
+  it("shows the purpose and payment terms separately on the client's confirmation link", async () => {
+    row.description = "WALK-IN WARDROBE WALLPAPER";
+    row.remarks = "60% Advance";
+    mount();
+    expect(await screen.findByText("Purpose of payment")).toBeTruthy();
+    expect(screen.getByText("WALK-IN WARDROBE WALLPAPER")).toBeTruthy();
+    expect(screen.getByText("Payment terms / remarks")).toBeTruthy();
+    expect(screen.getByText("60% Advance")).toBeTruthy();
+  });
   it("records a fresh reference and displays awaiting verification rather than payment confirmed", async () => {
     mount();
     fireEvent.change(await screen.findByLabelText("UTR / Transaction Reference"), { target: { value: "BANK123" } });

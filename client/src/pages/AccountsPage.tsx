@@ -22,6 +22,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { PaymentPurposePreview } from "@/components/PaymentPurposePreview";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -2440,10 +2441,11 @@ export default function AccountsPage() {
                 name="description"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Description</FormLabel>
+                    <FormLabel>Purpose of payment (shown to client)</FormLabel>
                     <FormControl>
                       <Textarea {...field} placeholder="Payment for furniture supply — Phase 1" rows={2} />
                     </FormControl>
+                    <p className="text-xs text-muted-foreground">Describe the goods or work being paid for. Put advance percentages or payment instructions in the remarks below.</p>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -2453,13 +2455,17 @@ export default function AccountsPage() {
                 name="remarks"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Remarks</FormLabel>
+                    <FormLabel>Payment terms / remarks (shown to client)</FormLabel>
                     <FormControl>
-                      <Textarea {...field} placeholder="Any additional notes or instructions" rows={2} />
+                      <Textarea {...field} placeholder="e.g. 60% advance; balance after installation" rows={2} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
+              />
+              <PaymentPurposePreview
+                description={paymentRequestForm.watch("description")}
+                remarks={paymentRequestForm.watch("remarks")}
               />
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setRequestPaymentOpen(false)}>Cancel</Button>

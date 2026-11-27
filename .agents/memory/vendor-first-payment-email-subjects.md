@@ -14,3 +14,9 @@ Keep the short reference stable across email and app search actions, and retain 
 **Why:** Users need to return to the particular request email after paying to enter their UTR. Changing the reference format would prevent app searches from locating already-sent messages.
 
 **How to apply:** Search using the existing public request-ID prefix, never the confirmation-link bearer token. Mail search includes archived mail; it does not create provider-side inbox labels or retroactively rename old subjects.
+
+Preserve the designer's description as the purpose of payment, and show payment terms/remarks separately in both client and staff emails.
+
+**Why:** Designers use the description to explain what the client is paying for. A percentage-only advance description does not identify the goods or work, and email templates previously omitted remarks.
+
+**How to apply:** Label both fields explicitly, preserve multiline text as escaped HTML and plain text, and show their client-facing content before submission. Never invent a missing purpose from the vendor or silently change past financial requests.

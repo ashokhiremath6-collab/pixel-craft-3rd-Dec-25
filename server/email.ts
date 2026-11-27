@@ -578,12 +578,31 @@ function paymentEmailSearchHelp(requestId?: string): { html: string; text: strin
   };
 }
 
+function paymentPurposeEmailContent(description: string, remarks?: string | null) {
+  const entities: Record<string, string> = {
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  };
+  const escape = (value: string) => value.replace(/[&<>"']/g, char => entities[char]);
+  const row = (label: string, value: string) => `<tr>
+    <td colspan="2" style="padding:12px;background:#f5f5f7;color:#3d3d3d;font-size:14px;">
+      <strong>${label}</strong>
+      <div style="margin-top:5px;overflow-wrap:anywhere;word-break:break-word;">${escape(value).replace(/\r\n|\r|\n/g, "<br>")}</div>
+    </td>
+  </tr>`;
+  const hasRemarks = Boolean(remarks?.trim());
+  return {
+    html: row("Purpose of payment", description) + (hasRemarks ? row("Payment terms / remarks", remarks!) : ""),
+    text: `Purpose of payment: ${description}${hasRemarks ? `\nPayment terms / remarks: ${remarks}` : ""}`,
+  };
+}
+
 export async function sendPaymentRequestEmail(opts: {
   toEmails: string[];
   recipientName: string;
   vendorName: string;
   amount: number;
   description: string;
+  remarks?: string | null;
   paymentMethod?: string | null;
   gpayNumber?: string | null;
   bankName?: string | null;
@@ -620,6 +639,7 @@ export async function sendPaymentRequestEmail(opts: {
 
   const studioLabel = opts.studioName || "Pixelcraft Designs";
   const subject = paymentRequestEmailSubject(opts);
+  const purpose = paymentPurposeEmailContent(opts.description, opts.remarks);
 
   for (const to of opts.toEmails) {
     console.info(`[EMAIL] Payment request to ${to}: ${amountFormatted} for ${opts.vendorName}`);
@@ -645,9 +665,7 @@ export async function sendPaymentRequestEmail(opts: {
                 <td style="padding:10px 12px;background:#e8f4fd;border-radius:0;color:#6e6e73;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;">Amount</td>
                 <td style="padding:10px 12px;background:#e8f4fd;border-radius:0;color:#0071e3;font-size:18px;font-weight:700;text-align:right;">${amountFormatted}</td>
               </tr>
-              <tr>
-                <td colspan="2" style="padding:10px 12px;background:#f5f5f7;border-radius:0 0 8px 8px;color:#3d3d3d;font-size:14px;">${opts.description}</td>
-              </tr>
+              ${purpose.html}
             </table>
             ${bankBlock}
             ${isGpay ? `<p style="font-size:13px;color:#3d3d3d;">If the vendor has a GPay QR code on file, open the payment link below to scan it.</p>` : ""}
@@ -664,7 +682,7 @@ export async function sendPaymentRequestEmail(opts: {
           </div>
         </div>
       `,
-      text: `Payment request raised — ${studioLabel}\n\nHi ${opts.recipientName},\n\nA payment request has been raised.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the transfer, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
+      text: `Payment request raised — ${studioLabel}\n\nHi ${opts.recipientName},\n\nA payment request has been raised.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\n${purpose.text}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the transfer, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
     });
   }
 }
@@ -675,6 +693,7 @@ export async function sendPaymentRequestClientEmail(opts: {
   vendorName: string;
   amount: number;
   description: string;
+  remarks?: string | null;
   paymentMethod?: string | null;
   gpayNumber?: string | null;
   bankName?: string | null;
@@ -711,6 +730,7 @@ export async function sendPaymentRequestClientEmail(opts: {
 
   const studioLabel = opts.studioName || "Your Designer";
   const subject = paymentRequestEmailSubject(opts);
+  const purpose = paymentPurposeEmailContent(opts.description, opts.remarks);
 
   console.info(`[EMAIL] Payment request (client copy) to ${opts.toEmail}: ${amountFormatted} for ${opts.vendorName}`);
   await sendEmail({
@@ -735,9 +755,7 @@ export async function sendPaymentRequestClientEmail(opts: {
               <td style="padding:10px 12px;background:#e8f4fd;border-radius:0;color:#6e6e73;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;">Amount</td>
               <td style="padding:10px 12px;background:#e8f4fd;border-radius:0;color:#0071e3;font-size:18px;font-weight:700;text-align:right;">${amountFormatted}</td>
             </tr>
-            <tr>
-              <td colspan="2" style="padding:10px 12px;background:#f5f5f7;border-radius:0 0 8px 8px;color:#3d3d3d;font-size:14px;">${opts.description}</td>
-            </tr>
+            ${purpose.html}
           </table>
           ${bankBlock}
           ${isGpay ? `<p style="font-size:13px;color:#3d3d3d;">Open the payment link below to view the vendor's GPay QR code (if available).</p>` : ""}
@@ -754,7 +772,7 @@ export async function sendPaymentRequestClientEmail(opts: {
         </div>
       </div>
     `,
-    text: `Payment request from ${studioLabel}\n\nHi ${opts.clientName},\n\nYour designer has raised a payment request.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\nDetails: ${opts.description}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the payment, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
+    text: `Payment request from ${studioLabel}\n\nHi ${opts.clientName},\n\nYour designer has raised a payment request.\n\nVendor: ${opts.vendorName}\nAmount: ${amountFormatted}\n${purpose.text}${opts.projectName ? `\nProject: ${opts.projectName}` : ""}${bankTextBlock}\n\nAfter making the payment, confirm it here (no login required):\n${opts.tokenLink}\n\n${paymentEmailSearchHelp(opts.requestId).text}`,
   });
 }
 

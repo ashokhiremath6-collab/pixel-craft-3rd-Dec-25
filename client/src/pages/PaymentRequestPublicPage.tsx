@@ -117,9 +117,13 @@ export default function PaymentRequestPublicPage() {
                 <div className="space-y-1">
                   <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">For</p>
                   <p className="text-[#1d1d1f] font-medium">{pr.vendorName}</p>
-                  <p className="text-sm text-[#6e6e73]">{pr.description}</p>
+                  <p className="text-xs font-semibold text-[#6e6e73] pt-2">Purpose of payment</p>
+                  <p className="text-sm text-[#6e6e73] whitespace-pre-wrap break-words">{pr.description}</p>
                   {pr.remarks && (
-                    <p className="text-sm text-[#6e6e73] italic">{pr.remarks}</p>
+                    <div className="pt-2">
+                      <p className="text-xs font-semibold text-[#6e6e73]">Payment terms / remarks</p>
+                      <p className="text-sm text-[#6e6e73] whitespace-pre-wrap break-words">{pr.remarks}</p>
+                    </div>
                   )}
                 </div>
 
