@@ -66,3 +66,17 @@ mtime_ms = 1793165239869
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/6069b17b-bc49-43fa-b03c-2b7b888d99bc/220d5d43-be6e-427d-b403-1f7d6affb9db"
 storage_version_token = "1793165253642775"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "Lss9MEv20gfHf7BQxa5W_"
+uri = "file://docs/release-readiness-audit-2026-12-06.html"
+type = "html"
+title = "Pixelcraft release-readiness audit"
+description = "Launch decision, prioritised findings, test results, evidence and remaining verification gates."
+logical_id = "89f7713e-ea1d-4221-95b1-8ef6a599cdd7"
+content_hash = "sha256:5750dc9eed9806a97316e8fb0cc1aed89c868c5e9ba7a2fb75c6eaee5411a57d"
+size = 15260
+mtime_ms = 1796576832219
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/89f7713e-ea1d-4221-95b1-8ef6a599cdd7/76d3af22-206d-4eb9-bfac-fe4680e22ea4"
+storage_version_token = "1796576858585453"
+content_type = "text/html"

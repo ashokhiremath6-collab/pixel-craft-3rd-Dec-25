@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixelcraft Designs — Release-readiness audit</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;color:#182333;background:#f3f5f8;margin:0}main{max-width:960px;margin:auto;background:white;padding:40px}h1,h2,h3{line-height:1.25}h2{margin-top:36px;border-bottom:1px solid #dde2eb;padding-bottom:8px}small,.muted{color:#536174}.verdict{border-left:5px solid #b42318;background:#fff2f0;padding:18px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;border:1px solid #dce2eb;padding:10px}th{background:#eef2f8}code{font-size:13px;overflow-wrap:anywhere}li{margin-bottom:8px}.good{color:#15603c}@media(max-width:600px){main{padding:20px}table{font-size:12px}td,th{padding:6px}}@media print{body{background:white}main{max-width:none;padding:0}h2,h3{break-after:avoid}}
+</style>
+</head>
+<body><main>
+<p class="muted">6 December 2026 · Read-only release assessment</p>
+<h1>Pixelcraft Designs<br>Release-readiness audit</h1>
+<div class="verdict"><strong>Decision: NO-GO for a broad public, self-service launch.</strong><br>Do not onboard unrelated studios until the workspace-isolation gap and server error-handling risk below are corrected and tested. A small, supervised pilot is the appropriate next stage after those gates pass. Paid self-service sales also require working subscription billing.</div>
+<h2>Scope and limits</h2>
+<p>Assessed the current workspace source, three automated security scanners, a production build, TypeScript checking, selected database-free automated tests, and limited unauthenticated requests to the published site at <a href="https://olympikdesign.com">olympikdesign.com</a>. Deployment metadata reported a public autoscale deployment with a successful current build. This does not prove the published code matches the workspace.</p>
+<p>No application code, dependencies, configuration or customer records were changed. This report is the only added project file. No accounts were created, emails sent, payments made, private customer files opened, or attack attempts made against customer data. This is a bounded engineering audit, not a penetration-test certification or a legal compliance opinion.</p>
+<h2>Priority findings</h2>
+<h3>1. BLOCKER — Vendor edits and deletion lack workspace ownership checks</h3>
+<p><strong>Evidence:</strong> <code>server/routes.ts:2445</code> passes the supplied vendor ID and a partially parsed vendor payload directly to <code>storage.updateVendor</code>. The adjacent delete route similarly uses the supplied ID. <code>server/storage.ts:2228–2243</code> updates/deletes by vendor ID, without an organisation condition. The role and “feature on any project” middleware do not establish that the target vendor belongs to that workspace. The insert-derived update schema also permits organisation-related fields rather than using a strict editable-field allowlist.</p>
+<p><strong>Impact:</strong> An authorised admin/designer in one studio who obtains another studio's vendor ID has a source-level path to modify that vendor; deletion is additionally limited by existing quotation relationships. UUIDs reduce guessing but are not authorisation. This was confirmed by tracing source, not by modifying another studio's records. The dedicated payment-details endpoint has stronger ownership checks; those do not protect the general vendor endpoint.</p>
+<p><strong>Required gate:</strong> Enforce active-workspace ownership on the target before every mutation, scope the database mutation by ID and workspace, reject ownership changes from ordinary edit payloads, and add two-workspace API regression tests. Review related vendor/contact mutations for the same class of omission.</p>
+<h3>2. HIGH — The final server error handler rethrows errors</h3>
+<p><strong>Evidence:</strong> <code>server/index.ts:970–977</code> sends an error response and then executes <code>throw err</code>. Throwing from the final error handler can escape normal request handling and terminate the Node process. The response also exposes the raw error message.</p>
+<p><strong>Required gate:</strong> Return a safe response, record a redacted server-side error, and prove a forced request failure does not stop subsequent requests. A production crash was not deliberately triggered in this audit.</p>
+<h3>3. HIGH — Public authentication lacks application-level abuse limits</h3>
+<p><strong>Evidence:</strong> No application-level login/reset/signup throttling or lockout middleware was found in the reviewed server code. Login distinguishes an unknown email from an incorrect password (<code>server/localAuth.ts:91,101</code>), allowing account enumeration. The global JSON and URL-encoded parsers accept up to 100 MB before authentication (<code>server/index.ts:43–44</code>).</p>
+<p><strong>Required gate:</strong> Add bounded per-IP and per-account limits to authentication and email-triggering endpoints, use a generic login failure, validate input size/types, and restrict large request bodies to authorised upload routes. Infrastructure protections, if any, were not independently verified and do not establish account-level protection.</p>
+<h3>4. HIGH — Dependency vulnerabilities need runtime-focused remediation</h3>
+<p>The dependency scanner reported <strong>1 critical, 87 high, 74 moderate and 13 low findings</strong>. These are advisory/package-version findings, not 175 independently exploitable application defects.</p>
+<ul>
+<li><strong>Runtime priorities:</strong> <code>xlsx 0.18.5</code> has high-severity prototype-pollution and regular-expression denial-of-service advisories and is actually used to parse uploaded spreadsheets, including schedule and vendor-payment imports. Its scan results did not offer a simple fixed npm version. Choose a maintained safe distribution or replacement and test import parity.</li>
+<li><code>sharp 0.34.5</code> processes uploaded images and has high-severity native image-library advisories. Patch and test the actual supported upload formats.</li>
+<li><code>nodemailer 8.0.5</code>, <code>drizzle-orm 0.39.1</code> and <code>ws 8.22.0</code> also have high-severity advisories. Determine whether each vulnerable option/path is used; a package match alone does not demonstrate exploitation.</li>
+<li><strong>Critical finding qualified:</strong> <code>cross-spawn 7.0.6</code> was flagged for Windows batch-file command injection. The installed dependency tree places it under Tailwind → Sucrase → Glob. This is not evidence of a critical vulnerability in the Linux production request path.</li>
+<li>Several other findings concern build/test tools or optional dependency trees. Triage them separately; do not blindly apply all upgrades, especially major-version changes.</li>
+</ul>
+<h3>5. COMMERCIAL BLOCKER — Subscription purchasing is disabled</h3>
+<p><strong>Evidence:</strong> <code>server/routes.ts:16266</code> returns <code>checkoutEnabled: false</code>. Checkout/portal route blocks and the Stripe webhook in <code>server/index.ts</code> are commented out. Installing payment libraries is not a working subscription service. Vendor payment-request tracking is a separate feature.</p>
+<p><strong>Required gate:</strong> Either clearly sell an explicitly managed pilot with manual commercial arrangements, or finish and test checkout, renewal, failed payments, cancellation, webhook verification, and plan enforcement before advertising self-service paid subscriptions.</p>
+<h3>6. RELEASE QUALITY — TypeScript checking fails</h3>
+<p><strong>Evidence:</strong> <code>npm run check</code> exited 2 with <strong>153 TypeScript diagnostics</strong>. The largest groups were in routes (62), Settings (24), and storage (21). Examples include unsupported button variants in <code>PaymentEmailSearch.tsx</code> and mismatched record/response types. Not every diagnostic proves a user-facing bug, but a build that transpiles successfully is not a clean type check.</p>
+<p><strong>Required gate:</strong> Establish a passing type check and a repeatable CI release gate. Do not hide or broadly suppress the diagnostics to obtain a green result.</p>
+<h3>7. LAUNCH PREPARATION — Public policies and support are not clearly linked</h3>
+<p>The reviewed landing-page footer links only Features, How it works, and Pricing. No clearly linked privacy policy, terms, refund/cancellation policy or support route was found in that footer or the reviewed app-route search. This does not establish that no documents exist elsewhere.</p>
+<p><strong>Required gate:</strong> Make the applicable policies and a support contact easy to find; have the business review data handling, retention/deletion, processors, subscriptions and responsibility for client financial records.</p>
+<h2>Checks that passed</h2>
+<table>
+<thead><tr><th>Check</th><th>Observed result</th><th>What it does not establish</th></tr></thead>
+<tbody>
+<tr><td>Production build</td><td class="good">Passed</td><td>Does not type-check the entire app or validate live workflows.</td></tr>
+<tr><td>Selected regression tests</td><td class="good">196 passed, 1 skipped, across 28 files</td><td>Not the full suite. Real-database integration suites were deliberately excluded to keep this audit non-mutating.</td></tr>
+<tr><td>Static security scanner</td><td class="good">Completed; zero findings; incomplete=false</td><td>Not proof of secure authorisation; manual tracing identified the vendor gap above.</td></tr>
+<tr><td>Unauthenticated live access</td><td class="good">Projects and vendors returned HTTP 401</td><td>Does not test one signed-in studio against another.</td></tr>
+<tr><td>Published landing/login/signup</td><td class="good">Pages reachable; live landing screenshot rendered correctly</td><td>No account onboarding, email delivery or signed-in UI was exercised.</td></tr>
+<tr><td>Public signup validation</td><td class="good">Empty signup POST returned HTTP 400 with required-field message; no account created</td><td>Does not test valid signup, verification, invitations or trial limits.</td></tr>
+<tr><td>Session settings</td><td class="good">HttpOnly, SameSite=Lax and secure cookies configured outside tests</td><td>Not an exhaustive session lifecycle or CSRF assessment.</td></tr>
+</tbody></table>
+<p>Selected tests covered browser components plus payment confirmation/reference handling, email rendering and search, drawing sharing, invoice/project-cost calculations, dashboard destinations, progress-report validation/activity helpers, workspace-role/feature helpers, and mocked private-file authorisation. The extra private-file suite passed 21 tests and skipped its optional real-database check. The main selected run passed 175 tests. Neither run exercised actual bank settlement, email-provider delivery, physical-device scrolling or large live uploads.</p>
+<h2>Privacy scanner: findings need interpretation</h2>
+<p>The privacy/dataflow scanner reported <strong>2 critical and 37 low</strong> findings. The two critical entries point at <code>!!apiKey</code> and <code>!!process.env.AI_INTEGRATIONS_GEMINI_API_KEY</code> logging in <code>server/ai/gemini.ts:192,544</code>. Those expressions emit booleans, not key contents, so the reported token disclosures are false positives at those lines. This does not certify all logging as safe.</p>
+<p>The low findings largely concern email addresses and other identifying data in logs, including active email-sending code. Some matches are in legacy authentication code; reachability matters. Minimise log content and define retention/access rather than treating every scanner label as a confirmed leak or legal violation.</p>
+<h2>Important areas not cleared by this audit</h2>
+<ul>
+<li><strong>Full role/workspace matrix:</strong> Real signed-in admin, designer, project manager, client and vendor journeys across two studios still need API/end-to-end verification. Earlier integration-test permission failures were not re-run or cleared.</li>
+<li><strong>Financial reconciliation:</strong> Calculation helpers passed, but no customer ledger was reconciled against source invoices or bank statements. Project cost, recorded invoices, paid amounts and designer verification must remain distinct.</li>
+<li><strong>Progress reports and files:</strong> Helpers passed. Real object-storage uploads, interrupted connections, maximum sizes, PDF/Pages/CAD viewing and physical-device downloads were not end-to-end tested.</li>
+<li><strong>Availability and capacity:</strong> The initial landing and login requests each timed out after 20 seconds; later requests succeeded, with warm responses around 0.39 s and 0.33 s. Cause unknown. This is a warning to measure cold-start and load behaviour, not proof of an outage or of a specific fault.</li>
+<li><strong>Recovery:</strong> No restore drill, object recovery, recovery-time target or cross-database/object consistency test was performed. Do not call recovery “verified” until tested.</li>
+<li><strong>Device/accessibility coverage:</strong> No physical iPhone/Android/Safari/trackpad tests or comprehensive accessibility audit.</li>
+<li><strong>Deployment parity:</strong> No assertion that every workspace fix is already present in the published app.</li>
+</ul>
+<h2>Recommended release gates</h2>
+<ol>
+<li><strong>Before new external studios:</strong> Close vendor workspace isolation and error-handler risks; add authentication abuse protection; patch or mitigate reachable high-severity dependencies. Prove isolation with two-workspace API tests.</li>
+<li><strong>Before a supervised pilot:</strong> Validate invitation/onboarding, role-specific access, upload/view/download, payment request → reference → designer verification, and representative financial reconciliation. Demonstrate restore/recovery and provide support/policies.</li>
+<li><strong>Before self-service paid sales:</strong> Enable and verify the complete subscription lifecycle, plan limits and commercial terms. Require clean type checking and automated release checks.</li>
+<li><strong>Pilot first:</strong> Use 3–5 studios for 2–4 weeks after the safety gates pass. Record failed workflows, manual interventions, upload failures, unexplained financial differences and support response time. Expand only on evidence.</li>
+</ol>
+<h2>Reproducibility</h2>
+<p>Commands: <code>npm run check</code>; <code>npm run build</code>; selected <code>npx vitest run</code> invocations; installed dependency tree checks; unauthenticated HTTPS requests; dependency, static-security and privacy/dataflow scanners.</p>
+<p>Temporary raw command logs were saved under <code>/tmp/release-audit-*</code>. They are diagnostic scratch files, not durable deliverables. This report preserves the results and the relevant source locations. Line numbers describe the audited workspace and can change after edits.</p>
+<p><strong>Bottom line:</strong> There is substantial working functionality and useful regression coverage, but a polished interface and successful build are not sufficient to clear this app for unrelated paying customers. Fix and verify the safety blockers first; then run the supervised pilot.</p>
+</main></body></html>
