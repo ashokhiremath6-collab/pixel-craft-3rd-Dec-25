@@ -7,20 +7,13 @@ import { normalizedStatus, rowKind, STATUS_LABELS, SCHEDULE_STATUSES, type Sched
 import { patchSchema, ScheduleError, validatedTaskPatch } from "./validation";
 import { assertScheduleProject, saveScheduleChanges, type ScheduleScope } from "./service";
 import { BLANK_TEMPLATE_GUIDE } from "./template";
+import { spreadsheetDate } from "./spreadsheetDates";
 
 function text(value: unknown) { return value === undefined || value === null || value === "" ? null : String(value).trim(); }
-function isoDate(value: unknown) {
-  if (value === "" || value === null || value === undefined) return null;
-  if (typeof value === "number") {
-    const d = XLSX.SSF.parse_date_code(value);
-    return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
-  }
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return String(value).trim().slice(0, 10);
-}
 export async function previewScheduleImport(scope: ScheduleScope, file: Buffer) {
   await assertScheduleProject(scope);
   const book = XLSX.read(file, { type: "buffer" });
+  const isoDate = (value: unknown) => spreadsheetDate(value, book.Workbook?.WBProps?.date1904 === true);
   const sheet = book.Sheets.Schedule || book.Sheets.Tasks || book.Sheets[book.SheetNames[0]];
   const source = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
   if (!source.length || source.length > 5000) throw new ScheduleError("Import 1–5000 rows at a time.");
