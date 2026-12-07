@@ -22,6 +22,7 @@ import { format } from "date-fns";
 import type { Moodboard, Project, User } from "@shared/schema";
 import { FileViewerModal } from "@/components/FileViewerModal";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { RoomRenameDialog } from "@/components/RoomRenameDialog";
 
 // ── Default room order ─────────────────────────────────────────────────────
 const DEFAULT_ROOM_ORDER = [
@@ -88,15 +89,16 @@ function getPreviewUrl(render: Moodboard): string | null {
 
 // ── GroupSection (room-level collapsible) ─────────────────────────────────
 function GroupSection({
-  label, count, children, defaultOpen,
+  label, count, children, defaultOpen, onRename,
 }: {
-  label: string; count: number; children: React.ReactNode; defaultOpen: boolean;
+  label: string; count: number; children: React.ReactNode; defaultOpen: boolean; onRename?: () => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <button className="w-full flex items-center justify-between px-4 py-3 bg-muted/50 hover-elevate rounded-md mb-1 text-left">
+      <div className="flex items-center gap-1 mb-1">
+        <CollapsibleTrigger asChild>
+          <button className="flex-1 min-w-0 flex items-center justify-between px-4 py-3 bg-muted/50 hover-elevate rounded-md text-left">
           <div className="flex items-center gap-2">
             {open
               ? <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -104,8 +106,22 @@ function GroupSection({
             <span className="font-medium text-sm">{label}</span>
             <Badge variant="secondary" className="no-default-active-elevate">{count}</Badge>
           </div>
-        </button>
-      </CollapsibleTrigger>
+          </button>
+        </CollapsibleTrigger>
+        {onRename && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Rename room ${label}`}
+            title={`Rename room ${label}`}
+            onClick={onRename}
+            className="shrink-0"
+          >
+            <Pencil className="h-4 w-4" />
+          </Button>
+        )}
+      </div>
       <CollapsibleContent>
         <div className="space-y-1 mb-3">{children}</div>
       </CollapsibleContent>
@@ -164,6 +180,7 @@ export default function RendersPage() {
   const [newRoomName, setNewRoomName] = useState("");
   // Per-project custom rooms (persisted in localStorage)
   const [customRooms, setCustomRooms] = useState<string[]>([]);
+  const [renamingRoom, setRenamingRoom] = useState<string | null>(null);
 
   // Upload form state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -338,6 +355,33 @@ export default function RendersPage() {
       toast({ title: "Render updated" });
     },
     onError: (e: Error) => toast({ variant: "destructive", title: "Update failed", description: e.message }),
+  });
+
+  const renameRoomMutation = useMutation({
+    mutationFn: async ({ room, name }: { room: string; name: string }) => {
+      const ids = renders.filter((render) => getRoomType(render) === room).map((render) => render.id);
+      if (!ids.length) return { room, name, rows: [] as Moodboard[] };
+      const response = await apiRequest("POST", "/api/moodboards/rename-room", {
+        projectId: activeProjectId,
+        assetType: "render",
+        ids,
+        name,
+      });
+      return { room, name, rows: await response.json() as Moodboard[] };
+    },
+    onSuccess: ({ room, name, rows }) => {
+      rows.forEach((row) => updateSavedAssetCache(queryClient, row));
+      if (rows.length) invalidate();
+      const renamed = customRooms.map((existing) => existing === room ? name : existing);
+      const deduped = renamed.filter((existing, index) =>
+        renamed.findIndex((candidate) => candidate.toLowerCase() === existing.toLowerCase()) === index
+      );
+      setCustomRooms(deduped);
+      if (activeProjectId) saveProjectRooms(activeProjectId, deduped);
+      setRenamingRoom(null);
+      toast({ title: "Room renamed", description: `“${room}” is now “${name}”.` });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Room rename failed", description: error.message }),
   });
 
   const deleteMutation = useMutation({
@@ -605,7 +649,14 @@ export default function RendersPage() {
               };
 
               return (
-                <GroupSection key={group.room} label={group.room} count={group.total} defaultOpen={false}>
+                <GroupSection
+                  key={group.room}
+                  label={group.room}
+                  count={group.total}
+                  defaultOpen={false}
+                  onRename={["admin", "designer", "project_manager"].includes(user?.role || "")
+                    ? () => setRenamingRoom(group.room) : undefined}
+                >
                   {group.total === 0 ? (
                     <p className="px-4 py-3 text-sm text-muted-foreground italic ml-4">
                       No renders in this room yet. Edit a render and assign it here.
@@ -681,6 +732,16 @@ export default function RendersPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <RoomRenameDialog
+        open={renamingRoom !== null}
+        roomName={renamingRoom || ""}
+        onOpenChange={(open) => !open && setRenamingRoom(null)}
+        onSave={async (name) => {
+          if (renamingRoom === null) return;
+          await renameRoomMutation.mutateAsync({ room: renamingRoom, name });
+        }}
+      />
 
       {/* ── Upload Sheet ─────────────────────────────────────────────────── */}
       <Sheet open={uploadOpen} onOpenChange={setUploadOpen}>

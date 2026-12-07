@@ -1,4 +1,5 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { renameRenderRoom, renameRenderRoomSchema, RenderRoomNotFound } from "./renameRenderRoom";
 import { registerBoqEstimationRoutes } from "./boqEstimation/routes";
 import { BOQ_ESTIMATION_READY } from "@shared/boqEstimation";
 import { updateVendorWithProjects, VendorProjectAssignmentError } from "./vendorProjectAssignments";
@@ -7010,6 +7011,27 @@ If you cannot find any total amount at all, respond with:
         return res.status(400).json({ error: "Invalid moodboard data", details: error.errors });
       }
       res.status(500).json({ error: "Failed to create moodboard" });
+    }
+  });
+
+  // Rename a render room heading without changing any individual file titles.
+  app.post("/api/moodboards/rename-room", requireAuth, async (req, res) => {
+    try {
+      const parsed = renameRenderRoomSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: "Enter a room name between 1 and 100 characters and select its renders." });
+      const ctx = await getEffectiveFeatureContext(req);
+      if (!ctx.orgId || !["admin", "designer", "project_manager"].includes(ctx.role) ||
+          !ctx.accessibleProjectIds.has(parsed.data.projectId) ||
+          !hasFeatureOnProject(ctx, parsed.data.projectId, "renders")) {
+        return res.status(403).json({ error: "You do not have permission to rename rooms in this project." });
+      }
+      res.json(await renameRenderRoom(ctx.orgId, parsed.data));
+    } catch (error) {
+      if (error instanceof RenderRoomNotFound) {
+        return res.status(404).json({ error: "The project or one of its renders is no longer available. Refresh and try again." });
+      }
+      console.error("Error renaming render room:", error);
+      res.status(500).json({ error: "Could not rename the room. No changes were saved." });
     }
   });
 

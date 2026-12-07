@@ -31,6 +31,7 @@ import type { Moodboard, Project, User, FloorPlan } from "@shared/schema";
 import { User as UserIcon } from "lucide-react";
 import { FileViewerModal } from "@/components/FileViewerModal";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { RoomRenameDialog } from "@/components/RoomRenameDialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -58,17 +59,34 @@ function ProjectSection({ title, count, children }: { title: string; count: numb
   );
 }
 
-function RoomSection({ roomType, count, children }: { roomType: string; count: number; children: React.ReactNode }) {
+function RoomSection({
+  roomType, count, children, onRename,
+}: { roomType: string; count: number; children: React.ReactNode; onRename?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <button type="button" className="w-full flex items-center gap-2 pb-2 border-b text-left hover-elevate rounded">
+      <div className="flex items-center gap-1 border-b">
+        <CollapsibleTrigger asChild>
+          <button type="button" className="flex-1 min-w-0 flex items-center gap-2 pb-2 text-left hover-elevate rounded">
           {open ? <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" /> : <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />}
           <h4 className="font-semibold text-sm text-muted-foreground uppercase tracking-wide">{roomType}</h4>
           <Badge variant="outline" className="text-xs no-default-active-elevate">{count}</Badge>
-        </button>
-      </CollapsibleTrigger>
+          </button>
+        </CollapsibleTrigger>
+        {onRename && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Rename room ${roomType}`}
+            title={`Rename room ${roomType}`}
+            onClick={onRename}
+            className="h-8 w-8 shrink-0"
+          >
+            <Pencil className="h-4 w-4" />
+          </Button>
+        )}
+      </div>
       <CollapsibleContent>
         <div className="space-y-3 pl-2 pt-3">{children}</div>
       </CollapsibleContent>
@@ -129,6 +147,7 @@ export default function MoodboardsPage() {
   const [floorPlanViewer, setFloorPlanViewer] = useState<{url: string, name: string} | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingFpId, setDeletingFpId] = useState<string | null>(null);
+  const [renamingRoom, setRenamingRoom] = useState<{ projectId: string; roomType: string } | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0); // 0-100
@@ -688,6 +707,27 @@ export default function MoodboardsPage() {
     },
   });
 
+  const renameRoomMutation = useMutation({
+    mutationFn: async ({ projectId, name, ids }: {
+      projectId: string; name: string; ids: string[];
+    }) => {
+      const response = await apiRequest("POST", "/api/moodboards/rename-room", {
+        projectId, assetType: "render", ids, name,
+      });
+      return response.json() as Promise<Moodboard[]>;
+    },
+    onSuccess: (saved) => {
+      saved.forEach((row) => updateSavedAssetCache(queryClient, row));
+      queryClient.invalidateQueries({ queryKey: ["/api/moodboards/by-type"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/moodboards"] });
+      setRenamingRoom(null);
+      toast({ title: "Room renamed" });
+    },
+    onError: (error: Error) => {
+      toast({ variant: "destructive", title: "Room rename failed", description: error.message });
+    },
+  });
+
   // Toggle "Latest Version" pin mutation (for working drawings)
   const toggleLatestVersionMutation = useMutation({
     mutationFn: async ({ id, isLatestVersion }: { id: string; isLatestVersion: boolean }) => {
@@ -1232,7 +1272,14 @@ export default function MoodboardsPage() {
                 {assetType === "render" && group.roomGroups ? (
                   <div className="space-y-6">
                     {Object.entries(group.roomGroups).map(([roomType, roomItems]) => (
-                      <RoomSection key={roomType} roomType={roomType} count={roomItems.length}>
+                      <RoomSection
+                        key={roomType}
+                        roomType={roomType}
+                        count={roomItems.length}
+                        onRename={["admin", "designer", "project_manager"].includes(user?.role || "")
+                          ? () => setRenamingRoom({ projectId, roomType })
+                          : undefined}
+                      >
                           {roomItems.map((moodboard: Moodboard) => (
                             <div key={moodboard.id} className="flex items-center justify-between gap-4 p-4 border rounded-lg hover-elevate" data-testid={`render-item-${moodboard.id}`}>
                               <div className="flex-1 min-w-0">
@@ -2208,6 +2255,22 @@ export default function MoodboardsPage() {
           defaultZoom={50}
         />
       )}
+
+      <RoomRenameDialog
+        open={renamingRoom !== null}
+        roomName={renamingRoom?.roomType || ""}
+        onOpenChange={(open) => !open && setRenamingRoom(null)}
+        onSave={async (name) => {
+          if (!renamingRoom) return;
+          const ids = (groupedMoodboards[renamingRoom.projectId]?.roomGroups?.[renamingRoom.roomType] || [])
+            .map((item) => item.id);
+          await renameRoomMutation.mutateAsync({
+            projectId: renamingRoom.projectId,
+            name,
+            ids,
+          });
+        }}
+      />
 
       <DeleteConfirmDialog
         isOpen={!!deletingId}
