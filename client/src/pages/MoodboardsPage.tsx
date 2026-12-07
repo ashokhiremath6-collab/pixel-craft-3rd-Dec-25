@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { assetDisplayName, updateSavedAssetCache } from "@/lib/assetMetadata";
 import { RecentBadge } from "@/components/RecentBadge";
 import { format } from "date-fns";
 import type { Moodboard, Project, User, FloorPlan } from "@shared/schema";
@@ -370,14 +371,10 @@ export default function MoodboardsPage() {
 
   // Helper function to strip project name prefix from display title
   const getDisplayTitle = (moodboard: Moodboard) => {
-    // For CAD files, extract the name from the stored metadata
-    if (moodboard.description?.startsWith('__CAD_META__:')) {
-      try {
-        const meta = JSON.parse(moodboard.description.slice(13));
-        return meta.name || moodboard.fileName || '';
-      } catch { return moodboard.fileName || ''; }
+    if (moodboard.name?.trim() || moodboard.description?.startsWith('__CAD_META__:')) {
+      return assetDisplayName(moodboard);
     }
-    const title = moodboard.description || moodboard.fileName || '';
+    const title = assetDisplayName(moodboard);
     if (!moodboard.projectId || !title) return title;
     
     const projectName = getProjectName(moodboard.projectId);
@@ -676,10 +673,13 @@ export default function MoodboardsPage() {
   // Update render name / room type mutation
   const updateRenderMutation = useMutation({
     mutationFn: async ({ id, name, roomType }: { id: string; name: string; roomType: string }) => {
-      return await apiRequest("PUT", `/api/moodboards/${id}`, { name: name.trim(), roomType });
+      const response = await apiRequest("PUT", `/api/moodboards/${id}`, { name: name.trim(), roomType });
+      return response.json() as Promise<Moodboard>;
     },
-    onSuccess: () => {
+    onSuccess: (saved: Moodboard) => {
+      updateSavedAssetCache(queryClient, saved);
       queryClient.invalidateQueries({ queryKey: ["/api/moodboards/by-type"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/moodboards"] });
       setEditingRender(null);
       toast({ title: "Render updated", description: "Name and room type saved." });
     },
@@ -1859,7 +1859,7 @@ export default function MoodboardsPage() {
                             className="h-8 w-8"
                             onClick={() => {
                               setEditingRender(moodboard);
-                              setEditName(moodboard.name || "");
+                              setEditName(assetDisplayName(moodboard));
                               const stored = (moodboard as any).roomType;
                               setEditRoomType((stored && stored !== "General") ? stored : "");
                             }}
@@ -2194,7 +2194,7 @@ export default function MoodboardsPage() {
           isOpen={!!previewImage}
           onClose={() => setPreviewImage(null)}
           fileUrl={getPreviewUrl(previewImage) || ''}
-          fileName={previewImage.description || previewImage.fileName || "Preview"}
+          fileName={assetDisplayName(previewImage) || "Preview"}
           defaultZoom={50}
         />
       )}

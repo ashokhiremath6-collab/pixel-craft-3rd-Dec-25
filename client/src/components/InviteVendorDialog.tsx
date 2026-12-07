@@ -33,13 +33,15 @@ interface Props {
   vendor: Vendor;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialProjectId?: string;
+  initialDocument?: { path: string; name: string };
 }
 
 function flattenCategories(cats: VendorCategory[]): VendorCategory[] {
   return cats.flatMap(c => [{ id: c.id, name: c.name }, ...flattenCategories(c.children ?? [])]);
 }
 
-export default function InviteVendorDialog({ vendor, open, onOpenChange }: Props) {
+export default function InviteVendorDialog({ vendor, open, onOpenChange, initialProjectId, initialDocument }: Props) {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
@@ -80,17 +82,17 @@ export default function InviteVendorDialog({ vendor, open, onOpenChange }: Props
     if (open) {
       form.reset({
         email: vendor.email || "",
-        projectId: "",
+        projectId: initialProjectId ?? "",
         categoryId: (vendor as any).categoryId || "",
         inviteMessage: "",
         quoteTemplateId: "",
       });
       setAttachedFile(null);
-      setUploadedDoc(null);
+      setUploadedDoc(initialDocument ?? null);
       setSentResult(null);
       setCopied(false);
     }
-  }, [open, vendor]);
+  }, [open, vendor, initialProjectId, initialDocument]);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -138,7 +140,10 @@ export default function InviteVendorDialog({ vendor, open, onOpenChange }: Props
     mutationFn: async (values: FormValues) => {
       const selectedCategory = allCategories.find(c => c.id === values.categoryId);
 
-      const result = await apiRequest("POST", "/api/invitations", {
+      if (initialDocument && initialProjectId) {
+        await apiRequest("POST", `/api/boq-estimation/projects/${initialProjectId}/vendor-link`, { vendorId: vendor.id });
+      }
+      const response = await apiRequest("POST", "/api/invitations", {
         email: values.email,
         role: "vendor",
         linkedVendorId: vendor.id,
@@ -148,7 +153,8 @@ export default function InviteVendorDialog({ vendor, open, onOpenChange }: Props
         rfqDocumentName: uploadedDoc?.name || undefined,
       }) as any;
 
-      await apiRequest("POST", "/api/project-vendors/upsert", {
+      const result = await response.json();
+      if (!initialDocument) await apiRequest("POST", "/api/project-vendors/upsert", {
         projectId: values.projectId,
         vendorId: vendor.id,
         categoryId: values.categoryId || null,

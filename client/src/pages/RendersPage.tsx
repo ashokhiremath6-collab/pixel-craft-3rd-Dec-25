@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { assetDisplayName, updateSavedAssetCache } from "@/lib/assetMetadata";
 import { format } from "date-fns";
 import type { Moodboard, Project, User } from "@shared/schema";
 import { FileViewerModal } from "@/components/FileViewerModal";
@@ -243,7 +244,7 @@ export default function RendersPage() {
     if (!url) return;
     autoOpenedRef.current = targetRenderId;
     setViewingRender(target);
-    setViewerUrl({ url, name: target.name || target.fileName || "Render" });
+    setViewerUrl({ url, name: assetDisplayName(target) || "Render" });
     // Clean renderId from URL so refresh doesn't reopen the viewer
     setLocation(`/renders?projectId=${activeProjectId}`, { replace: true });
   }, [targetRenderId, renders]);
@@ -253,7 +254,7 @@ export default function RendersPage() {
     if (!searchText.trim()) return renders;
     const t = searchText.toLowerCase();
     return renders.filter((r) =>
-      (r.name || "").toLowerCase().includes(t) ||
+      assetDisplayName(r).toLowerCase().includes(t) ||
       getRoomType(r).toLowerCase().includes(t)
     );
   }, [renders, searchText]);
@@ -326,9 +327,12 @@ export default function RendersPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: async ({ id, name, roomType }: { id: string; name: string; roomType: string }) =>
-      apiRequest("PUT", `/api/moodboards/${id}`, { name: name.trim(), roomType: roomType.trim() }),
-    onSuccess: () => {
+    mutationFn: async ({ id, name, roomType }: { id: string; name: string; roomType: string }) => {
+      const response = await apiRequest("PUT", `/api/moodboards/${id}`, { name: name.trim(), roomType: roomType.trim() });
+      return response.json() as Promise<Moodboard>;
+    },
+    onSuccess: (saved: Moodboard) => {
+      updateSavedAssetCache(queryClient, saved);
       invalidate();
       setEditingRender(null);
       toast({ title: "Render updated" });
@@ -386,7 +390,7 @@ export default function RendersPage() {
     const url = getPreviewUrl(render);
     if (!url) return;
     setViewingRender(render);
-    setViewerUrl({ url, name: render.name || render.fileName || "Render" });
+    setViewerUrl({ url, name: assetDisplayName(render) || "Render" });
   };
 
   const activeProject = projects.find((p) => p.id === activeProjectId);
@@ -529,7 +533,7 @@ export default function RendersPage() {
                       {previewUrl && render.fileType !== "pdf" ? (
                         <img
                           src={previewUrl}
-                          alt={render.name || ""}
+                          alt={assetDisplayName(render)}
                           className="w-full h-full object-cover"
                           onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                         />
@@ -541,7 +545,7 @@ export default function RendersPage() {
                     {/* Info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="font-medium text-sm truncate">{render.name || render.fileName || "Untitled"}</p>
+                        <p className="font-medium text-sm truncate">{assetDisplayName(render) || "Untitled"}</p>
                         {aiGen && !hasBoth && (
                           <Badge variant="secondary" className="no-default-active-elevate shrink-0 flex items-center gap-1 text-xs">
                             <Sparkles className="h-3 w-3" />AI
@@ -576,7 +580,7 @@ export default function RendersPage() {
                           const rt = getRoomType(render);
                           const isCustom = !allRoomOptions.includes(rt) && rt !== "";
                           setEditingRender(render);
-                          setEditName(render.name || "");
+                          setEditName(assetDisplayName(render));
                           setEditRoomType(isCustom ? "__custom__" : rt);
                           setEditCustomRoom(isCustom ? rt : "");
                         }}
@@ -832,7 +836,7 @@ export default function RendersPage() {
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" onClick={() => setEditingRender(null)}>Cancel</Button>
             <Button
-              disabled={updateMutation.isPending || (editRoomType === "__custom__" && !editCustomRoom.trim())}
+              disabled={updateMutation.isPending || !editName.trim() || (editRoomType === "__custom__" && !editCustomRoom.trim())}
               onClick={() => {
                 if (!editingRender) return;
                 updateMutation.mutate({

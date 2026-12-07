@@ -40,6 +40,7 @@ export const PROJECT_FEATURE_GROUPS = [
     label: "Finance",
     features: [
       { key: "project_cost", label: "Project Cost" },
+      { key: "boq_estimation", label: "BOQ & Cost Estimation" },
       { key: "accounts", label: "Accounts" },
     ],
   },

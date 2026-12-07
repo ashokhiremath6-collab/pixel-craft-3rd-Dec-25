@@ -23,6 +23,7 @@ import {
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { BOQ_ESTIMATION_READY } from "@shared/boqEstimation";
 import { apiRequest } from "@/lib/queryClient";
 import { useProjectFeatureAccess } from "@/hooks/useProjectFeatureAccess";
 import type { ProjectFeatureKey } from "@shared/projectFeatures";
@@ -44,6 +45,7 @@ const mainItems: NavigationItem[] = [
   { title: "Dashboard",            url: "/",                  icon: Home,          feature: "dashboard" },
   { title: "Projects",             url: "/projects",          icon: Building2,     feature: "projects" },
   { title: "Project Cost",         url: "/project-cost",      icon: Receipt,       feature: "project_cost" },
+  ...(BOQ_ESTIMATION_READY ? [{ title: "BOQ & Cost Estimation", url: "/boq-estimation", icon: ClipboardList, feature: "boq_estimation" as const }] : []),
   { title: "Project scheduling",   url: "/gantt-chart",       icon: GanttChart,    feature: "project_scheduling" },
   { title: "Moodboards",           url: "/moodboards",        icon: ImageIcon,     feature: "moodboards" },
   { title: "Renders",              url: "/renders",           icon: Sparkles,      feature: "renders" },

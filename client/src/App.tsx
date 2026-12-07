@@ -36,6 +36,8 @@ import { BILLING_VISIBLE_ROLES } from "@shared/schema";
 import { FeatureAccessGate } from "@/components/FeatureAccessGate";
 import { AccessDenied } from "@/components/AccessDenied";
 import { ExternalAgencyHome } from "@/components/ExternalAgencyHome";
+const BoqEstimationPage = lazy(() => import("@/pages/BoqEstimationPage"));
+import { BOQ_ESTIMATION_READY } from "@shared/boqEstimation";
 
 const TRIAL_BANNER_DISMISS_KEY = "trial_expiry_banner_dismissed_until";
 const TRIAL_WARNING_DAYS = 3;
@@ -100,6 +102,9 @@ export function Router({ previewRole, readOnlyPreview = false }: { previewRole?:
       <Route path="/project-cost" component={() => (
         <FeatureAccessGate feature="project_cost" previewRole={previewRole}><ProjectCostPage /></FeatureAccessGate>
       )} />
+      {BOQ_ESTIMATION_READY && <Route path="/boq-estimation" component={() => (
+        <FeatureAccessGate feature="boq_estimation" previewRole={previewRole}><BoqEstimationPage /></FeatureAccessGate>
+      )} />}
       <Route path="/gantt-chart" component={() => (
         <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
       )} />

@@ -1,4 +1,6 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { registerBoqEstimationRoutes } from "./boqEstimation/routes";
+import { BOQ_ESTIMATION_READY } from "@shared/boqEstimation";
 import { updateVendorWithProjects, VendorProjectAssignmentError } from "./vendorProjectAssignments";
 import { enforceExternalAgencyAccess } from "./externalAgencyAccess";
 import { registerDrawingEmailRoutes } from "./drawingEmailRoutes";
@@ -275,6 +277,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.use(enforceExternalAgencyAccess);
+  if (BOQ_ESTIMATION_READY) registerBoqEstimationRoutes(app, uploadToObjectStorage, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
   registerRenderWorkspaceRoutes(app, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
 
   // Object Storage endpoints for permanent file storage
@@ -7031,7 +7034,12 @@ If you cannot find any total amount at all, respond with:
       const { name, description, tags, canvaLink, folder, roomType, isLatestVersion } = req.body;
       const updates: any = {};
       
-      if (name !== undefined) updates.name = name;
+      if (name !== undefined) {
+        if (typeof name !== "string" || !name.trim() || name.trim().length > 500) {
+          return res.status(400).json({ error: "Enter a name between 1 and 500 characters." });
+        }
+        updates.name = name.trim();
+      }
       if (description !== undefined) updates.description = description;
       if (isLatestVersion !== undefined) updates.isLatestVersion = Boolean(isLatestVersion);
       if (tags !== undefined) {

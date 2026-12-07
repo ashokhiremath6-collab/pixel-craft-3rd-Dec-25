@@ -3,6 +3,50 @@ import { pgTable, text, varchar, timestamp, decimal, numeric, date, boolean, jso
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// Project BOQs reference existing project/category/vendor/quote masters. Revision
+// payloads are immutable accepted descriptions and rates, not new quote masters.
+export const projectBoqDocuments = pgTable("project_boq_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orgId: varchar("org_id").notNull(),
+  projectId: varchar("project_id").notNull(),
+  number: text("number").notNull(),
+  title: text("title").notNull(),
+  status: text("status").notNull().default("draft"),
+  currentRevision: integer("current_revision").notNull().default(1),
+  sourcePath: text("source_path"),
+  sourceName: text("source_name"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => ({
+  uniqueNumber: uniqueIndex("project_boq_number_unique").on(table.orgId, table.projectId, table.number),
+}));
+export const projectBoqRevisions = pgTable("project_boq_revisions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  documentId: varchar("document_id").notNull().references(() => projectBoqDocuments.id),
+  revision: integer("revision").notNull(),
+  authorId: varchar("author_id").notNull(),
+  authorName: text("author_name").notNull(),
+  payload: jsonb("payload").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, table => ({
+  uniqueRevision: uniqueIndex("project_boq_revision_unique").on(table.documentId, table.revision),
+}));
+export const projectBoqSettings = pgTable("project_boq_settings", {
+  projectId: varchar("project_id").primaryKey(),
+  orgId: varchar("org_id").notNull(),
+  version: integer("version").notNull().default(1),
+  settings: jsonb("settings").notNull(),
+});
+export const projectBoqSnapshots = pgTable("project_boq_snapshots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orgId: varchar("org_id").notNull(),
+  projectId: varchar("project_id").notNull(),
+  title: text("title").notNull(),
+  authorId: varchar("author_id").notNull(),
+  authorName: text("author_name").notNull(),
+  payload: jsonb("payload").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 // Render geometry and uploaded sources are immutable. Only the accepted-head
 // pointer changes; JSON snapshots remain parent-linked for reversible edits.
 export const renderDocuments = pgTable("render_documents", {
