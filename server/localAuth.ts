@@ -6,6 +6,13 @@ import type { Express, RequestHandler } from "express";
 import connectPg from "connect-pg-simple";
 import { randomUUID } from "crypto";
 import { storage } from "./storage";
+import { isExternalAgencyRead, isExternalAgencyUpload } from "@shared/externalAgency";
+
+function externalAgencyDocumentRequest(req: any, role?: string): boolean {
+  return role === "external_agency" &&
+    ((req.method === "GET" && isExternalAgencyRead(req.path)) ||
+      isExternalAgencyUpload(req.method, req.path));
+}
 import { sendPasswordResetEmail, sendVerificationEmail, sendInvitationEmail } from "./email";
 
 export function getSession() {
@@ -365,7 +372,7 @@ export const requireAuth: RequestHandler = (req, res, next) => {
   next();
 };
 
-export const MEMBER_PREVIEW_ROLES = ["designer", "project_manager"] as const;
+export const MEMBER_PREVIEW_ROLES = ["designer", "project_manager", "external_agency"] as const;
 
 export function isEligibleMemberPreviewRole(role?: string | null): boolean {
   return MEMBER_PREVIEW_ROLES.includes(
@@ -473,7 +480,7 @@ export const requireAdmin: RequestHandler = async (req, res, next) => {
   try {
     const userRole = await getActiveWorkspaceRole(req);
     const role = userRole?.role?.toLowerCase();
-    if (!userRole || (role !== "designer" && role !== "admin")) {
+    if (!userRole || (role !== "designer" && role !== "admin" && !externalAgencyDocumentRequest(req, role))) {
       return res.status(403).json({ error: "Admin or designer access required" });
     }
     next();
@@ -507,7 +514,7 @@ export const requireProjectManagerOrAdmin: RequestHandler = async (req, res, nex
   try {
     const userRole = await getActiveWorkspaceRole(req);
     const role = userRole?.role?.toLowerCase();
-    if (!userRole || (role !== "designer" && role !== "admin" && role !== "project_manager")) {
+    if (!userRole || (role !== "designer" && role !== "admin" && role !== "project_manager" && !externalAgencyDocumentRequest(req, role))) {
       return res.status(403).json({ error: "Admin, designer, or project manager access required" });
     }
     next();

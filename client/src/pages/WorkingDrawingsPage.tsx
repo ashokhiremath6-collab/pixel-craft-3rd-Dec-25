@@ -1014,6 +1014,8 @@ function UploadBatchDialog({ open, onOpenChange, rooms, projectId, onComplete, c
 
 export default function WorkingDrawingsPage({ drawingType = "working" }: { drawingType?: "working" | "concept" | "permission" }) {
   const { toast } = useToast();
+  const { user: currentUser } = useAuth();
+  const isExternalAgency = currentUser?.role === "external_agency";
   const qc = useQueryClient();
   const search = useSearch();
   const params = new URLSearchParams(search);
@@ -1415,7 +1417,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
             )}
 
             {/* Manage rooms */}
-            {activeProjectId && (
+            {activeProjectId && !isExternalAgency && (
               <Button variant="outline" onClick={() => setManageOpen(true)} className="gap-1.5">
                 <Settings2 className="h-4 w-4" />
                 Manage Rooms
@@ -1423,7 +1425,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
             )}
 
             {/* Manage categories */}
-            {activeProjectId && (
+            {activeProjectId && !isExternalAgency && (
               <Button variant="outline" onClick={() => setManageCatsOpen(true)} className="gap-1.5">
                 <Tag className="h-4 w-4" />
                 Manage Categories
@@ -1518,7 +1520,7 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
                 onRename={(id, title) => moveCategoryMut.mutate({ id, title })}
                 drawingType={drawingType} />
             ))}
-            {viewMode === "room" && (
+            {viewMode === "room" && !isExternalAgency && (
               <button
                 onClick={() => setManageOpen(true)}
                 className="w-full flex items-center gap-2 px-4 py-3 mt-2 border-2 border-dashed border-muted-foreground/20 rounded-md text-muted-foreground hover-elevate text-sm transition-colors"

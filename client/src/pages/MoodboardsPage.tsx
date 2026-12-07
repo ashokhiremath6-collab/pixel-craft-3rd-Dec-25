@@ -1297,6 +1297,7 @@ export default function MoodboardsPage() {
                                     setEditRoomType((stored && stored !== "General") ? stored : inferRoomType(moodboard.name || ""));
                                   }}
                                   data-testid={`button-edit-${moodboard.id}`}
+                                  disabled={user?.role === "external_agency"}
                                 >
                                   <Pencil className="h-4 w-4" />
                                 </Button>
@@ -1310,7 +1311,7 @@ export default function MoodboardsPage() {
                                     <DropdownMenuItem
                                       className="text-destructive focus:text-destructive"
                                       onClick={() => deleteMoodboard(moodboard.id)}
-                                      disabled={deleteMutation.isPending}
+                                      disabled={deleteMutation.isPending || user?.role === "external_agency"}
                                       data-testid={`button-delete-${moodboard.id}`}
                                     >
                                       <Trash2 className="h-4 w-4 mr-2" />

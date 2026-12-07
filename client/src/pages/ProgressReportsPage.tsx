@@ -107,6 +107,7 @@ export default function ProgressReportsPage() {
   const { toast } = useToast();
   const role = (user as any)?.role?.toLowerCase();
   const canManage = role === "admin" || role === "project_manager";
+  const canCreate = canManage || role === "external_agency";
   const [projectFilter, setProjectFilter] = useState("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ProgressReport | null>(null);
@@ -226,7 +227,7 @@ export default function ProgressReportsPage() {
             Keep dated project updates, supporting files, challenges, and next steps in one place.
           </p>
         </div>
-        {canManage && (
+        {canCreate && (
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4 mr-2" />
             New report
@@ -263,11 +264,11 @@ export default function ProgressReportsPage() {
             <ClipboardList className="h-10 w-10 mx-auto text-muted-foreground/60 mb-3" />
             <h2 className="font-semibold">No progress reports yet</h2>
             <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-              {canManage
+              {canCreate
                 ? "Create the first report to start a clear, dated record of project progress."
                 : "Progress reports will appear here when a project manager adds them."}
             </p>
-            {canManage && <Button className="mt-4" onClick={openCreate}>Create first report</Button>}
+            {canCreate && <Button className="mt-4" onClick={openCreate}>Create first report</Button>}
           </CardContent>
         </Card>
       ) : (

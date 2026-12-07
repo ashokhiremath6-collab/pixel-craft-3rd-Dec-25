@@ -69,6 +69,7 @@ interface ProjectMember {
 const ROLE_OPTIONS = [
   { value: 'designer', label: 'Designer' },
   { value: 'project_manager', label: 'Project Manager' },
+  { value: 'external_agency', label: 'External agency' },
   { value: 'client', label: 'Client' },
   { value: 'admin', label: 'Admin' },
 ];

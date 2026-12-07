@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { EXTERNAL_AGENCY_FEATURES, externalAgencyFeatures } from "@shared/externalAgency";
 import {
   Dialog,
   DialogContent,
@@ -42,19 +43,20 @@ export function ProjectFeatureDialog({
   isSaving = false,
 }: ProjectFeatureDialogProps) {
   const [selected, setSelected] = useState<Set<ProjectFeatureKey>>(new Set());
+  const availableFeatures = role === "external_agency" ? EXTERNAL_AGENCY_FEATURES : ALL_PROJECT_FEATURES;
 
   // Reset to appropriate defaults whenever the dialog opens
   useEffect(() => {
     if (open) {
       if (initialFeatures) {
-        setSelected(new Set(initialFeatures));
+        setSelected(new Set(role === "external_agency" ? externalAgencyFeatures(initialFeatures) : initialFeatures));
       } else {
         setSelected(new Set(defaultProjectFeaturesForRole(role)));
       }
     }
   }, [open, role, initialFeatures]);
 
-  const allSelected = ALL_PROJECT_FEATURES.every(f => selected.has(f));
+  const allSelected = availableFeatures.every(f => selected.has(f));
   const noneSelected = selected.size === 0;
 
   const toggle = (key: ProjectFeatureKey) => {
@@ -69,7 +71,7 @@ export function ProjectFeatureDialog({
     });
   };
 
-  const selectAll = () => setSelected(new Set(ALL_PROJECT_FEATURES));
+  const selectAll = () => setSelected(new Set(availableFeatures));
   const clearAll = () => setSelected(new Set());
 
   const handleSave = () => {
@@ -82,12 +84,18 @@ export function ProjectFeatureDialog({
         <DialogHeader className="px-6 pt-6 pb-4 border-b">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
+          {role === "external_agency" && (
+            <p className="text-sm text-muted-foreground">
+              External agencies can view and upload in the selected document sections of this project.
+              They cannot edit or delete existing records, approve drawings, or manage members.
+            </p>
+          )}
         </DialogHeader>
 
         {/* Select all / clear all + count summary */}
         <div className="flex items-center justify-between px-6 py-3 border-b bg-muted/30">
           <span className="text-sm text-muted-foreground">
-            {selected.size} of {ALL_PROJECT_FEATURES.length} features selected
+            {selected.size} of {availableFeatures.length} features selected
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -117,7 +125,9 @@ export function ProjectFeatureDialog({
         <ScrollArea className="flex-1 px-6 py-4 overflow-y-auto max-h-[50vh]">
           <div className="space-y-5">
             {PROJECT_FEATURE_GROUPS.map(group => {
-              const groupKeys = group.features.map(f => f.key as ProjectFeatureKey);
+              const visibleFeatures = group.features.filter(feature => availableFeatures.includes(feature.key));
+              if (!visibleFeatures.length) return null;
+              const groupKeys = visibleFeatures.map(f => f.key as ProjectFeatureKey);
               const groupSelected = groupKeys.filter(k => selected.has(k)).length;
               const groupAll = groupKeys.length;
 
@@ -157,7 +167,7 @@ export function ProjectFeatureDialog({
                     </label>
                   </div>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 pl-6">
-                    {group.features.map(feature => {
+                    {visibleFeatures.map(feature => {
                       const key = feature.key as ProjectFeatureKey;
                       return (
                         <div key={key} className="flex items-center gap-2">

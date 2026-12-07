@@ -31,7 +31,8 @@ export function canReadFileScope(ctx: EffectiveFeatureContext, scope: FileScope,
     if (!scope.projectId) return ["specifications", "sops"].includes(scope.feature);
     if (!clientFeatures.has(scope.feature)) return false;
   }
-  if (!["admin", "designer", "project_manager", "client"].includes(ctx.role)) return false;
+  if (ctx.role === "external_agency" && !scope.projectId) return false;
+  if (!["admin", "designer", "project_manager", "external_agency", "client"].includes(ctx.role)) return false;
   if (!scope.projectId) {
     return ctx.role === "admin" || scope.feature === "sops"
       || hasFeatureOnAnyProject(ctx, scope.feature);

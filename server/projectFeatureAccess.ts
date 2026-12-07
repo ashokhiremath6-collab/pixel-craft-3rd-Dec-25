@@ -7,15 +7,16 @@
  *  - Admins (role === 'admin') always pass every feature check.
  *  - For non-admin staff the effective feature set per project is:
  *      • the stored explicit permission row when one exists (even if empty), or
- *      • the role-default features when no explicit row exists.
+ *      • no features when no explicit row exists.
  *  - getProjectsForUser is always used for project membership; storage.getUser().orgId
  *    is never used as the workspace source — req.orgId (stamped by requireAuth) is used.
  *  - Clients and vendors are excluded from the staff feature check: only roles
- *    'admin', 'designer', and 'project_manager' participate.
+ *    'admin', 'designer', 'project_manager', and 'external_agency' participate.
  */
 
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "./storage";
+import { externalAgencyFeatures } from "@shared/externalAgency";
 import {
   ALL_PROJECT_FEATURES,
   type ProjectFeatureKey,
@@ -72,7 +73,7 @@ export async function getEffectiveFeatureContext(req: Request): Promise<Effectiv
   const accessibleProjectIds = new Set(projects.map((p) => p.id));
 
   // Clients and vendors: no feature-based access (return empty feature map).
-  const staffRoles = ["designer", "project_manager"];
+  const staffRoles = ["designer", "project_manager", "external_agency"];
   if (!staffRoles.includes(role)) {
     return {
       userId,
@@ -94,7 +95,9 @@ export async function getEffectiveFeatureContext(req: Request): Promise<Effectiv
   for (const project of projects) {
     if (explicitMap.has(project.id)) {
       // Explicit row wins — even an empty list explicitly revokes all features.
-      projectFeatures.set(project.id, explicitMap.get(project.id)!);
+      const saved = explicitMap.get(project.id)!;
+      projectFeatures.set(project.id, role === "external_agency"
+        ? externalAgencyFeatures(saved) : saved);
     } else {
       // No saved checklist means no project-feature access.
       projectFeatures.set(project.id, []);

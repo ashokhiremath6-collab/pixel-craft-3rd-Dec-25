@@ -1,4 +1,5 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { enforceExternalAgencyAccess } from "./externalAgencyAccess";
 import { registerDrawingEmailRoutes } from "./drawingEmailRoutes";
 import { drawingPdfName } from "@shared/drawingShare";
 import { prepareProgressReportUploads, readProgressReportUploads, discardProgressReportUploads } from "./progressReportDirectUpload";
@@ -272,6 +273,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   });
 
+  app.use(enforceExternalAgencyAccess);
   registerRenderWorkspaceRoutes(app, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
 
   // Object Storage endpoints for permanent file storage
@@ -1034,7 +1036,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const parsed = parseBody(z.object({
         userId: z.string().min(1, "userId is required"),
-        role: z.enum(["client", "designer", "project_manager", "admin", "vendor"], {
+        role: z.enum(["client", "designer", "project_manager", "external_agency", "admin", "vendor"], {
           errorMap: () => ({ message: "Invalid role" }),
         }),
       }), req.body);
@@ -1436,7 +1438,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const parsed = parseBody(z.object({
         email: z.string().email("A valid email is required"),
-        role: z.enum(["admin", "designer", "project_manager", "client", "vendor"], {
+        role: z.enum(["admin", "designer", "project_manager", "external_agency", "client", "vendor"], {
           errorMap: () => ({ message: "Invalid role" }),
         }),
         // Optional vendor-invite fields
@@ -3055,7 +3057,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       await storage.assignUserToProject({ userId: target.id, projectId, assignedBy: adminUser.id, orgId });
       // Optionally update the user's org-level role if one was specified
-      if (role && ['admin', 'designer', 'project_manager', 'client'].includes(role)) {
+      if (role && ['admin', 'designer', 'project_manager', 'external_agency', 'client'].includes(role)) {
         const existing = await storage.getUserRoleForOrg(target.id, orgId);
         if (existing?.orgId === orgId) {
           await storage.updateUserRoleForOrg(target.id, orgId, role);
@@ -6642,6 +6644,9 @@ If you cannot find any total amount at all, respond with:
       if (!moodboard) {
         return res.status(404).json({ error: "Moodboard not found" });
       }
+      if (await getActiveRequestRole(req) === "external_agency" && !moodboard.projectId) {
+        return res.status(403).json({ error: "An assigned project is required." });
+      }
       // Active-org ownership: guard guessed cross-org IDs before any feature check/response.
       const sessionOrgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       if (moodboard.orgId && sessionOrgId && moodboard.orgId !== sessionOrgId) {
@@ -6664,6 +6669,10 @@ If you cannot find any total amount at all, respond with:
     try {
       const { fileName, projectId, assetType } = req.body;
       if (!fileName) return res.status(400).json({ error: "fileName is required" });
+      if (await getActiveRequestRole(req) === "external_agency" &&
+          (!projectId || projectId === "general")) {
+        return res.status(403).json({ error: "Choose an assigned project for this upload." });
+      }
       // When a concrete project is given, verify active-org ownership BEFORE feature
       // checks or URL issuance.
       if (projectId && typeof projectId === 'string' && projectId !== 'general') {
@@ -6682,6 +6691,10 @@ If you cannot find any total amount at all, respond with:
       const objectPath = `${privateObjectDir}/uploads/${objectId}`;
       const { bucketName, objectName } = parseObjectPath(objectPath);
       const signedUrl = await signObjectURL({ bucketName, objectName, method: 'PUT', ttlSec: 3600 });
+      if (await getActiveRequestRole(req) === "external_agency") {
+        const issued = ((req.session as any).externalAgencyUploads ?? []) as string[];
+        (req.session as any).externalAgencyUploads = [...issued.slice(-29), `/objects/uploads/${objectId}`];
+      }
       res.json({ uploadUrl: signedUrl, objectPath: `/objects/uploads/${objectId}`, userId: (req.user as any).id });
     } catch (err) {
       console.error("POST /api/moodboards/upload-url error:", err);
@@ -6697,8 +6710,16 @@ If you cannot find any total amount at all, respond with:
       const userId = (req.user as any).id;
       const { objectPath, fileName, fileSize, description, tags, projectId, canvaLink, assetType, folder, roomType } = req.body;
       if (!objectPath || !fileName) return res.status(400).json({ error: "objectPath and fileName are required" });
+      if (await getActiveRequestRole(req) === "external_agency" &&
+          (!projectId || projectId === "general")) {
+        return res.status(403).json({ error: "Choose an assigned project for this upload." });
+      }
 
       // Set ACL
+      if (await getActiveRequestRole(req) === "external_agency" &&
+          !((req.session as any).externalAgencyUploads ?? []).includes(objectPath)) {
+        return res.status(403).json({ error: "Upload this file before attaching it to the project." });
+      }
       try {
         const objectStorageService = new ObjectStorageService();
         await objectStorageService.trySetObjectEntityAclPolicy(objectPath, { owner: userId, visibility: "private" });
@@ -6746,6 +6767,10 @@ If you cannot find any total amount at all, respond with:
 
       const validatedData = insertMoodboardSchema.parse(moodboardData);
       const moodboard = await storage.createMoodboard(validatedData);
+      if (await getActiveRequestRole(req) === "external_agency") {
+        (req.session as any).externalAgencyUploads =
+          ((req.session as any).externalAgencyUploads ?? []).filter((path: string) => path !== objectPath);
+      }
 
       // Log activity
       const user = await storage.getUser(userId);
@@ -6823,6 +6848,10 @@ If you cannot find any total amount at all, respond with:
 
       // Validate projectId if provided
       const sessionOrgId = (req.user as any).orgId ?? null;
+      if (await getActiveRequestRole(req) === "external_agency" &&
+          (!projectId || projectId === "general")) {
+        return res.status(403).json({ error: "Choose an assigned project for this upload." });
+      }
       let validatedProjectId = null;
       if (projectId && typeof projectId === 'string' && projectId !== 'general') {
         // Check if project exists AND belongs to the active workspace org
@@ -12844,6 +12873,11 @@ If you cannot find any total amount at all, respond with:
         minutes = all.filter((m: any) => !m.projectId || hasFeatureOnProject(featureCtx, m.projectId, "meeting_minutes"));
       }
       
+      if (await getActiveRequestRole(req) === "external_agency") {
+        const context = await getEffectiveFeatureContext(req);
+        minutes = minutes.filter((minute: any) =>
+          minute.projectId && hasFeatureOnProject(context, minute.projectId, "meeting_minutes"));
+      }
       res.json(minutes);
     } catch (error) {
       console.error('Error fetching meeting minutes:', error);
@@ -12870,6 +12904,9 @@ If you cannot find any total amount at all, respond with:
           }
         }
 
+        if (await getActiveRequestRole(req) === "external_agency" && !req.body.projectId) {
+          return res.status(403).json({ error: "Choose an assigned project for this upload." });
+        }
         // Feature check on the project (if provided).
         if (req.body.projectId && !await checkProjectFeature(req, res, req.body.projectId, "meeting_minutes")) return;
         if (!req.body.projectId && !await checkFeatureOnAnyProject(req, res, "meeting_minutes")) return;
@@ -13170,7 +13207,11 @@ If you cannot find any total amount at all, respond with:
         )).limit(1)
       : [];
     const role = roleRow?.role?.toLowerCase() || "client";
-    const projects = userId ? await storage.getProjectsForUser(userId, role, orgId) : [];
+    let projects = userId ? await storage.getProjectsForUser(userId, role, orgId) : [];
+    if (role === "external_agency") {
+      const context = await getEffectiveFeatureContext(req);
+      projects = projects.filter(project => hasFeatureOnProject(context, project.id, "progress_reports"));
+    }
     return { userId, orgId, role, projects, projectIds: projects.map((p: any) => p.id) };
   }
 
@@ -13257,7 +13298,7 @@ If you cannot find any total amount at all, respond with:
   app.get("/api/progress-reports", requireAuth, async (req: any, res) => {
     try {
       const access = await getProgressReportAccess(req);
-      if (!["admin", "designer", "project_manager"].includes(access.role)) {
+      if (!["admin", "designer", "project_manager", "external_agency"].includes(access.role)) {
         return res.status(403).json({ error: "Staff access required" });
       }
       if (!access.orgId || access.projectIds.length === 0) return res.json([]);
@@ -13315,7 +13356,7 @@ If you cannot find any total amount at all, respond with:
     try {
       const access = await getProgressReportAccess(req);
       const projectId = req.body?.projectId;
-      if (!["admin", "project_manager"].includes(access.role) || !access.orgId ||
+      if (!["admin", "project_manager", "external_agency"].includes(access.role) || !access.orgId ||
           !access.projectIds.includes(projectId)) {
         return res.status(403).json({ error: "Access denied to this project" });
       }
@@ -13341,7 +13382,7 @@ If you cannot find any total amount at all, respond with:
     let uploadsCommitted = false;
     try {
       const access = await getProgressReportAccess(req);
-      if (!["admin", "project_manager"].includes(access.role)) {
+      if (!["admin", "project_manager", "external_agency"].includes(access.role)) {
         return res.status(403).json({ error: "Only admins and project managers can create progress reports" });
       }
       const parsed = progressReportBodySchema.safeParse(req.body);
@@ -17348,7 +17389,8 @@ Return your response in the following JSON format only (no markdown, no code blo
         titlesArray = defaultTitles;
       }
 
-      const revisionState = ["draft", "for_review", "approved"].includes(state) ? state : "draft";
+      const revisionState = role === "external_agency" ? "for_review"
+        : ["draft", "for_review", "approved"].includes(state) ? state : "draft";
       const { db: reqDb } = await import("./db");
       const { drawings: drawingsTable, drawingRevisions, revisionEvents } = await import("@shared/schema");
 

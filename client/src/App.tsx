@@ -35,6 +35,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { BILLING_VISIBLE_ROLES } from "@shared/schema";
 import { FeatureAccessGate } from "@/components/FeatureAccessGate";
 import { AccessDenied } from "@/components/AccessDenied";
+import { ExternalAgencyHome } from "@/components/ExternalAgencyHome";
 
 const TRIAL_BANNER_DISMISS_KEY = "trial_expiry_banner_dismissed_until";
 const TRIAL_WARNING_DAYS = 3;
@@ -82,12 +83,16 @@ function PageLoading() {
 }
 
 export function Router({ previewRole, readOnlyPreview = false }: { previewRole?: string; readOnlyPreview?: boolean }) {
+  const { user } = useAuth();
+  const externalAgency = user?.role === "external_agency";
   return (
     <Suspense fallback={<PageLoading />}>
     <Switch>
       {/* Project feature routes — wrapped with FeatureAccessGate */}
       <Route path="/" component={() => (
-        <FeatureAccessGate feature="dashboard" previewRole={previewRole}><DashboardPage /></FeatureAccessGate>
+        externalAgency
+          ? <ExternalAgencyHome />
+          : <FeatureAccessGate feature="dashboard" previewRole={previewRole}><DashboardPage /></FeatureAccessGate>
       )} />
       <Route path="/projects" component={() => (
         <FeatureAccessGate feature="projects" previewRole={previewRole}><ProjectsPage /></FeatureAccessGate>
@@ -179,13 +184,13 @@ export function Router({ previewRole, readOnlyPreview = false }: { previewRole?:
       )} />
       {/* Non-feature-gated routes — governed by existing role rules */}
       <Route path="/client-access" component={() => (
-        readOnlyPreview
+        readOnlyPreview || externalAgency
           ? <AccessDenied message="Administration pages are not available during a team member preview." />
           : <ClientAccessPage />
       )} />
       <Route path="/user-guide" component={UserGuidePage} />
       <Route path="/settings" component={() => (
-        readOnlyPreview || previewRole === "project_manager"
+        readOnlyPreview || previewRole === "project_manager" || externalAgency
           ? <AccessDenied message="Workspace Settings are not available during a team member preview." />
           : <SettingsPage />
       )} />
@@ -422,7 +427,7 @@ export function AuthenticatedApp({
                     {user.role === 'admin' && <Crown className="h-3 w-3" />}
                     {user.role === 'designer' && <Shield className="h-3 w-3" />}
                     {user.role === 'client' && <User className="h-3 w-3" />}
-                    <span className="hidden sm:inline">{user.role}</span>
+                    <span className="hidden sm:inline">{user.role === "external_agency" ? "External agency" : user.role}</span>
                   </Badge>
                 </div>
               )}

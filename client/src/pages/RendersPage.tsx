@@ -581,6 +581,7 @@ export default function RendersPage() {
                           setEditCustomRoom(isCustom ? rt : "");
                         }}
                         title="Edit"
+                        disabled={user?.role === "external_agency"}
                       >
                         <Pencil className="h-4 w-4" />
                       </Button>
@@ -590,6 +591,7 @@ export default function RendersPage() {
                         className="text-destructive"
                         onClick={() => setDeletingId(render.id)}
                         title="Delete"
+                        disabled={user?.role === "external_agency"}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

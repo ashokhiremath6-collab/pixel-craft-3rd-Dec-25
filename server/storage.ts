@@ -935,13 +935,14 @@ export class MemStorage implements IStorage {
     if (role === 'admin') {
       return Array.from(this.projects.values());
     }
-    if (role === 'designer' || role === 'project_manager') {
+    if (role === 'designer' || role === 'project_manager' || role === 'external_agency') {
       const assignedProjectIds = new Set(
         Array.from(this.userProjectAssignments.values())
           .filter(assignment => assignment.userId === userId)
           .map(assignment => assignment.projectId)
       );
-      return Array.from(this.projects.values()).filter(project => assignedProjectIds.has(project.id));
+      return Array.from(this.projects.values()).filter(project =>
+        assignedProjectIds.has(project.id) && (!_orgId || project.orgId === _orgId));
     }
     // For clients, filter by clientEmail matching user's email
     const user = await this.getUser(userId);
@@ -2507,10 +2508,10 @@ export class DBStorage implements IStorage {
 
     // Designers and Project Managers only see projects explicitly assigned
     // during onboarding or later access configuration.
-    if (role === 'designer' || role === 'project_manager') {
+    if (role === 'designer' || role === 'project_manager' || role === 'external_agency') {
       if (assignedProjectIds.size === 0) return [];
-      const orgWhere = orgId
-        ? and(eq(projects.orgId, orgId), inArray(projects.id, Array.from(assignedProjectIds)))
+      const orgWhere = effectiveOrgId
+        ? and(eq(projects.orgId, effectiveOrgId), inArray(projects.id, Array.from(assignedProjectIds)))
         : inArray(projects.id, Array.from(assignedProjectIds));
       return await db.select().from(projects).where(orgWhere);
     }
@@ -3001,6 +3002,15 @@ export class DBStorage implements IStorage {
   }
 
   async getMoodboardsForUser(userId: string, role: string, projectId?: string, assetType?: string, orgId?: string | null): Promise<Moodboard[]> {
+    if (role === "external_agency") {
+      const accessible = await this.getProjectsForUser(userId, role, orgId);
+      const ids = accessible.map(project => project.id);
+      if (!orgId || !ids.length || projectId === "general" || (projectId && !ids.includes(projectId))) return [];
+      const conditions = [eq(moodboards.orgId, orgId), inArray(moodboards.projectId, ids)];
+      if (projectId) conditions.push(eq(moodboards.projectId, projectId));
+      if (assetType) conditions.push(eq(moodboards.assetType, assetType));
+      return db.select().from(moodboards).where(and(...conditions)).orderBy(desc(moodboards.uploadedAt));
+    }
     if (role === 'designer' || role === 'admin') {
       const conditions = [];
       if (orgId) conditions.push(or(eq(moodboards.orgId, orgId), isNull(moodboards.orgId)));

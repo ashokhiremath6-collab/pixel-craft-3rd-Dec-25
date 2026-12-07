@@ -75,7 +75,7 @@ interface ProjectClient {
 
 const inviteSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
-  role: z.enum(["admin", "designer", "project_manager", "client"]),
+  role: z.enum(["admin", "designer", "project_manager", "external_agency", "client"]),
   linkedVendorId: z.string().optional(),
 });
 type InviteValues = z.infer<typeof inviteSchema>;
@@ -556,7 +556,7 @@ export default function SettingsPage() {
     }
   };
 
-  const assignableUsers = users?.filter(u => ['project_manager', 'designer', 'architect'].includes(u.role ?? '')) || [];
+  const assignableUsers = users?.filter(u => ['project_manager', 'designer', 'external_agency', 'architect'].includes(u.role ?? '')) || [];
   const pendingInvitations = invitations?.filter(i => !i.acceptedAt) || [];
 
   const isExpired = (expiresAt: string) => new Date(expiresAt) < new Date();
@@ -1001,6 +1001,7 @@ export default function SettingsPage() {
                           <SelectItem value="admin">Admin</SelectItem>
                           <SelectItem value="designer">Designer</SelectItem>
                           <SelectItem value="project_manager">Project Manager</SelectItem>
+                          <SelectItem value="external_agency">External agency</SelectItem>
                           <SelectItem value="client">Client</SelectItem>
                         </SelectContent>
                       </Select>
@@ -1176,7 +1177,7 @@ export default function SettingsPage() {
                         {user.role && (
                           <Badge variant={getRoleBadgeVariant(user.role)} className="flex items-center gap-1">
                             {getRoleIcon(user.role)}
-                            {user.role}
+                            {user.role === "external_agency" ? "External agency" : user.role}
                           </Badge>
                         )}
                         {!user.role && (
@@ -1245,6 +1246,7 @@ export default function SettingsPage() {
                               <SelectItem value="admin">Admin</SelectItem>
                               <SelectItem value="designer">Designer</SelectItem>
                               <SelectItem value="project_manager">Project Manager</SelectItem>
+                              <SelectItem value="external_agency">External agency</SelectItem>
                               <SelectItem value="client">Client</SelectItem>
                             </SelectContent>
                           </Select>
@@ -1277,7 +1279,7 @@ export default function SettingsPage() {
                         </Button>
                       )}
                       {user.id !== currentUser?.id && !isEditing && (
-                        ['designer', 'project_manager'].includes(user.role ?? '') && (
+                        ['designer', 'project_manager', 'external_agency'].includes(user.role ?? '') && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1411,6 +1413,7 @@ export default function SettingsPage() {
                               <SelectItem value="admin">Admin</SelectItem>
                               <SelectItem value="designer">Designer</SelectItem>
                               <SelectItem value="project_manager">Project Manager</SelectItem>
+                              <SelectItem value="external_agency">External agency</SelectItem>
                               <SelectItem value="client">Client</SelectItem>
                             </SelectContent>
                           </Select>
@@ -1665,6 +1668,13 @@ export default function SettingsPage() {
               <div>
                 <p className="font-medium">Client</p>
                 <p className="text-muted-foreground">Read-only access to assigned projects; cannot upload or modify content</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <UserCog className="h-5 w-5 text-primary mt-0.5" />
+              <div>
+                <p className="font-medium">External agency</p>
+                <p className="text-muted-foreground">View and upload in assigned projects and selected document sections only. No member, role, approval or deletion rights.</p>
               </div>
             </div>
           </div>

@@ -1,3 +1,4 @@
+- [External agency boundaries](external-agency-boundaries.md) — external contributors may view/upload only in assigned projects and selected document sections; no inherited staff administration powers.
 - [Client-led positioning](client-led-product-positioning.md) — owner sees client access to drawings, renders, quotes and accounts as a primary benefit; avoid assuming designers want new workflows.
 - [Replit proxy WAF blocks assetType query param](replit-proxy-waf-assettype.md) — /api/moodboards?assetType=... returns 403 HTML from Replit proxy before Express; fix: move assetType to URL path segment.
 - [Production must set NODE_ENV=production](production-node-env.md) — without it, Express defaults to "development", setupVite() runs in production, and any Vite HMR error calls process.exit(1), crashing the server.

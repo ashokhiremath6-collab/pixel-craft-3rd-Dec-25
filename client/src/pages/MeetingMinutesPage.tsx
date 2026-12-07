@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
@@ -75,6 +76,8 @@ const LOCATIONS = [
 
 export default function MeetingMinutesPage() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isExternalAgency = user?.role === "external_agency";
   const [projectFilter, setProjectFilter] = useState<string>("");
   const [meetingTypeFilter, setMeetingTypeFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -629,6 +632,7 @@ export default function MeetingMinutesPage() {
               setFirefliesTranscript("");
               setFirefliesMeetingTitle("");
             }}
+            disabled={isExternalAgency}
             className="whitespace-nowrap"
             data-testid="button-convert-fireflies"
           >
@@ -791,7 +795,7 @@ export default function MeetingMinutesPage() {
                               </Button>
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="icon" data-testid={`button-menu-${mom.id}`}>
+                                  <Button variant="ghost" size="icon" data-testid={`button-menu-${mom.id}`} disabled={isExternalAgency}>
                                     <MoreVertical className="h-4 w-4" />
                                   </Button>
                                 </DropdownMenuTrigger>
