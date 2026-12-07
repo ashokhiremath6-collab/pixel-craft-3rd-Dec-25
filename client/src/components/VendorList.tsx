@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
 import { Search, Plus, Filter, ChevronRight, ChevronDown, FolderPlus, Edit, Trash2, Phone, Mail, User, Building2, Users, FileText, AlertTriangle, ArrowRightLeft, Send, X, Smartphone } from "lucide-react";
 import InviteVendorDialog from "./InviteVendorDialog";
+import { VendorProjectSelector } from "./VendorProjectSelector";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useForm } from "react-hook-form";
@@ -21,7 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import { z } from "zod";
 import { createInsertSchema } from "drizzle-zod";
 import { vendorCategories, insertVendorSchema } from "@shared/schema";
-import type { Vendor, VendorCategory, VendorContact, InsertVendorContact } from "@shared/schema";
+import type { Vendor, VendorCategory, VendorContact, InsertVendorContact, Project } from "@shared/schema";
 
 const INDIAN_BANKS = [
   "State Bank of India (SBI)",
@@ -128,7 +129,7 @@ interface VendorListProps {
   categories: VendorCategory[];
   onAddVendor?: () => void;
   onEditVendor?: (vendor: Vendor) => void;
-  onUpdateVendor?: (vendorId: string, data: Partial<Vendor>) => void;
+  onUpdateVendor?: (vendorId: string, data: Partial<Vendor> & { projectIds?: string[] }) => void | Promise<unknown>;
   onDeleteVendor?: (vendorId: string) => void;
 }
 
@@ -212,6 +213,15 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
   // Edit vendor form with simplified schema (no projectId required for editing)
   const editVendorFormSchema = insertVendorSchema.extend({
     categoryId: z.string().min(1, "Category is required"),
+    projectIds: z.array(z.string()).default([]),
+  });
+  const { data: assignableProjects = [], isLoading: projectsLoading, isError: projectsError } = useQuery<Project[]>({
+    queryKey: ["/api/projects", "vendor-assignment-options"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/api/projects?feature=vendors");
+      return response.json();
+    },
+    enabled: isEditDialogOpen,
   });
   
   const editVendorForm = useForm<z.infer<typeof editVendorFormSchema>>({
@@ -466,6 +476,7 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
   const handleEditClick = (vendor: Vendor) => {
     setEditingVendor(vendor);
     editVendorForm.reset({
+      projectIds: [],
       name: vendor.name,
       categoryId: vendor.categoryId,
       contactPerson: vendor.contactPerson,
@@ -484,13 +495,16 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
     onEditVendor?.(vendor);
   };
 
-  const handleUpdateVendor = (data: z.infer<typeof editVendorFormSchema>) => {
+  const handleUpdateVendor = async (data: z.infer<typeof editVendorFormSchema>) => {
     if (!editingVendor) return;
-    
-    onUpdateVendor?.(editingVendor.id, data);
-    setIsEditDialogOpen(false);
-    setEditingVendor(null);
-    editVendorForm.reset();
+    try {
+      await onUpdateVendor?.(editingVendor.id, data);
+      setIsEditDialogOpen(false);
+      setEditingVendor(null);
+      editVendorForm.reset();
+    } catch {
+      // The parent shows the error; retain the form and choices for correction.
+    }
   };
 
   // Contact management mutations
@@ -1181,6 +1195,21 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
                 <form onSubmit={editVendorForm.handleSubmit(handleUpdateVendor)} className="space-y-4">
                   <FormField
                     control={editVendorForm.control}
+                    name="projectIds"
+                    render={({ field }) => <FormItem>
+                      <VendorProjectSelector
+                        projects={assignableProjects}
+                        selected={field.value ?? []}
+                        existing={vendors.find(vendor => vendor.id === editingVendor?.id)?.projects?.map(project => project.projectId) ?? []}
+                        onChange={field.onChange}
+                        loading={projectsLoading}
+                        error={projectsError}
+                      />
+                      <FormMessage />
+                    </FormItem>}
+                  />
+                  <FormField
+                    control={editVendorForm.control}
                     name="name"
                     render={({ field }) => (
                       <FormItem>
@@ -1434,8 +1463,9 @@ export default function VendorList({ vendors, categories, onAddVendor, onEditVen
                     <Button
                       type="submit"
                       data-testid="button-submit-edit"
+                      disabled={editVendorForm.formState.isSubmitting}
                     >
-                      Update Vendor
+                      {editVendorForm.formState.isSubmitting ? "Saving…" : "Update Vendor"}
                     </Button>
                   </div>
                 </form>

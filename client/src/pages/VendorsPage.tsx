@@ -23,12 +23,15 @@ export default function VendorsPage() {
 
   // Update vendor mutation
   const updateVendorMutation = useMutation({
-    mutationFn: async ({ vendorId, data }: { vendorId: string; data: Partial<Vendor> }) => {
+    mutationFn: async ({ vendorId, data }: { vendorId: string; data: Partial<Vendor> & { projectIds?: string[] } }) => {
       return apiRequest('PATCH', `/api/vendors/${vendorId}`, data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/vendors-with-projects'] });
       queryClient.invalidateQueries({ queryKey: ['/api/vendors'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-vendors'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/quotations'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/project-cost'] });
       toast({
         title: "Success",
         description: "Vendor updated successfully",
@@ -86,8 +89,8 @@ export default function VendorsPage() {
     console.log('Edit vendor:', vendor.name);
   };
 
-  const handleUpdateVendor = (vendorId: string, data: Partial<Vendor>) => {
-    updateVendorMutation.mutate({ vendorId, data });
+  const handleUpdateVendor = async (vendorId: string, data: Partial<Vendor> & { projectIds?: string[] }) => {
+    await updateVendorMutation.mutateAsync({ vendorId, data });
   };
 
   const handleDeleteVendor = (vendorId: string) => {

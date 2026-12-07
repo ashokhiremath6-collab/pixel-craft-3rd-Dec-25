@@ -1,4 +1,5 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { updateVendorWithProjects, VendorProjectAssignmentError } from "./vendorProjectAssignments";
 import { enforceExternalAgencyAccess } from "./externalAgencyAccess";
 import { registerDrawingEmailRoutes } from "./drawingEmailRoutes";
 import { drawingPdfName } from "@shared/drawingShare";
@@ -2188,11 +2189,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const orgId = (req as any).orgId ?? (req.user as any).orgId ?? null;
       const vendors = await storage.getVendorsForUser(userId, role, orgId);
       const projectVendors = await storage.getProjectVendorsForUser(userId, role, undefined, orgId);
+      const workspaceProjects = await storage.getProjectsForUser(userId, role, orgId);
+      const projectLookup = new Map(workspaceProjects.map(project => [project.id, project]));
       
       // Map vendors with their associated projects
       const vendorsWithProjects = vendors.map(vendor => ({
         ...vendor,
-        projects: projectVendors.filter(pv => pv.vendorId === vendor.id)
+        projects: Array.from(new Map(projectVendors
+          .filter(pv => pv.vendorId === vendor.id && projectLookup.has(pv.projectId))
+          .map(pv => [pv.projectId, {
+            projectId: pv.projectId,
+            projectName: projectLookup.get(pv.projectId)!.projectName,
+            clientName: projectLookup.get(pv.projectId)!.clientName,
+            status: pv.status,
+          }])).values())
       }));
       
       res.json(vendorsWithProjects);
@@ -2449,13 +2459,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/vendors/:id", requireAdmin, requireFeatureOnAnyProject("vendors"), async (req, res) => {
     try {
-      const parsed = insertVendorSchema.partial().parse(req.body);
-      const vendor = await storage.updateVendor(req.params.id, parsed);
-      if (!vendor) {
-        return res.status(404).json({ error: "Vendor not found" });
+      const orgId = (req as any).orgId as string | null;
+      if (!orgId) return res.status(403).json({ error: "An active workspace is required." });
+      const { projectIds, ...parsed } = insertVendorSchema.omit({ orgId: true }).partial().extend({
+        projectIds: z.array(z.string().min(1)).max(500).optional(),
+      }).parse(req.body);
+      if (projectIds?.length) {
+        const context = await getEffectiveFeatureContext(req);
+        if (projectIds.some(id => !context.accessibleProjectIds.has(id) ||
+            !hasFeatureOnProject(context, id, "vendors"))) {
+          return res.status(403).json({ error: "You cannot assign this vendor to one or more selected projects." });
+        }
       }
+      const vendor = await updateVendorWithProjects(req.params.id, orgId, parsed, projectIds);
       res.json(vendor);
     } catch (error) {
+      if (error instanceof VendorProjectAssignmentError) {
+        return res.status(error.status).json({ error: error.message });
+      }
       res.status(400).json({ error: "Invalid vendor data" });
     }
   });
