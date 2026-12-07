@@ -490,7 +490,8 @@ function DrawingTableRow({ drawing, onView, onDelete, onMoveCategory, onHistory,
               variant="ghost"
               onClick={startEdit}
               title="Rename"
-              className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+              aria-label={`Rename ${drawing.title}`}
+              className="h-6 w-6 shrink-0 text-muted-foreground"
             >
               <Pencil className="h-3 w-3" />
             </Button>
@@ -1211,8 +1212,9 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
   });
 
   const moveCategoryMut = useMutation({
-    mutationFn: async ({ id, category, roomId }: { id: string; category?: string; roomId?: string | null }) => {
+    mutationFn: async ({ id, title, category, roomId }: { id: string; title?: string; category?: string; roomId?: string | null }) => {
       const body: Record<string, unknown> = {};
+      if (title !== undefined) body.title = title;
       if (category !== undefined) body.category = category;
       if (roomId !== undefined) body.roomId = roomId;
       const res = await apiRequest("PATCH", `/api/working-drawings/${id}`, body);
@@ -1220,14 +1222,14 @@ export default function WorkingDrawingsPage({ drawingType = "working" }: { drawi
       if (!res.ok) throw new Error(json.error ?? "Failed to update");
       return json;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: drawingsKey });
       qc.invalidateQueries({ queryKey: roomsKey });
-      toast({ title: "Drawing moved" });
+      toast({ title: variables.title !== undefined ? "Drawing title updated" : "Drawing moved" });
       setMovingDrawing(null);
     },
     onError: (err: Error) => {
-      toast({ title: "Could not move drawing", description: err.message, variant: "destructive" });
+      toast({ title: "Could not update drawing", description: err.message, variant: "destructive" });
     },
   });
 

@@ -1,20 +1,27 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const queryOptions = vi.hoisted(() => [] as any[]);
+const fixture = vi.hoisted(() => ({ drawings: [] as any[] }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "staff", role: "designer" } }) }));
 vi.mock("wouter", () => ({ useLocation: () => ["/permission-drawings", vi.fn()], useSearch: () => "" }));
 vi.mock("@/lib/queryClient", () => ({ apiRequest: vi.fn(async () => ({ ok: true, json: async () => [] })) }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  useMutation: (options: any) => ({
+    mutate: vi.fn((value: any) => options.mutationFn(value)),
+    mutateAsync: vi.fn((value: any) => options.mutationFn(value)),
+    isPending: false,
+  }),
   useQuery: (options: any) => {
     queryOptions.push(options);
     return {
       data: options.queryKey[0] === "/api/projects"
-        ? [{ id: "project", projectName: "Test project" }] : [],
+        ? [{ id: "project", projectName: "Test project" }]
+        : options.queryKey[0] === "/api/working-drawings" && options.queryKey[2] !== "revisions"
+          ? fixture.drawings : [],
       isLoading: false, isError: false,
     };
   },
@@ -22,9 +29,29 @@ vi.mock("@tanstack/react-query", () => ({
 import PermissionDrawingsPage from "../client/src/pages/PermissionDrawingsPage";
 import WorkingDrawingsPage from "../client/src/pages/WorkingDrawingsPage";
 import { apiRequest } from "../client/src/lib/queryClient";
-afterEach(() => { cleanup(); queryOptions.length = 0; vi.clearAllMocks(); });
+afterEach(() => { cleanup(); queryOptions.length = 0; fixture.drawings = []; vi.clearAllMocks(); });
 
 describe("Permission drawings reused page", () => {
+  it.each(["working", "concept", "permission"] as const)(
+    "sends edited titles when renaming a %s drawing",
+    async drawingType => {
+      fixture.drawings = [{
+        id: "drawing", title: "Old title", category: "Survey",
+        discipline: "General", status: "drafting", drawingNumber: null,
+        roomId: null, room: null, latestRevision: null,
+      }];
+      render(<WorkingDrawingsPage drawingType={drawingType} />);
+      fireEvent.click(screen.getByRole("button", { name: /Survey/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Rename Old title" }));
+      const input = screen.getByDisplayValue("Old title");
+      fireEvent.change(input, { target: { value: "Updated survey drawing" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+        "PATCH", "/api/working-drawings/drawing", { title: "Updated survey drawing" },
+      ));
+    },
+  );
+
   it.each([
     ["permission", ["Permit plan.dwg", "Permit plan.pdf"]],
     ["working", ["Permit plan", "Permit plan"]],
