@@ -108,9 +108,9 @@ export function registerSchedulingRoutes(app: Express) {
   }));
   router.post("/alerts/run", run(async (_req, res, scope) => { await refreshScheduleAlerts(scope); return respond(res, scope); }));
   router.get("/export", run(async (req, res, scope) => {
-    const result = await exportSchedule(await scheduleWorkspace(scope), String(req.query.report || "complete"), String(req.query.format || "xlsx"));
+    const result = await exportSchedule(await scheduleWorkspace(scope), String(req.query.report || "complete"), String(req.query.format || "xlsx"), String(req.query.view || "detailed"));
     res.setHeader("Content-Type", result.mime);
-    res.setHeader("Content-Disposition", `attachment; filename="schedule-${req.query.report || "complete"}.${req.query.format || "xlsx"}"`);
+    res.setHeader("Content-Disposition", `attachment; filename="schedule-${req.query.report || "complete"}-${req.query.view || "detailed"}.${req.query.format || "xlsx"}"`);
     res.setHeader("Cache-Control", "private, no-store");
     res.send(result.bytes);
   }));

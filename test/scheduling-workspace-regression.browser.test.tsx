@@ -66,6 +66,36 @@ afterEach(() => {
 });
 
 describe("scheduling workspace browser regressions", () => {
+  it("resets the layout and filters without discarding an unsaved edit", async () => {
+    renderWorkspace();
+    fireEvent.change(await screen.findByLabelText("Sample task Remarks"), { target: { value: "Keep my edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Detailed", exact: true }));
+    fireEvent.change(screen.getByLabelText("Search schedule"), { target: { value: "unmatched search" } });
+    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "completed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Quick Update", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
+    expect(document.querySelectorAll(".sched-grid thead th")).toHaveLength(7);
+    expect((screen.getByLabelText("Search schedule") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Filter by status") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("Sample task Remarks") as HTMLInputElement).value).toBe("Keep my edit");
+  });
+  it("exports the selected Simple or Detailed layout", async () => {
+    const original = fetchMock.getMockImplementation()!;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:export"; } static revokeObjectURL() {} });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/export?") ? { ...json({}), blob: async () => new Blob(["workbook"]) } : original(input, init));
+    renderWorkspace();
+    await screen.findByText("Sample task");
+    fireEvent.click(screen.getByText("Export", { exact: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "XLSX", exact: true })[0]);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("report=complete&view=simple"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Detailed", exact: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "XLSX", exact: true })[0]);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("report=complete&view=detailed"))).toBe(true);
+  });
   it("offers a downloadable blank copy and a working file picker before a checklist is loaded", async () => {
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.stubGlobal("URL", class extends URL {

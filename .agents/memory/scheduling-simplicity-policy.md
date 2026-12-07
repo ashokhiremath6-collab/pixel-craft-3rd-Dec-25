@@ -13,6 +13,10 @@ The owner confirmed `gantt_template.xlsx` as the authoritative master and approv
 
 Designers must also have a downloadable blank copy with empty start and completion dates, which they can fill in themselves. Do not substitute a dated project export or modify the authoritative source workbook.
 
+Exports must follow the selected Simple or Detailed layout. Returning to the default view must reset presentation only, not task data or unsaved edits; editing and re-importing a Simple export must not erase detailed information omitted from that view.
+
+**Why:** The owner reported that exporting from Simple View still produced the detailed file and asked for a way back to the default view.
+
 **Why:** The owner explicitly clarified that LINK rows describe relationships, not executable work, requested a simpler everyday view, and asked for a blank copy for designers to fill in dates.
 
 **How to apply:** Keep these semantics consistent in imports, calculations, reviews, alerts and reports. Development approval does not authorize publishing, live emails or recurring-cost infrastructure; demonstrate scheduling, weekly reviews and date alerts before requesting production approval.

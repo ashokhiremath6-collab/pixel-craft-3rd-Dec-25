@@ -38,26 +38,38 @@ export function reportRows(workspace: ScheduleWorkspace, report: ScheduleReport)
   ));
   return workspace.tasks;
 }
-export async function exportSchedule(workspace: ScheduleWorkspace, report: string, format: string) {
+export async function exportSchedule(workspace: ScheduleWorkspace, report: string, format: string, view = "detailed") {
   if (!REPORTS.includes(report as ScheduleReport) || !["xlsx", "pdf"].includes(format)) throw new ScheduleError("Choose a supported schedule report and format.");
+  if (!["simple", "detailed"].includes(view)) throw new ScheduleError("Choose Simple or Detailed export view.");
+  const simple = view === "simple";
+  const indexes = simple ? [3, 6, 7, 9, 10, 15, 22, 23, 18, 20, 21, 19] : columns.map((_, i) => i);
+  const exportColumns = indexes.map(i => columns[i]);
   const rows = reportRows(workspace, report as ScheduleReport);
-  const title = `Project schedule — ${report}`;
+  const title = `Project schedule — ${report} — ${simple ? "Simple" : "Detailed"} view`;
   const summary = scheduleSummary(workspace.tasks, workspace.today);
   if (format === "xlsx") {
     const book = new ExcelJS.Workbook();
-    const sheet = book.addWorksheet("Schedule", { views: [{ state: "frozen", ySplit: 1, xSplit: 4 }] });
-    sheet.addRow(columns);
+    const sheet = book.addWorksheet("Schedule", { views: [{ state: "frozen", ySplit: 1, xSplit: simple ? 1 : 4 }] });
+    sheet.addRow(exportColumns);
     sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
     sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF153D66" } };
     rows.forEach((task, i) => {
-      const row = sheet.addRow(exportValues(task, i));
+      const allValues = exportValues(task, i);
+      const values = indexes.map(index => allValues[index]);
+      if (simple && rowKind(task) !== "task") values[3] = "";
+      const row = sheet.addRow(values);
+      row.outlineLevel = Math.min(7, task.outlineLevel || 0);
       if (rowKind(task) !== "task") {
         row.font = { bold: rowKind(task) === "heading", italic: rowKind(task) === "reference" };
         row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE9EEF5" } };
       }
     });
-    sheet.columns.forEach((column, i) => { column.width = i === 3 ? 55 : i === 15 ? 40 : 22; });
-    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
+    sheet.columns.forEach((column, i) => {
+      column.width = exportColumns[i] === "Task description" ? 55 : exportColumns[i] === "Remarks" ? 40 : 22;
+      if (simple && i >= 6) column.hidden = true; // Identity only, for safe re-import.
+    });
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: simple ? 6 : columns.length } };
+    if (simple) sheet.pageSetup.printArea = `A1:F${rows.length + 1}`;
     const totals = book.addWorksheet("Progress");
     totals.addRow(["Applicable tasks", summary.applicable]);
     totals.addRow(["Completed", summary.completed]);
@@ -138,10 +150,15 @@ export async function exportSchedule(workspace: ScheduleWorkspace, report: strin
       if (document.y > 490) document.addPage();
       document.fontSize(9).font(rowKind(task) === "heading" ? "Helvetica-Bold" : "Helvetica").text(task.name);
       if (rowKind(task) === "task") {
+        if (simple) {
+          document.fontSize(8).text(`Planned start: ${task.startDate || "-"} | Planned completion: ${task.endDate || "-"} | Status: ${STATUS_LABELS[normalizedStatus(task)]} | % complete: ${task.progressPercentage || 0}`);
+          document.text(`Remarks: ${task.remarks || "-"}`);
+        } else {
         document.fontSize(8).text(`${task.category || ""} | ${task.room || ""} | ${task.owner || "Unassigned"} | ${STATUS_LABELS[normalizedStatus(task)]} ${task.progressPercentage || 0}%${task.included === false ? " (excluded)" : ""}`);
         document.text(`Planned: ${task.startDate || "Unscheduled"} to ${task.endDate || "Unscheduled"} | Original: ${originalStart(task) || "-"} to ${originalEnd(task) || "-"} | Revised: ${task.revisedExpectedDate || "-"}`);
         document.text(`Actual: ${task.actualStartDate || "-"} to ${task.actualCompletionDate || "-"} | Remarks: ${task.remarks || "-"}`);
         document.text(`Subcategory: ${task.subcategory || "-"} | Duration: ${durationDays(task.startDate, task.endDate) ?? "-"} calendar days | Last status update: ${task.lastStatusAt ? new Date(task.lastStatusAt).toISOString() : "-"}`);
+        }
       } else document.fontSize(8).text(rowKind(task) === "reference" ? "Dependency instruction (optional)" : "Group heading");
       document.moveDown(0.5);
     }

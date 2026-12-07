@@ -370,12 +370,23 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
   const exportReport = async (format: "xlsx" | "pdf", report: string) => {
     if (!requireSettled()) return;
     try {
-      const res = await apiRequest("GET", `${API}/${projectId}/export?format=${format}&report=${report}`);
+      const res = await apiRequest("GET", `${API}/${projectId}/export?format=${format}&report=${report}&view=${view}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a"); link.href = url; link.download = `schedule-${report}.${format}`; link.click(); URL.revokeObjectURL(url);
-      setMessage(`${report} ${format.toUpperCase()} downloaded.`);
+      const link = document.createElement("a"); link.href = url; link.download = `schedule-${report}-${view}.${format}`; link.click(); URL.revokeObjectURL(url);
+      setMessage(`${view === "simple" ? "Simple" : "Detailed"} ${report} ${format.toUpperCase()} downloaded.`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Export failed."); }
+  };
+  const resetView = () => {
+    setTab("Schedule"); setView("simple"); setSearchText(""); setFilterValues({});
+    setGrouping("source"); setSortMode("source"); setCollapsed(new Set());
+    setShowExcluded(false); setShowOverdue(false); setSelected(new Set());
+    setBulkStatus("");
+    setMessage("Default Simple View restored. Task data and unsaved edits are unchanged.");
+    if (tableRef.current) { tableRef.current.scrollTop = 0; tableRef.current.scrollLeft = 0; }
+    const resetParams = new URLSearchParams(search);
+    resetParams.delete("showOverdue"); resetParams.delete("taskId");
+    setLocation(`${window.location.pathname}?${resetParams.toString()}`, { replace: true });
   };
   const downloadBlankTemplate = async () => {
     try {
@@ -689,6 +700,7 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
               pendingCount > 0 || dirtyCount ? <span className="sched-save-state is-saving"><LoaderCircle size={14} className="sched-spin" /> Saving {dirtyCount} edits</span> :
                 <span className="sched-save-state is-saved"><Check size={14} /> Saved</span>}
             <button className="sched-quiet-button" onClick={() => void undo()} disabled={!canEdit || inFlightSaveRef.current} title={dirtyCount > 0 ? "Discard unsaved edits" : "Undo the latest saved schedule change"}><Undo2 size={15} /> Undo</button>
+            <button className="sched-quiet-button" onClick={resetView} title="Return to Simple View, clear filters and restore original order"><RefreshCw size={15} /> Reset view</button>
           </div>
         </div>
         {message && <div className="sched-message" role="status">{message}<button onClick={() => setMessage("")} aria-label="Dismiss message"><X size={15} /></button></div>}
@@ -703,7 +715,7 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
                 <button className={`sched-view-switch ${view === "simple" ? "selected" : ""}`} onClick={() => setView("simple")}>Simple</button>
                 <button className={`sched-view-switch ${view === "detailed" ? "selected" : ""}`} onClick={() => setView("detailed")}>Detailed</button>
                 <button className="sched-tool-button" onClick={addTask} disabled={!canEdit || actionsBlocked}><Plus size={15} /> Add task</button>
-                <details className="sched-menu"><summary><Download size={15} /> Export</summary><div className="sched-menu-pop"><button onClick={() => void downloadBlankTemplate()}><Download size={14} /> Download blank template</button>{["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}</div></details>
+                <details className="sched-menu"><summary><Download size={15} /> Export</summary><div className="sched-menu-pop"><p>Export layout: <strong>{view === "simple" ? "Simple · 6 fields" : "Detailed"}</strong></p><button onClick={() => void downloadBlankTemplate()}><Download size={14} /> Download blank template</button>{["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}</div></details>
                 <details className="sched-menu"><summary><Settings2 size={15} /> More</summary><div className="sched-menu-pop">
                   <button disabled={actionsBlocked} onClick={() => void initialize(false)}><RefreshCw size={14} /> Preview checklist additions</button>
                   <button disabled={!canEdit || importBusy || actionsBlocked} onClick={() => importInputRef.current?.click()}><Upload size={14} /> Import file</button>

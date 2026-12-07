@@ -227,4 +227,25 @@ integration("checklist scheduling with the real development database", () => {
     expect(repeated.status).toBe(400);
     expect((await db.select().from(tasks).where(eq(tasks.projectId, fixture.projects[1])))).toHaveLength(249);
   });
+  it("re-imports a Simple export without clearing detailed task fields or duplicating rows", async () => {
+    await db.update(tasks).set({ category: "Preserve category", room: "Preserve room", owner: "Preserve owner", actualStartDate: "2026-10-01" }).where(eq(tasks.id, workId));
+    const before = (await request(app).get(url()).set(headers())).body.tasks.find((t: any) => t.id === workId);
+    const response = await request(app).get(`${url()}/export?format=xlsx&report=complete&view=simple`).set(headers()).buffer(true)
+      .parse((res: any, callback: any) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => callback(null, Buffer.concat(chunks))); });
+    expect(response.status).toBe(200);
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(response.body);
+    const sheet = book.getWorksheet("Schedule")!;
+    const row = [...Array(sheet.rowCount - 1)].map((_, i) => sheet.getRow(i + 2)).find(row => row.getCell(7).value === workId)!;
+    row.getCell(6).value = "Edited in Simple Excel";
+    const edited = Buffer.from(await book.xlsx.writeBuffer());
+    const preview = await request(app).post(`${url()}/import`).set(headers()).attach("file", edited, "simple.xlsx");
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.additions).toBe(0);
+    const saved = await request(app).post(`${url()}/import`).set(headers()).field("confirmToken", preview.body.token).attach("file", edited, "simple.xlsx");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const after = saved.body.tasks.find((t: any) => t.id === workId);
+    expect(after.remarks).toBe("Edited in Simple Excel");
+    for (const field of ["category", "room", "owner", "actualStartDate", "actualCompletionDate", "revisedExpectedDate", "targetEndDate"]) expect(after[field], field).toBe(before[field]);
+    expect(saved.body.tasks).toHaveLength(249);
+  });
 });

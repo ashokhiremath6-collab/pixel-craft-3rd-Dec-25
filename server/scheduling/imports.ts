@@ -58,6 +58,16 @@ export async function previewScheduleImport(scope: ScheduleScope, file: Buffer) 
       remarks: text(row.Remarks), included: String(row.Included).toLowerCase() !== "no",
     });
     if (previous) {
+      // Simple exports intentionally omit detailed fields; do not clear them.
+      const optionalColumns: Record<string, string[]> = {
+        category: ["Category"], subcategory: ["Subcategory"], room: ["Room / area"], phase: ["Phase"],
+        owner: ["Responsible person", "Owner"], startDate: ["Planned start", "Start"], endDate: ["Planned completion", "Finish"],
+        actualStartDate: ["Actual start"], actualCompletionDate: ["Actual completion"],
+        revisedExpectedDate: ["Revised expected completion"], included: ["Included"],
+      };
+      for (const [field, headers] of Object.entries(optionalColumns)) {
+        if (!headers.some(header => Object.prototype.hasOwnProperty.call(row, header))) delete (patch as Record<string, unknown>)[field];
+      }
       const revision = Number(row.Revision);
       if (!Number.isInteger(revision) || revision !== previous.revision) throw new ScheduleError(`Row ${index + 2}: this export is out of date. Export the current schedule again.`, 409);
       const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => previous[k as keyof Task] !== v));
