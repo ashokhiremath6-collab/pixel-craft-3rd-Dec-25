@@ -11,6 +11,12 @@ On 2026-12-07, the database classification service identified `DATABASE_URL` as 
 
 **How to apply:** Read the database skill, confirm the connection classification, apply additive schema in development, and let the user publish. Do not transfer database ownership or run production DDL.
 
+A successful deployment status does not establish that the production schema matches the feature. Before advising another refresh or publish for a repeated scheduling failure, compare the actual production columns and the pending managed Publish diff.
+
+**Why:** Production scheduling returned missing-column errors despite the deployment being marked successful; the required schema changes were still pending.
+
+**How to apply:** Keep published bundle verification separate from read-only database verification. Explain the missing schema explicitly and review any destructive or compatibility warnings before publication.
+
 ## Historical incident
 Never rely on Drizzle's `migrate()` to apply DDL (ALTER TABLE / CREATE INDEX) against the Neon production database. The runtime database user lacks DDL permissions, so the statement fails without throwing — Drizzle marks it applied in `__drizzle_migrations`, and the server starts normally. Subsequent ORM queries that reference the missing column crash with `column "X" does not exist`.
 
