@@ -1473,7 +1473,7 @@ export default function SettingsPage() {
               Project Assignments
             </CardTitle>
             <CardDescription>
-              Assign projects to designers, architects, and project managers. Once assigned to at least one project, they will only see their assigned projects.
+              Assign projects to designers, architects, project managers, and external agencies. Members see only their assigned projects. Use Edit Features to set access for each project.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -1491,7 +1491,7 @@ export default function SettingsPage() {
                     <div className="flex items-center gap-2 pb-2 border-b">
                       <Badge variant={getRoleBadgeVariant(pm.role)} className="flex items-center gap-1">
                         {getRoleIcon(pm.role)}
-                        {pm.role}
+                        {pm.role === "external_agency" ? "External agency" : pm.role}
                       </Badge>
                       <p className="font-medium">
                         {(pm.firstName || pm.lastName) ? `${pm.firstName ?? ''} ${pm.lastName ?? ''}`.trim() : (pm.email ?? pm.id)}
@@ -1537,25 +1537,18 @@ export default function SettingsPage() {
                                 </Button>
                               )}
                               {isAssigned && (
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <button
-                                      type="button"
-                                      className="text-muted-foreground hover:text-foreground rounded p-0.5 hover:bg-muted shrink-0"
-                                      aria-label="Assignment actions"
-                                    >
-                                      <MoreHorizontal className="h-3.5 w-3.5" />
-                                    </button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end" className="w-40">
-                                    <DropdownMenuItem
-                                      onSelect={() => handleOpenEditAssignmentFeatures(pm.id, project.id, project.projectName, pm.role ?? "designer")}
-                                    >
-                                      <Settings2 className="h-4 w-4 mr-2" />
-                                      Edit access
-                                    </DropdownMenuItem>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={isMutating}
+                                  onClick={() => handleOpenEditAssignmentFeatures(pm.id, project.id, project.projectName, pm.role ?? "designer")}
+                                  aria-label={`Edit features for ${pm.email ?? pm.id} on ${project.projectName}`}
+                                  data-testid={`button-edit-features-${pm.id}-${project.id}`}
+                                >
+                                  <Settings2 className="h-3.5 w-3.5 mr-1" />
+                                  Edit Features
+                                </Button>
                               )}
                             </div>
                           );
