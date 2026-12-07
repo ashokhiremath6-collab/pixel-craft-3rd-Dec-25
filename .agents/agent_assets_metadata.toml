@@ -80,3 +80,31 @@ mtime_ms = 1796576832219
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/89f7713e-ea1d-4221-95b1-8ef6a599cdd7/76d3af22-206d-4eb9-bfac-fe4680e22ea4"
 storage_version_token = "1796576858585453"
 content_type = "text/html"
+
+[[outputs]]
+id = "c38100C5VJQGbQhISoyqp"
+uri = "file://attached_assets/gantt_template.xlsx"
+type = "table"
+title = "Existing scheduling checklist workbook"
+description = "Original distributed workbook for confirmation: Tasks and Instructions sheets. No import or changes made."
+logical_id = "f69d0cf9-0cd8-4c53-b769-0346015d9d75"
+content_hash = "sha256:73585aa2eec308f1f315e63cd957ad135eaeab2c6c106686994ddfb45d3b16dd"
+size = 183304
+mtime_ms = 1759574649513
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/f69d0cf9-0cd8-4c53-b769-0346015d9d75/62e72f03-0de9-47fc-8ea3-08da2877798b"
+storage_version_token = "1796650103559380"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "oL7zL1pjrgZLw_KhHrWUS"
+uri = "file://generated-artifacts/scheduling-plan/checklist-and-final-plan.html"
+type = "html"
+title = "Scheduling checklist and final plan for approval"
+description = "Full 249-row checklist and source hierarchy, static spreadsheet illustration, reused data structures, migration safeguards, reminder mechanism and acceptance tests."
+logical_id = "fbe19bb6-f8cf-47ea-958a-05a4e0d9844a"
+content_hash = "sha256:fb48f4217ff394bbe43e5706261e23479e29a0fb06749ee04a361d995590b601"
+size = 262881
+mtime_ms = 1796650089260
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/fbe19bb6-f8cf-47ea-958a-05a4e0d9844a/b4ad19e9-91be-445b-b267-f6725bee1c1f"
+storage_version_token = "1796650104977692"
+content_type = "text/html"

@@ -49,3 +49,4 @@
 - [Private-file authorization](private-file-authorization.md) — editable attachment references must not grant access to other projects' files; ambiguous sharing fails closed.
 - [BOQ estimation policy](boq-estimation-policy.md) — designer quantities remain authoritative; estimates and rate selection never alter actual accounts or approve purchases.
 - [LibreOffice conversion on Nix](libreoffice-nix.md) — declaring the package is insufficient for npm binary discovery; pass bare output formats, not dotted extensions.
+- [Scheduling simplicity](scheduling-simplicity-policy.md) — preserve checklist hierarchy and original commitments; no duplicate module, mandatory dependencies or extra approval workflows.
