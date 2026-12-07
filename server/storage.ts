@@ -774,11 +774,10 @@ export class MemStorage implements IStorage {
   }
 
   async updateUserRoleForOrg(userId: string, orgId: string, newRole: string): Promise<UserRole | undefined> {
-    const existingRole = Array.from(this.userRoles.values()).find(
-      role => role.userId === userId && role.orgId === orgId && role.isActive
-    );
+    const existingRole = await this.getUserRoleForOrg(userId, orgId);
     if (!existingRole) return undefined;
     existingRole.role = newRole;
+    existingRole.orgId = orgId;
     this.userRoles.set(existingRole.id, existingRole);
     return existingRole;
   }
@@ -1936,11 +1935,20 @@ export class DBStorage implements IStorage {
   }
 
   async updateUserRoleForOrg(userId: string, orgId: string, newRole: string): Promise<UserRole | undefined> {
+    const existingRole = await this.getUserRoleForOrg(userId, orgId);
+    if (!existingRole) return undefined;
     const result = await db.update(userRoles)
-      .set({ role: newRole })
+      .set({ role: newRole, orgId })
       .where(and(
+        eq(userRoles.id, existingRole.id),
         eq(userRoles.userId, userId),
-        eq(userRoles.orgId, orgId),
+        or(
+          eq(userRoles.orgId, orgId),
+          and(
+            isNull(userRoles.orgId),
+            sql`exists (select 1 from ${users} where ${users.id} = ${userId} and ${users.orgId} = ${orgId})`,
+          ),
+        ),
         eq(userRoles.isActive, true),
       ))
       .returning();

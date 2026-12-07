@@ -1054,7 +1054,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "User is not an active member of this workspace." });
       }
       const previousRole = workspaceRole.role;
-      await storage.updateUserRoleForOrg(userId, orgId, role);
+      const updatedRole = await storage.updateUserRoleForOrg(userId, orgId, role);
+      if (!updatedRole || updatedRole.role !== role) {
+        return res.status(409).json({ error: "The role was not saved. Refresh the team list and try again." });
+      }
 
       // If the user was previously a client and is now being changed to a non-client role,
       // revoke their project_clients access for this org.
