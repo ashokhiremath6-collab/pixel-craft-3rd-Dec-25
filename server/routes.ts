@@ -1,4 +1,5 @@
 import { registerRenderWorkspaceRoutes } from "./renderWorkspaceRoutes";
+import { registerSchedulingRoutes, protectLegacyScheduleWrites } from "./scheduling/routes";
 import { renameRenderRoom, renameRenderRoomSchema, RenderRoomNotFound } from "./renameRenderRoom";
 import { registerBoqEstimationRoutes } from "./boqEstimation/routes";
 import { BOQ_ESTIMATION_READY } from "@shared/boqEstimation";
@@ -281,6 +282,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   if (BOQ_ESTIMATION_READY) registerBoqEstimationRoutes(app, uploadToObjectStorage,
     (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes), handleLimitError);
   registerRenderWorkspaceRoutes(app, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
+  registerSchedulingRoutes(app);
+  protectLegacyScheduleWrites(app);
 
   // Object Storage endpoints for permanent file storage
   // Endpoint to get presigned upload URL
@@ -8466,7 +8469,17 @@ If you cannot find any total amount at all, respond with:
       // We delete old schedules AFTER the new import succeeds to prevent data loss
       // if the upload or task creation fails midway.
       const existingSchedules = await storage.getProjectSchedules(projectId);
-      const oldScheduleIds = existingSchedules.map(s => s.id);
+      // Importing another version must never delete an existing schedule or its history.
+      const oldScheduleIds: string[] = [];
+      const importContext = await getEffectiveFeatureContext(req);
+      if (!importContext.orgId || !importContext.accessibleProjectIds.has(projectId)) {
+        return res.status(403).json({ error: "Project access denied." });
+      }
+      const importProject = await storage.getProject(projectId);
+      if (importProject?.orgId !== importContext.orgId) return res.status(403).json({ error: "Project belongs to another workspace." });
+      if (existingSchedules.some(s => s.sourceKind === "checklist" || s.baselineLockedAt)) {
+        return res.status(409).json({ error: "Import through the scheduling spreadsheet so existing tasks and baseline history stay protected." });
+      }
 
       // Upload file to object storage
       const filePath = await uploadToObjectStorage(
@@ -8481,6 +8494,7 @@ If you cannot find any total amount at all, respond with:
       // Create schedule record
       const schedule = await storage.createProjectSchedule({
         projectId,
+        orgId: importContext.orgId,
         fileName: req.file.originalname,
         version: version || '1.0',
         filePath,

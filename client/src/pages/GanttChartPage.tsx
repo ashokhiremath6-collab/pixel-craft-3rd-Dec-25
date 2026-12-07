@@ -24,6 +24,7 @@ import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { RecentBadge } from "@/components/RecentBadge";
+import SchedulingWorkspace from "@/components/scheduling/SchedulingWorkspace";
 
 interface QuotationsResponse {
   projects: Project[];
@@ -61,7 +62,7 @@ const getProgressState = (task: Task): 'Completed' | 'Incomplete' => {
   return progress >= 100 ? 'Completed' : 'Incomplete';
 };
 
-export default function GanttChartPage() {
+export function LegacyScheduleTools() {
   const { toast } = useToast();
 
   const { data: currentUser } = useQuery<{ role: string }>({
@@ -2572,6 +2573,18 @@ export default function GanttChartPage() {
       </Dialog>
     </div>
   );
+}
+
+export default function GanttChartPage() {
+  const [showLegacyTools, setShowLegacyTools] = useState(false);
+  return showLegacyTools ? (
+    <div>
+      <div style={{ display: "flex", justifyContent: "flex-end", padding: "8px 24px", background: "hsl(var(--background))" }}>
+        <Button variant="outline" size="sm" onClick={() => setShowLegacyTools(false)}>Return to Project Scheduling</Button>
+      </div>
+      <LegacyScheduleTools />
+    </div>
+  ) : <SchedulingWorkspace onLegacyTools={() => setShowLegacyTools(true)} />;
 }
 
 // Critical Path Display Component

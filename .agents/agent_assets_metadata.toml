@@ -108,3 +108,17 @@ mtime_ms = 1796650089260
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/fbe19bb6-f8cf-47ea-958a-05a4e0d9844a/b4ad19e9-91be-445b-b267-f6725bee1c1f"
 storage_version_token = "1796650104977692"
 content_type = "text/html"
+
+[[outputs]]
+id = "l1G-8WaKzgZXuys0Kbwpb"
+uri = "file://generated-artifacts/scheduling-verification/scheduling-development-review.html"
+type = "html"
+title = "Scheduling development review"
+description = "Seven real signed-in screenshots demonstrating the schedule, weekly review, alerts, phone controls, timeline and overview. Development only; not published."
+logical_id = "eb83ed86-dba3-4d4b-a5ff-5bd31788466a"
+content_hash = "sha256:aa85950785edffd2f3c4ad6fd6c276e9ec1664c1b92422587c0614a62763178b"
+size = 710584
+mtime_ms = 1796653590311
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/eb83ed86-dba3-4d4b-a5ff-5bd31788466a/05b568b2-f5b8-442f-ab0d-c5b39980aa50"
+storage_version_token = "1796653635096149"
+content_type = "text/html"

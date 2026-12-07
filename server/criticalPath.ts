@@ -1,4 +1,5 @@
 import { Task, TaskDependency } from "../shared/schema";
+import { applicable } from "../shared/scheduling";
 
 interface TaskNode {
   task: Task;
@@ -85,6 +86,7 @@ export function calculateCriticalPath(
   tasks: Task[],
   dependencies: TaskDependency[]
 ): CriticalPathResult {
+  tasks = tasks.filter(t => applicable(t) && !!t.startDate && !!t.endDate);
   if (tasks.length === 0) {
     return {
       tasks: [],

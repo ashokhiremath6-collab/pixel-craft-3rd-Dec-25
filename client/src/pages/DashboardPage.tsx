@@ -6,6 +6,7 @@ import { FolderPlus, Users, FileText, ArrowRight } from "lucide-react";
 import Dashboard from '@/components/Dashboard';
 import type { Vendor, Project, VendorCategory, ActivityLog, Task } from "@shared/schema";
 import { differenceInDays, startOfDay } from "date-fns";
+import { applicable, originalEnd, originalStart, scheduleToday, dayDifference, taskAlertsFor } from "@shared/scheduling";
 
 interface VendorWithCategory extends Omit<Vendor, 'categoryName'> {
   category: string;
@@ -222,12 +223,12 @@ export default function DashboardPage() {
       : allTasksData;
     
     tasksToProcess.forEach(task => {
+      if (!applicable(task)) return;
+      task = { ...task, startDate: originalStart(task), endDate: originalEnd(task) };
       if (task.status === 'completed') return;
       const progress = Number(task.progressPercentage) || 0;
       if (progress >= 100) return;
       
-      const taskName = task.name?.toUpperCase() || '';
-      if (taskName.includes('PHASE') || taskName.includes('PACKAGE') || taskName.includes('EXECUTE')) return;
       if (task.startDate === '2099-12-31' || task.endDate === '2099-12-31') return;
       
       const projectName = task.projectId ? (projectNameMap[task.projectId] || 'Unknown Project') : 'Unknown Project';
@@ -241,15 +242,14 @@ export default function DashboardPage() {
       }
       
       if (task.endDate) {
-        const endDate = parseLocalDate(task.endDate);
-        if (endDate && endDate < now) {
-          const daysOverdue = Math.max(1, differenceInDays(today, startOfDay(endDate)));
+        const day = scheduleToday(now);
+        const conditions = taskAlertsFor(task, day);
+        if (conditions.includes("overdue")) {
+          const daysOverdue = Math.max(1, dayDifference(day, task.endDate));
           overdue.push({ ...task, projectName, daysOverdue });
-        } else if (endDate) {
-          const daysToGo = differenceInDays(startOfDay(endDate), today);
-          if (daysToGo >= 1 && daysToGo <= 14) {
-            completionCountdown.push({ ...task, projectName, daysToGo });
-          }
+        } else if (conditions.includes("upcoming")) {
+          const daysToGo = dayDifference(task.endDate, day);
+          completionCountdown.push({ ...task, projectName, daysToGo });
         }
       }
     });
@@ -264,9 +264,8 @@ export default function DashboardPage() {
   const taskAlerts = getTaskAlerts();
 
   const isActionableTask = (task: Task) => {
+    if (!applicable(task)) return false;
     if (task.startDate === '2099-12-31' || task.endDate === '2099-12-31') return false;
-    const taskName = task.name?.toUpperCase() || '';
-    if (taskName.includes('PHASE') || taskName.includes('PACKAGE') || taskName.includes('EXECUTE')) return false;
     return true;
   };
 

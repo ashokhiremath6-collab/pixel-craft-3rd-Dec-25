@@ -282,10 +282,16 @@ export const projectSchedules = pgTable("project_schedules", {
   projectId: varchar("project_id").notNull().references(() => projects.id),
   fileName: text("file_name").notNull(),
   version: text("version").notNull().default("1.0"),
-  filePath: text("file_path").notNull(), // path in object storage
+  filePath: text("file_path"), // absent for in-app checklists
   fileSize: decimal("file_size"), // in bytes
   status: text("status").notNull().default("active"), // active, archived
   uploadedAt: timestamp("uploaded_at").notNull().default(sql`now()`),
+  sourceKind: text("source_kind").notNull().default("upload"),
+  reviewIntervalDays: integer("review_interval_days").notNull().default(7),
+  lastReviewAt: timestamp("last_review_at"),
+  lastReviewBy: varchar("last_review_by"),
+  baselineLockedAt: timestamp("baseline_locked_at"),
+  baselineLockedBy: varchar("baseline_locked_by"),
   orgId: varchar("org_id"),
 });
 
@@ -298,8 +304,8 @@ export const tasks = pgTable("tasks", {
   rowIndex: integer("row_index"), // original Excel/CSV row position (0-based) for stable ordering
   name: text("name").notNull(),
   description: text("description"),
-  startDate: date("start_date").notNull(),
-  endDate: date("end_date").notNull(),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
   duration: decimal("duration", { precision: 10, scale: 2 }), // in days
   assignedTo: varchar("assigned_to").references(() => users.id),
   status: text("status").notNull().default("not_started"), // not_started, in_progress, blocked, completed, overdue
@@ -319,6 +325,21 @@ export const tasks = pgTable("tasks", {
   color: text("color"), // optional color code for visual differentiation
   subcategory: text("subcategory"), // designer-defined sub-grouping within a category, e.g. "Master Bedroom"
   remarks: text("remarks"), // free-text field for project manager notes, delay reasons, stage updates
+  rowKind: text("row_kind"), // task, heading, reference; null preserves conservative legacy inference
+  sourceKey: text("source_key"),
+  sourceData: jsonb("source_data").$type<Record<string, unknown>>(),
+  category: text("category"),
+  phase: text("phase"),
+  room: text("room"),
+  included: boolean("included").notNull().default(true),
+  actualStartDate: date("actual_start_date"),
+  actualCompletionDate: date("actual_completion_date"),
+  revisedExpectedDate: date("revised_expected_date"),
+  lastStatusAt: timestamp("last_status_at"),
+  lastStatusBy: varchar("last_status_by"),
+  lastAcknowledgedAt: timestamp("last_acknowledged_at"),
+  lastAcknowledgedBy: varchar("last_acknowledged_by"),
+  revision: integer("revision").notNull().default(0),
   deadlineHistory: jsonb("deadline_history").$type<Array<{ previousDeadline: string; newDeadline: string; reason: string; extendedBy: string; extendedByName: string; extendedAt: string }>>().default([]), // log of all deadline extensions
   createdAt: timestamp("created_at").notNull().default(sql`now()`),
   updatedAt: timestamp("updated_at").notNull().default(sql`now()`),
@@ -345,7 +366,24 @@ export const taskAlerts = pgTable("task_alerts", {
   message: text("message").notNull(),
   isRead: boolean("is_read").notNull().default(false),
   triggeredAt: timestamp("triggered_at").notNull().default(sql`now()`),
+  reminderKey: text("reminder_key").unique(),
+  resolvedAt: timestamp("resolved_at"),
   orgId: varchar("org_id"),
+});
+
+// Supporting audit trail only: schedules and tasks remain in their existing tables.
+export const schedulingEvents = pgTable("scheduling_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  projectId: varchar("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  scheduleId: varchar("schedule_id").references(() => projectSchedules.id, { onDelete: "set null" }),
+  taskId: varchar("task_id").references(() => tasks.id, { onDelete: "set null" }),
+  orgId: varchar("org_id").notNull(),
+  actorId: varchar("actor_id").notNull(),
+  eventType: text("event_type").notNull(),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  reason: text("reason"),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
 });
 
 // Approvals table for task approval workflow

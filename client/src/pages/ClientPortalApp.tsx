@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { applicable, normalizedStatus, STATUS_LABELS } from "@shared/scheduling";
 import { PaymentEmailSearch } from "@/components/PaymentEmailSearch";
 import { GpayQrImage } from "@/components/GpayQrImage";
 import { useForm } from "react-hook-form";
@@ -1117,10 +1118,11 @@ interface VendorAlertClient {
 function OverviewSection({ project, data, vendorAlerts = [] }: { project?: Project; data?: PortalData; vendorAlerts?: VendorAlertClient[] }) {
   if (!project) return null;
 
-  const completedTasks = (data?.tasks || []).filter(t => t.status === "Completed").length;
-  const totalTasks = (data?.tasks || []).length;
+  const scheduleTasks = (data?.tasks || []).filter(applicable);
+  const completedTasks = scheduleTasks.filter(t => normalizedStatus(t) === "completed").length;
+  const totalTasks = scheduleTasks.length;
   const avgProgress = totalTasks > 0
-    ? Math.round((data?.tasks || []).reduce((sum, t) => sum + (Number(t.progressPercentage) || 0), 0) / totalTasks)
+    ? Math.round(scheduleTasks.reduce((sum, t) => sum + (Number(t.progressPercentage) || 0), 0) / totalTasks)
     : 0;
 
   const stats = [
@@ -1248,8 +1250,7 @@ function TimelineSection({ tasks }: { tasks: Task[] }) {
     return <EmptyState icon={Clock} title="No schedule yet" description="Your project schedule hasn't been published yet." />;
   }
 
-  const topLevel = tasks.filter(t => (t.outlineLevel ?? 1) <= 1);
-  const displayTasks = topLevel.length > 0 ? topLevel : tasks;
+  const displayTasks = tasks.filter(applicable).map(t => ({ ...t, status: STATUS_LABELS[normalizedStatus(t)] }));
 
   function statusIcon(status?: string | null) {
     if (status === "Completed") return <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400 shrink-0" />;
