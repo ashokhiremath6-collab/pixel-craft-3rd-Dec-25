@@ -377,6 +377,16 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
       setMessage(`${report} ${format.toUpperCase()} downloaded.`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Export failed."); }
   };
+  const downloadBlankTemplate = async () => {
+    try {
+      const res = await apiRequest("GET", `${API}/${projectId}/template`);
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = "blank-project-schedule.xlsx"; link.click();
+      URL.revokeObjectURL(url);
+      setMessage("Blank template downloaded. Start and completion dates are empty; existing project dates are unchanged.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Template download failed."); }
+  };
   const initialize = async (confirm = false) => {
     if (!requireSettled()) return;
     try {
@@ -685,7 +695,7 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
         <nav className="sched-tabs" aria-label="Schedule views">
           {TABS.map(({ name, icon: Icon }) => <button key={name} className={tab === name ? "is-active" : ""} onClick={() => setTab(name)}><Icon size={16} />{name}{name === "Quick Update" && workspace.review.remainingIds.length > 0 && <b>{workspace.review.remainingIds.length}</b>}</button>)}
         </nav>
-        {tasks.length === 0 ? <section className="sched-empty sched-first-run"><div className="sched-empty-mark"><ListChecks /></div><span className="sched-eyebrow">START WITH THE STUDIO CHECKLIST</span><h2>A clear plan begins with a good first list.</h2><p>Load the approved studio checklist as a preview. Existing project schedules stay untouched until you confirm.</p><button className="sched-primary-button" disabled={actionsBlocked} onClick={() => void initialize(false)}><Plus size={16} /> Preview checklist</button></section> :
+        {tasks.length === 0 ? <section className="sched-empty sched-first-run"><div className="sched-empty-mark"><ListChecks /></div><span className="sched-eyebrow">START WITH THE STUDIO CHECKLIST</span><h2>A clear plan begins with a good first list.</h2><p>Enter dates in the app, or download the blank Excel checklist, fill in its empty start and completion dates, and import it here.</p><button className="sched-primary-button" disabled={actionsBlocked} onClick={() => void initialize(false)}><Plus size={16} /> Preview checklist</button><button className="sched-tool-button" onClick={() => void downloadBlankTemplate()}><Download size={15} /> Download blank template</button><button className="sched-tool-button" disabled={!canEdit || actionsBlocked || importBusy} onClick={() => importInputRef.current?.click()}><Upload size={15} /> Import filled template</button></section> :
           <>
             {tab === "Schedule" && <section className="sched-pane">
               <div className="sched-toolbar">
@@ -693,7 +703,7 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
                 <button className={`sched-view-switch ${view === "simple" ? "selected" : ""}`} onClick={() => setView("simple")}>Simple</button>
                 <button className={`sched-view-switch ${view === "detailed" ? "selected" : ""}`} onClick={() => setView("detailed")}>Detailed</button>
                 <button className="sched-tool-button" onClick={addTask} disabled={!canEdit || actionsBlocked}><Plus size={15} /> Add task</button>
-                <details className="sched-menu"><summary><Download size={15} /> Export</summary><div className="sched-menu-pop">{["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}</div></details>
+                <details className="sched-menu"><summary><Download size={15} /> Export</summary><div className="sched-menu-pop"><button onClick={() => void downloadBlankTemplate()}><Download size={14} /> Download blank template</button>{["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}</div></details>
                 <details className="sched-menu"><summary><Settings2 size={15} /> More</summary><div className="sched-menu-pop">
                   <button disabled={actionsBlocked} onClick={() => void initialize(false)}><RefreshCw size={14} /> Preview checklist additions</button>
                   <button disabled={!canEdit || importBusy || actionsBlocked} onClick={() => importInputRef.current?.click()}><Upload size={14} /> Import file</button>
@@ -703,12 +713,6 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
                   {originalUploads.map(item => <a key={item.id} className="sched-original-download" href={`/api/schedules/${encodeURIComponent(item.id)}/download-original`} download><Download size={13} /> Download original · {item.fileName}</a>)}
                   {onLegacyTools && legacyUploads.length > 0 && <button disabled={actionsBlocked} onClick={() => { if (requireSettled()) onLegacyTools(); }}><ListChecks size={14} /> Original scheduling tools</button>}
                 </div></details>
-                <input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={event => {
-                  const selectedFile = event.target.files?.[0] || null;
-                  event.target.value = "";
-                  setImportFile(selectedFile); setImportPreview(null); setImportError("");
-                  if (selectedFile) void sendImport(false, selectedFile);
-                }} />
               </div>
               <div className="sched-filter-line">
                 <Filter size={15} />
@@ -811,6 +815,12 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
             </section>}
           </>}
       </Fragment>}
+    <input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={event => {
+      const selectedFile = event.target.files?.[0] || null;
+      event.target.value = "";
+      setImportFile(selectedFile); setImportPreview(null); setImportError("");
+      if (selectedFile) void sendImport(false, selectedFile);
+    }} />
     {importFile && <div className="sched-modal-backdrop"><section className="sched-modal" role="dialog" aria-modal="true" aria-labelledby="sched-import-title"><button className="sched-modal-close" onClick={() => { setImportFile(null); setImportPreview(null); setImportError(""); }} aria-label="Close"><X /></button><span className="sched-eyebrow">SAFE SCHEDULE IMPORT</span><h2 id="sched-import-title">{importPreview ? "Review import changes" : "Previewing your file"}</h2><p>{importFile.name} · {(importFile.size / 1024).toFixed(0)} KB. Only exported Internal ID + Revision rows update existing tasks. Unrecognized rows are added separately; existing schedules are never replaced.</p>
       {importBusy && <div className="sched-import-loading"><span /><span /><span /></div>}
       {importError && <div className="sched-import-error"><AlertTriangle size={15} />{importError}</div>}

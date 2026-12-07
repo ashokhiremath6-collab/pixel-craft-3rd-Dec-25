@@ -14,6 +14,7 @@ import {
 } from "./service";
 import { ScheduleError } from "./validation";
 import { exportSchedule } from "./exports";
+import { createBlankScheduleTemplate } from "./template";
 import { previewScheduleImport, commitScheduleImport } from "./imports";
 
 export function registerSchedulingRoutes(app: Express) {
@@ -73,6 +74,12 @@ export function registerSchedulingRoutes(app: Express) {
   }, router);
   const respond = async (res: any, scope: ScheduleScope) => res.json(await scheduleWorkspace(scope));
   router.get("/", run(async (_req, res, scope) => respond(res, scope)));
+  router.get("/template", run(async (_req, res) => {
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", 'attachment; filename="blank-project-schedule.xlsx"');
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(await createBlankScheduleTemplate());
+  }));
   router.post("/initialize", run(async (req, res, scope) => {
     const result = await initializeSchedule(scope, req.body?.confirm === true);
     if (req.body?.confirm === true) return respond(res, scope);

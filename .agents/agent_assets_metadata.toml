@@ -122,3 +122,17 @@ mtime_ms = 1796653590311
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/eb83ed86-dba3-4d4b-a5ff-5bd31788466a/05b568b2-f5b8-442f-ab0d-c5b39980aa50"
 storage_version_token = "1796653635096149"
 content_type = "text/html"
+
+[[outputs]]
+id = "UZ0ozwbKqgHXIFSXC8PXH"
+uri = "file://generated-artifacts/scheduling-templates/blank-project-schedule.xlsx"
+type = "table"
+title = "Blank project schedule template"
+description = "The approved 249-row checklist with empty start and completion dates, ready for designers to fill in. Includes status dropdowns, percentage completion and remarks."
+logical_id = "d62270bb-86ac-464d-947d-2c1893573640"
+content_hash = "sha256:6a1461cf849760d62269bed5256d137d50dc050fa14474cb76ec3281f1883743"
+size = 22350
+mtime_ms = 1796663119359
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/d62270bb-86ac-464d-947d-2c1893573640/6a4511dd-449e-42bd-899c-b9ce0d7d3616"
+storage_version_token = "1796663200857862"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

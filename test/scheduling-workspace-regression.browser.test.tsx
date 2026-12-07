@@ -66,6 +66,28 @@ afterEach(() => {
 });
 
 describe("scheduling workspace browser regressions", () => {
+  it("offers a downloadable blank copy and a working file picker before a checklist is loaded", async () => {
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL() { return "blob:blank-schedule"; }
+      static revokeObjectURL() {}
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/scheduling/projects")) return json([{ id: "p1", projectName: "Studio" }]);
+      if (url === "/api/scheduling/p1") return json({ ...workspace(), tasks: [] });
+      if (url === "/api/scheduling/p1/template") return { ...json({}), blob: async () => new Blob(["test workbook"]) };
+      return json([]);
+    });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: "Download blank template" }));
+    await screen.findByText(/Blank template downloaded/);
+    expect(anchorClick).toHaveBeenCalledOnce();
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const picker = vi.spyOn(fileInput, "click");
+    fireEvent.click(screen.getByRole("button", { name: "Import filled template" }));
+    expect(picker).toHaveBeenCalledOnce();
+  });
   it("retains an unsaved draft when switching between Simple and Detailed views", async () => {
     renderWorkspace();
     const remarks = await screen.findByLabelText("Sample task Remarks");

@@ -6,6 +6,7 @@ import { projectSchedules, tasks, schedulingEvents, type Task } from "@shared/sc
 import { normalizedStatus, rowKind, STATUS_LABELS, SCHEDULE_STATUSES, type ScheduleChange } from "@shared/scheduling";
 import { patchSchema, ScheduleError, validatedTaskPatch } from "./validation";
 import { assertScheduleProject, saveScheduleChanges, type ScheduleScope } from "./service";
+import { BLANK_TEMPLATE_GUIDE } from "./template";
 
 function text(value: unknown) { return value === undefined || value === null || value === "" ? null : String(value).trim(); }
 function isoDate(value: unknown) {
@@ -24,6 +25,9 @@ export async function previewScheduleImport(scope: ScheduleScope, file: Buffer) 
   const source = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
   if (!source.length || source.length > 5000) throw new ScheduleError("Import 1–5000 rows at a time.");
   const current = await db.select().from(tasks).where(eq(tasks.projectId, scope.projectId));
+  if (book.SheetNames.includes(BLANK_TEMPLATE_GUIDE) && current.length) {
+    throw new ScheduleError("This blank template is for a new, empty project schedule. To edit this project's existing schedule, use Export > Complete > XLSX instead.");
+  }
   const currentById = new Map(current.map(t => [t.id, t]));
   const updates: ScheduleChange[] = [];
   const additions: any[] = [];

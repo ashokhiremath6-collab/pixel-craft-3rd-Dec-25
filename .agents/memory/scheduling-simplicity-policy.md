@@ -11,6 +11,8 @@ Scheduling must remain a simplification of the existing module, not a parallel t
 
 The owner confirmed `gantt_template.xlsx` as the authoritative master and approved development implementation. Preserve all 249 source rows: 203 schedulable tasks, 36 grouping headings and 10 LINK dependency instructions. LINK rows stay in their original positions but never count as tasks or require dates, progress, reviews or alerts. Simple View is the default with description, planned start/completion, status, percentage and remarks; Detailed View retains all sixteen columns and switching must preserve unsaved edits.
 
-**Why:** The owner explicitly clarified that LINK rows describe relationships, not executable work, and requested a simpler everyday view.
+Designers must also have a downloadable blank copy with empty start and completion dates, which they can fill in themselves. Do not substitute a dated project export or modify the authoritative source workbook.
+
+**Why:** The owner explicitly clarified that LINK rows describe relationships, not executable work, requested a simpler everyday view, and asked for a blank copy for designers to fill in dates.
 
 **How to apply:** Keep these semantics consistent in imports, calculations, reviews, alerts and reports. Development approval does not authorize publishing, live emails or recurring-cost infrastructure; demonstrate scheduling, weekly reviews and date alerts before requesting production approval.

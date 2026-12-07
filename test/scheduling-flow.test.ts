@@ -6,6 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { PDFDocument } from "pdf-lib";
 import { readScheduleMaster } from "../server/scheduling/master";
+import { createBlankScheduleTemplate } from "../server/scheduling/template";
 const fixture = vi.hoisted(() => ({ orgs: [] as string[], projects: [] as string[], userId: "" }));
 vi.mock("../server/localAuth", () => ({
   requireAuth(req: any, res: any, next: any) {
@@ -191,5 +192,39 @@ integration("checklist scheduling with the real development database", () => {
     expect((await db.select().from(taskDependencies).where(eq(taskDependencies.id, dependency.id)))[0]).toEqual(dependency);
     await initializeSchedule(scope, true);
     expect(await db.select().from(tasks).where(eq(tasks.projectId, legacyId))).toHaveLength(251);
+  });
+  it("downloads a blank copy without touching dates and safely imports a filled copy into an empty project", async () => {
+    const before = (await request(app).get(url()).set(headers())).body.tasks;
+    expect((await request(app).get(`${url()}/template`)).status).toBe(401);
+    const download = await request(app).get(`${url()}/template`).set(headers()).buffer(true)
+      .parse((res: any, callback: any) => { const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c)); res.on("end", () => callback(null, Buffer.concat(chunks))); });
+    expect(download.status).toBe(200);
+    expect(download.headers["content-disposition"]).toContain("blank-project-schedule.xlsx");
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(download.body);
+    const sheet = book.getWorksheet("Schedule")!;
+    expect(sheet.getCell("B3").value).toBeNull();
+    expect(sheet.getCell("C3").value).toBeNull();
+    expect((await request(app).get(url()).set(headers())).body.tasks).toEqual(before);
+    const denied = await request(app).post(`${url()}/import`).set(headers()).attach("file", await createBlankScheduleTemplate(), "blank.xlsx");
+    expect(denied.status).toBe(400);
+    expect(denied.body.error).toContain("new, empty project");
+    const firstTaskRow = [...Array(sheet.rowCount - 1)].map((_, i) => sheet.getRow(i + 2)).find(r => r.getCell(7).value === "task")!;
+    firstTaskRow.getCell(2).value = new Date(Date.UTC(2027, 0, 10));
+    firstTaskRow.getCell(3).value = new Date(Date.UTC(2027, 0, 15));
+    const filled = Buffer.from(await book.xlsx.writeBuffer());
+    const target = `/api/scheduling/${fixture.projects[1]}`;
+    const targetHeaders = { "x-test-org": fixture.orgs[1], "x-test-role": "designer" };
+    const preview = await request(app).post(`${target}/import`).set(targetHeaders).attach("file", filled, "filled.xlsx");
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({ rows: 249, updates: 0, additions: 249 });
+    expect((await db.select().from(tasks).where(eq(tasks.projectId, fixture.projects[1])))).toHaveLength(0);
+    const saved = await request(app).post(`${target}/import`).set(targetHeaders).field("confirmToken", preview.body.token).attach("file", filled, "filled.xlsx");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.tasks).toHaveLength(249);
+    const dated = saved.body.tasks.find((row: any) => row.name === firstTaskRow.getCell(1).value);
+    expect(dated).toMatchObject({ startDate: "2027-01-10", endDate: "2027-01-15" });
+    const repeated = await request(app).post(`${target}/import`).set(targetHeaders).attach("file", filled, "filled.xlsx");
+    expect(repeated.status).toBe(400);
+    expect((await db.select().from(tasks).where(eq(tasks.projectId, fixture.projects[1])))).toHaveLength(249);
   });
 });
