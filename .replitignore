@@ -1,1 +1,16 @@
 /generated-artifacts/
+
+# Workspace tools, saved history and caches are not application runtime files.
+/.git/
+/.local/
+/.agents/
+/.cache/
+
+# Keep chat attachments in the workspace/history, not in every published image.
+# Retain all attached files currently referenced by application/seed tooling.
+/attached_assets/*
+!/attached_assets/gantt_template.xlsx
+!/attached_assets/dependencies_template.xlsx
+!/attached_assets/sample_new_5_tasks.xlsx
+!/attached_assets/interior_catalog_taxonomy_1761034466006.csv
+!/attached_assets/sops_v2_1779473180866.md
