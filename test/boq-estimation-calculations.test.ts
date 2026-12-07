@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boqLineSchema, boqQuoteSchema, boqSettingsSchema, calculateBoqLine,
+import { boqLineSchema, boqQuoteSchema, boqSettingsSchema, boqPayloadSignature, calculateBoqLine,
   calculateBoqEstimate, comparableBoqQuote, selectedBoqRate } from "../shared/boqEstimation";
 import { buildBoqReport, renderBoqExport } from "../server/boqEstimation/exports";
 import ExcelJS from "exceljs";
@@ -15,6 +15,33 @@ const quote = (overrides: Record<string, unknown> = {}) => boqQuoteSchema.parse(
 });
 const settings = boqSettingsSchema.parse({});
 describe("BOQ financial calculation rules", () => {
+  it("does not mistake JSONB property ordering for unsaved edits", () => {
+    const payload = { number: "BOQ-1", title: "Cabinet", items: [{ description: "Cabinet", quantity: 10 }] } as any;
+    const returned = { expectedRevision: 2, items: [{ quantity: 10, description: "Cabinet" }],
+      title: "Cabinet", id: "doc", number: "BOQ-1" } as any;
+    expect(boqPayloadSignature(payload)).toBe(boqPayloadSignature(returned));
+    returned.items[0].quantity = 12;
+    expect(boqPayloadSignature(payload)).not.toBe(boqPayloadSignature(returned));
+  });
+  it("requires an exact preferred quotation when a vendor has several offers", () => {
+    const quotes = [quote({ quoteId: "first", rate: 90 }), quote({ quoteId: "revised", rate: 70 })];
+    const ambiguous = line({ rateSource: "preferred", preferredVendorId: "vendor", quotes });
+    expect(selectedBoqRate(ambiguous)).toBeNull();
+    expect(selectedBoqRate({ ...ambiguous, preferredQuoteKey: "revised:item" })).toBe(70);
+  });
+  it("does not count unselected lump-sum alternatives as committed estimation costs", () => {
+    const shared = quote({ quoteId: "shared", quoteItemId: null, unit: "lot", rate: 500, lumpSum: true });
+    const first = line({ kind: "lump_sum", unit: "lot", quantity: 1, rateSource: "preferred",
+      preferredVendorId: "vendor", preferredQuoteKey: "shared:", quotes: [shared] });
+    const second = line({ id: "two", kind: "lump_sum", unit: "lot", quantity: 1, rateSource: "preferred",
+      preferredVendorId: "other", quotes: [shared, quote({ quoteId: "other", vendorId: "other",
+        quoteItemId: null, unit: "lot", rate: 300, lumpSum: true })] });
+    expect(calculateBoqEstimate([{ id: "doc", status: "approved", items: [first, second] }], settings).total).toBe(944);
+  });
+  it("rejects repeated project-charge identifiers instead of counting them twice", () => {
+    const charge = { id: "same", label: "Freight", type: "transport", amount: 10, gstPercent: 0 };
+    expect(boqSettingsSchema.safeParse({ charges: [charge, charge] }).success).toBe(false);
+  });
   it("uses approved BOQ quantities, not quoted quantities", () => {
     const item = line({ rateSource: "lowest", quotes: [quote()] });
     expect(calculateBoqLine(item)).toMatchObject({ basic: 800, gst: 144, total: 944, quotationBased: true });

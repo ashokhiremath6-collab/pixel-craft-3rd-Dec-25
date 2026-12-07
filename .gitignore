@@ -6,3 +6,4 @@ vite.config.ts.*
 *.tar.gz
 __pycache__/
 offline-render-results/
+/generated-artifacts/

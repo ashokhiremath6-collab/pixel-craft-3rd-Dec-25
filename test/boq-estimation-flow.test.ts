@@ -133,6 +133,9 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
     expect(original.text ?? original.body.toString()).toContain("Oak cabinet");
     const workspace = (await request(app).get(base()).set(headers())).body;
     expect(workspace.summary.total).toBe(1180);
+    expect(workspace.suggestedMatches).toEqual(expect.arrayContaining([
+      expect.objectContaining({ documentId, quoteId: ids.quote }),
+    ]));
     const matched = await request(app).post(`${base()}/documents/${documentId}/matches`).set(headers()).send({ quoteIds: [ids.quote] });
     expect(matched.status).toBe(200);
     expect(matched.body.proposals[0].quote.technicallyCompliant).toBe(false);
@@ -149,7 +152,9 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
     const secondWorkspace = (await request(app).get(base()).set(headers())).body;
     expect(secondWorkspace.summary.total).toBe(944);
     expect(secondWorkspace.summary.designerEstimate).toBe(1180);
-    const snapshot = await request(app).post(`${base()}/snapshots`).set(headers()).send({ title: "Approved estimate" });
+    const snapshot = await request(app).post(`${base()}/snapshots`).set(headers()).send({
+      title: "Approved estimate", expectedSettingsVersion: 0, expectedRevisions: { [documentId]: 2 },
+    });
     expect(snapshot.status).toBe(201);
     expect(snapshot.body.payload.summary.total).toBe(944);
     expect((await request(app).post(`${base()}/documents`).set(headers()).send(revisedInput)).status).toBe(409);
@@ -161,6 +166,9 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
     expect(thirdWorkspace.summary.total).toBe(1132.8);
     expect(thirdWorkspace.summary.designerEstimate).toBe(1180);
     expect(thirdWorkspace.snapshots[0].payload.summary.total).toBe(944);
+    expect((await request(app).post(`${base()}/snapshots`).set(headers()).send({
+      title: "Stale review", expectedSettingsVersion: 0, expectedRevisions: { [documentId]: 2 },
+    })).status).toBe(409);
     const history = await request(app).get(`${base()}/documents/${documentId}/revisions`).set(headers());
     expect(history.body).toHaveLength(3);
     expect(history.body[0].payload.items[0].quantity).toBe(10);

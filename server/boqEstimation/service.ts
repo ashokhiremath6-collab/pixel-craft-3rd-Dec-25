@@ -1,4 +1,4 @@
-import { and, eq, inArray, asc } from "drizzle-orm";
+import { and, eq, inArray, asc, or } from "drizzle-orm";
 import { db } from "../db";
 import { projects, vendors, vendorCategories, projectVendors, boq,
   projectBoqDocuments as documents, projectBoqRevisions as revisions,
@@ -11,7 +11,7 @@ type Database = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class BoqError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
-export type BoqScope = { orgId: string; projectId: string; userId: string; userName: string };
+export type BoqScope = { orgId: string; projectId: string; userId: string; userName: string; role?: string };
 const scopeWhere = (table: { orgId: any; projectId: any }, scope: BoqScope) =>
   and(eq(table.orgId, scope.orgId), eq(table.projectId, scope.projectId));
 
@@ -27,7 +27,7 @@ export async function readBoqWorkspace(scope: BoqScope, database: Database = db)
   const [docs, revisionRows, settingRows, categoryRows, vendorRows, snapshotRows, quoteRows] = await Promise.all([
     database.select().from(documents).where(scopeWhere(documents, scope)).orderBy(asc(documents.number)),
     database.select({ revision: revisions }).from(revisions).innerJoin(documents, eq(documents.id, revisions.documentId))
-      .where(scopeWhere(documents, scope)),
+      .where(and(scopeWhere(documents, scope), or(eq(revisions.revision, 1), eq(revisions.revision, documents.currentRevision)))),
     database.select().from(settingsTable).where(scopeWhere(settingsTable, scope)),
     database.select().from(vendorCategories).where(eq(vendorCategories.orgId, scope.orgId)),
     database.select().from(vendors).where(eq(vendors.orgId, scope.orgId)),
@@ -60,9 +60,17 @@ export async function readBoqWorkspace(scope: BoqScope, database: Database = db)
       priceBasis: item ? "exclusive" : "unconfirmed",
     }];
   });
+  const suggestedMatches = currentDocuments.filter(doc => doc.status !== "archived").flatMap(doc => {
+    const linked = new Set(doc.current.payload.items.flatMap(item => item.quotes.map(quote => quote.quoteId)));
+    const proposed = proposeBoqMatches(doc.current.payload.items, quotations.filter(quote => !linked.has(quote.quoteId)));
+    const byQuote = new Map<string, number>();
+    for (const match of proposed.proposals) byQuote.set(match.quote.quoteId, Math.max(byQuote.get(match.quote.quoteId) ?? 0, match.score));
+    return Array.from(byQuote, ([quoteId, score]) => ({ documentId: doc.id, quoteId, score }));
+  });
   return {
     project, documents: currentDocuments, categories: categoryRows, vendors: vendorRows,
-    quotations, settings, settingsVersion: settingRows[0]?.version ?? 0,
+    quotations, suggestedMatches, settings, settingsVersion: settingRows[0]?.version ?? 0,
+    canSendRfq: scope.role === "admin" || scope.role === "designer",
     snapshots: snapshotRows,
     summary: calculateBoqEstimate(currentDocuments.map(doc => ({
       id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items,
@@ -120,7 +128,7 @@ function validateItems(input: BoqDocumentInput, workspace: Awaited<ReturnType<ty
     }
   }
 }
-export async function saveBoqDocument(scope: BoqScope, body: unknown, source?: { path: string; name: string }) {
+export async function saveBoqDocument(scope: BoqScope, body: unknown, source?: { path: string; name: string; size?: number }) {
   const input = boqDocumentInputSchema.parse(body);
   input.number = input.number.toUpperCase();
   delete input.sourceToken;
@@ -138,7 +146,7 @@ export async function saveBoqDocument(scope: BoqScope, body: unknown, source?: {
     const [document] = existing
       ? await tx.update(documents).set(changes).where(and(scopeWhere(documents, scope), eq(documents.id, existing.id))).returning()
       : await tx.insert(documents).values({
-          ...changes, projectId: scope.projectId, orgId: scope.orgId, sourcePath: source?.path, sourceName: source?.name,
+          ...changes, projectId: scope.projectId, orgId: scope.orgId, sourcePath: source?.path, sourceName: source?.name, sourceSize: source?.size ?? 0,
         }).returning();
     // Compute the full current estimate now, so invalid lump sums/overflow roll back.
     calculateBoqEstimate([
@@ -165,10 +173,18 @@ export async function saveBoqSettings(scope: BoqScope, body: unknown) {
     return settings;
   });
 }
-export async function createBoqSnapshot(scope: BoqScope, title: string) {
+export async function createBoqSnapshot(scope: BoqScope, title: string, expected: {
+  settingsVersion: number; revisions: Record<string, number>;
+}) {
   return db.transaction(async tx => {
     await lockProject(tx, scope);
     const workspace = await readBoqWorkspace(scope, tx);
+    const current = Object.fromEntries(workspace.documents.map(doc => [doc.id, doc.currentRevision]));
+    if (workspace.settingsVersion !== expected.settingsVersion ||
+        Object.keys(current).length !== Object.keys(expected.revisions).length ||
+        Object.entries(current).some(([id, revision]) => expected.revisions[id] !== revision)) {
+      throw new BoqError("The estimate changed since you reviewed it. Refresh before approving a snapshot.", 409);
+    }
     const [snapshot] = await tx.insert(snapshots).values({
       orgId: scope.orgId, projectId: scope.projectId, title,
       authorId: scope.userId, authorName: scope.userName,

@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
-import { calculateBoqEstimate, comparableBoqQuote, type BoqLine } from "@shared/boqEstimation";
+import { calculateBoqEstimate, comparableBoqQuote, selectedBoqQuotes, type BoqLine } from "@shared/boqEstimation";
 
 export type BoqExportMode = "priced" | "unpriced" | "comparison" | "category" | "room" | "consolidated" | "variance" | "awaiting";
 export function buildBoqReport(workspace: any, mode: BoqExportMode) {
@@ -43,10 +43,7 @@ export function buildBoqReport(workspace: any, mode: BoqExportMode) {
     headers: [...baseHeaders, "Designer rate", "Vendor quoted rates", "Selected rate", "Rate source", "Basic after discounts",
       "GST %", "GST amount", "Total incl. GST", "Selected vendor(s)", "Quotation reference(s)", "Remarks"],
     rows: rows.map(line => {
-      const quotes = line.quotes.filter(quote => comparableBoqQuote(line, quote));
-      const chosen = line.rateSource === "preferred" ? quotes.filter(quote => quote.vendorId === line.preferredVendorId)
-        : line.rateSource === "lowest" ? quotes.filter(quote => quote.rate === line.calculated.rate)
-        : line.rateSource === "average" ? quotes : [];
+      const chosen = selectedBoqQuotes(line);
       return [...base(line), line.designerRate,
         line.quotes.map(quote => `${quote.vendorName}: ${quote.rate}`).join("; "),
         line.calculated.rate, line.rateSource, line.calculated.priced ? line.calculated.basic : null,

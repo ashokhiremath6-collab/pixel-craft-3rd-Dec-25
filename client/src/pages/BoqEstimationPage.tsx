@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useBoqEstimation } from "@/hooks/useBoqEstimation";
+import { boqPayloadSignature } from "@shared/boqEstimation";
 import type { BoqDocumentInput, BoqDocumentView, BoqLine, BoqQuote, BoqRevision, BoqSettings } from "@shared/boqEstimation";
-import { calculateBoqEstimate, comparableBoqQuote, newBoqLine } from "@shared/boqEstimation";
-import type { Vendor } from "@shared/schema";
+import { calculateBoqEstimate, calculateBoqLine, comparableBoqQuote, newBoqLine } from "@shared/boqEstimation";
+import type { BoqSummary } from "@shared/boqEstimation";
+import type { Vendor, VendorCategory } from "@shared/schema";
 import InviteVendorDialog from "@/components/InviteVendorDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,11 +16,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertTriangle, Archive, ArrowDownToLine, ArrowRightLeft, Clock3, FileSpreadsheet, FileText, Layers3, Plus, RefreshCw, Save, Search, Send, Settings2, Upload, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowDownToLine, ArrowRightLeft, Clock3, FileSpreadsheet, FileText, Folder, Layers3, Lightbulb, MapPin, Package, Plus, RefreshCw, Save, Search, Send, Settings2, Upload, Wrench, X } from "lucide-react";
 import { BoqItemEditor } from "@/components/boq-estimation/BoqItemEditor";
 import { BoqQuoteReview } from "@/components/boq-estimation/BoqQuoteReview";
 import { BoqHistoryDialog } from "@/components/boq-estimation/BoqHistoryDialog";
 import { Checkbox } from "@/components/ui/checkbox";
+import { BoqComparisonTable } from "@/components/boq-estimation/BoqComparisonTable";
 
 type ProjectOption = { id: string; projectName: string; clientName?: string };
 type MatchProposal = { lineId: string; quote: BoqQuote; score: number; warnings: string[] };
@@ -54,8 +57,14 @@ export default function BoqEstimationPage() {
     queryFn: async () => (await apiRequest("GET", "/api/projects?feature=boq_estimation")).json(),
   });
   const projects = projectQuery.data ?? [];
+  const [requestedProjectId] = useState(() => typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("projectId") ?? "");
   const [projectId, setProjectId] = useState("");
-  useEffect(() => { if (!projectId && projects.length) setProjectId(projects[0].id); }, [projectId, projects]);
+  useEffect(() => {
+    if (!projects.length) return;
+    if (projects.some(project => project.id === projectId)) return;
+    const requested = projects.find(project => project.id === requestedProjectId);
+    setProjectId(requested?.id ?? projects[0].id);
+  }, [projectId, projects, requestedProjectId]);
   const boq = useBoqEstimation(projectId);
   const workspace = boq.data;
   const documents = useMemo(() => (workspace?.documents ?? []).map(normalizeDocument), [workspace?.documents]);
@@ -72,6 +81,7 @@ export default function BoqEstimationPage() {
   const [revisionFilter, setRevisionFilter] = useState("all");
   const [exportDocumentId, setExportDocumentId] = useState("project");
   const [viewMode, setViewMode] = useState<"category" | "room" | "consolidated">("category");
+  const [expandedEstimateGroups, setExpandedEstimateGroups] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -91,7 +101,9 @@ export default function BoqEstimationPage() {
   const [exportSnapshot, setExportSnapshot] = useState("");
 
   useEffect(() => {
-    if (selectedDoc) setDraft({ ...structuredClone(selectedDoc.current.payload), id: selectedDoc.id });
+    if (selectedDoc) setDraft(current => current?.id === selectedDoc.id ? current : {
+      ...structuredClone(selectedDoc.current.payload), id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision,
+    });
   }, [selectedDoc?.id, selectedDoc?.currentRevision]);
   useEffect(() => { setRfqItems([]); }, [selectedDoc?.id, selectedDoc?.currentRevision]);
   useEffect(() => {
@@ -118,8 +130,9 @@ export default function BoqEstimationPage() {
     setVendorFilter("all");
     setStatusFilter("all");
     setRevisionFilter("all");
+    setExpandedEstimateGroups(new Set());
   }, [projectId]);
-  useEffect(() => { if (workspace) setSettingsDraft({ ...workspace.settings, charges: workspace.settings.charges.map(c => ({ ...c })) }); }, [projectId, workspace?.project.id, workspace?.settingsVersion]);
+  useEffect(() => { if (workspace && !settingsOpen) setSettingsDraft({ ...workspace.settings, expectedVersion: workspace.settingsVersion, charges: workspace.settings.charges.map(c => ({ ...c })) }); }, [projectId, workspace?.project.id, workspace?.settingsVersion, settingsOpen]);
 
   const categories = workspace?.categories ?? [];
   const categoryName = (id: string) => categories.find(c => c.id === id)?.name ?? (id ? "Unknown category" : "Uncategorised");
@@ -129,7 +142,7 @@ export default function BoqEstimationPage() {
     const stablePayload = { ...payload };
     delete stablePayload.id;
     delete stablePayload.expectedRevision;
-    return JSON.stringify(stablePayload);
+    return boqPayloadSignature(stablePayload);
   };
   const hasUnsavedDocumentEdits = !!draft && (!selectedDoc ||
     savedPayloadForCompare(draft) !== savedPayloadForCompare(selectedDoc.current.payload));
@@ -160,6 +173,38 @@ export default function BoqEstimationPage() {
     } catch { return null; }
   }, [workspace, documents, draft, selectedDoc, summary]);
   const rooms = Array.from(new Set(savedItems.map(x => x.room).filter(Boolean))).sort();
+  const categoryGroups = useMemo(() => {
+    const groups = summarizeEstimateRows(preview?.rows ?? [], line => line.categoryId || line.subcategoryId || "Uncategorised");
+    const groupMap = new Map(groups.map(group => [group.key, group]));
+    categories.filter(category => !category.parentId).forEach(category => {
+      if (!groupMap.has(category.id)) groupMap.set(category.id, { key: category.id, rows: [], amount: 0, boqCount: 0, coveredCount: 0, valueCoverage: null });
+    });
+    return Array.from(groupMap.values()).sort((a, b) => b.amount - a.amount || (a.key === "Uncategorised" ? 1 : b.key === "Uncategorised" ? -1 : 0));
+  }, [preview, categories]);
+  const roomGroups = useMemo(
+    () => summarizeEstimateRows(preview?.rows ?? [], line => line.room || "Unspecified"),
+    [preview],
+  );
+  const documentNames = useMemo(() => Object.fromEntries(documents.map(doc => [doc.id, `${doc.number} · ${doc.title}`])), [documents]);
+  const suggestedMatches = (workspace as unknown as { suggestedMatches?: Array<{ documentId: string; quoteId: string; score: number }> } | undefined)?.suggestedMatches ?? [];
+
+  function openEstimateDocument(documentId: string) {
+    if (documentId === "draft") return;
+    if (hasUnsavedDocumentEdits && documentId !== selectedDoc?.id) {
+      setNotice("Save or discard this draft before opening another BOQ from the estimate breakdown.");
+      return;
+    }
+    setSelectedId(documentId);
+    window.requestAnimationFrame(() => document.getElementById("boq-document-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  function toggleEstimateGroup(key: string) {
+    setExpandedEstimateGroups(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   async function guarded<T>(key: string, run: () => Promise<T>, success?: (result: T) => void) {
     setBusy(key); setNotice("");
@@ -167,14 +212,26 @@ export default function BoqEstimationPage() {
     catch (error) { setNotice(error instanceof Error ? error.message : "The request could not be completed. Your edits are still here."); return undefined; }
     finally { setBusy(""); }
   }
+  function createSnapshot() {
+    if (hasUnsavedDocumentEdits) {
+      setNotice("Save or discard the unsaved BOQ preview before creating a snapshot. Snapshots preserve the saved project estimate.");
+      return;
+    }
+    const title = window.prompt("Name this estimate snapshot")?.trim();
+    if (title) void guarded("snapshot", () => boq.createSnapshot(title), () => setNotice("Immutable estimate snapshot created."));
+  }
   function updateDraft(patch: Partial<BoqDocumentInput>) { setDraft(current => current ? { ...current, ...patch } : current); }
   function updateItem(index: number, item: BoqLine) {
     setDraft(current => current ? { ...current, items: current.items.map((line, i) => i === index ? item : line) } : current);
   }
   function saveRevision() {
     if (!draft) return;
-    const payload = { ...draft, ...(selectedDoc ? { id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision } : {}) };
-    guarded("save", () => boq.saveDocument(payload), result => { setSelectedId(result.id); setNotice("Revision saved. This records your reviewed quantities and rates; it does not approve a purchase."); });
+    const payload = { ...draft, ...(selectedDoc ? { id: selectedDoc.id, expectedRevision: draft.expectedRevision } : {}) };
+    guarded("save", () => boq.saveDocument(payload), result => {
+      setSelectedId(result.id);
+      setDraft({ ...structuredClone(result.current.payload), id: result.id, expectedRevision: result.currentRevision });
+      setNotice("Revision saved. This records your reviewed quantities and rates; it does not approve a purchase.");
+    });
   }
   async function startUpload(file?: File) {
     if (!file) return;
@@ -246,6 +303,7 @@ export default function BoqEstimationPage() {
     return boq.exportUrl(format, mode, { ...(documentId ? { documentId } : {}), ...(revision ? { revision } : {}), ...(snapshotId ? { snapshotId } : {}) });
   }
   const documentOptions = workspace?.documents.filter(d => d.status !== "archived") ?? [];
+  const activeSnapshot = workspace?.snapshots.find(snapshot => snapshot.id === exportSnapshot);
 
   if (projectQuery.isLoading) return <div className="p-6 space-y-4" aria-label="Loading projects"><div className="h-8 w-56 animate-pulse rounded bg-muted" /><div className="h-32 animate-pulse rounded-lg bg-muted" /><div className="h-64 animate-pulse rounded-lg bg-muted" /></div>;
   if (projectQuery.isError) return <div className="p-6"><Alert variant="destructive"><AlertDescription className="flex items-center justify-between">Projects could not be loaded.<Button variant="outline" size="sm" onClick={() => projectQuery.refetch()}>Retry</Button></AlertDescription></Alert></div>;
@@ -256,15 +314,16 @@ export default function BoqEstimationPage() {
       <div><div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-[.16em] text-muted-foreground"><Layers3 className="h-3.5 w-3.5" /> Pixelcraft / Cost planning</div><h1 className="text-2xl font-semibold tracking-tight">BOQ &amp; cost estimation</h1><p className="mt-1 max-w-2xl text-sm text-muted-foreground">Review quantities. Compare real offers. Keep estimates separate from purchase approval.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <Select value={projectId} onValueChange={setProjectId}><SelectTrigger className="w-full sm:w-64" aria-label="Project"><SelectValue placeholder="Choose project" /></SelectTrigger><SelectContent>{projects.map(p => <SelectItem key={p.id} value={p.id}>{p.projectName}</SelectItem>)}</SelectContent></Select>
-        <Button variant="outline" onClick={() => { setSettingsDraft(workspace?.settings ?? blankSettings()); setSettingsOpen(true); }} disabled={!workspace}><Settings2 className="mr-2 h-4 w-4" />Estimate settings</Button>
+        <Button variant="outline" onClick={() => { setSettingsDraft({ ...(workspace?.settings ?? blankSettings()), expectedVersion: workspace?.settingsVersion }); setSettingsOpen(true); }} disabled={!workspace}><Settings2 className="mr-2 h-4 w-4" />Estimate settings</Button>
       </div>
     </header>
     {notice && <Alert variant={notice.toLowerCase().includes("could not") || notice.toLowerCase().includes("failed") ? "destructive" : "default"}><AlertDescription className="flex items-start justify-between gap-3"><span>{notice}</span><button aria-label="Dismiss message" onClick={() => setNotice("")}><X className="h-4 w-4" /></button></AlertDescription></Alert>}
     {boq.isLoading && <div className="space-y-3" role="status"><div className="h-28 animate-pulse rounded-lg bg-muted" /><div className="h-80 animate-pulse rounded-lg bg-muted" /></div>}
     {boq.isError && <Alert variant="destructive"><AlertDescription className="flex items-center justify-between">The BOQ workspace could not be loaded.<Button variant="outline" size="sm" onClick={() => boq.refetch()}>Retry</Button></AlertDescription></Alert>}
     {workspace && <>
+      {hasUnsavedDocumentEdits && <Alert><AlertDescription><strong>Unsaved preview.</strong> Figures include local edits that are not yet part of the saved project estimate. Saved total: <strong>{money(workspace.summary.total)}</strong>.</AlertDescription></Alert>}
       <section aria-label="Project estimate" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Projected total" value={money(preview?.total)} note={preview?.variance == null ? "Budget not set" : `${preview.variance > 0 ? "+" : ""}${money(preview.variance)} against budget`} emphasis />
+        <Metric label={hasUnsavedDocumentEdits ? "Unsaved preview total" : "Saved project estimate"} value={money(preview?.total)} note={hasUnsavedDocumentEdits ? `Saved estimate ${money(workspace.summary.total)}` : preview?.variance == null ? "Budget not set" : `${preview.variance > 0 ? "+" : ""}${money(preview.variance)} against budget`} emphasis />
         <Metric label="Designer baseline" value={money(preview?.designerEstimate)} note="Using reviewed designer rates" />
         <Metric label="Quotation-based" value={money(preview?.quotationEstimate)} note={`${number(preview?.coverageByCount)}% item coverage`} />
         <Metric label="Awaiting offers" value={money(preview?.awaitingQuotations)} note={`${number(preview?.coverageByValue)}% value coverage`} />
@@ -273,11 +332,19 @@ export default function BoqEstimationPage() {
         <Metric label="Contingency" value={money(preview?.contingency)} note={`${number(workspace.settings.contingencyPercent)}% provision`} />
         <Metric label="Budget" value={money(preview?.budget)} note={`${preview?.unvaluedCount ?? 0} unvalued line(s)`} />
       </section>
+      {draft?.expectedRevision && selectedDoc && draft.expectedRevision !== selectedDoc.currentRevision && <Alert variant="destructive"><AlertDescription>
+        Another revision was saved while this document was open. Your local edits are retained; saving them cannot overwrite the newer revision.
+        <Button className="ml-2" variant="outline" size="sm" onClick={() => {
+          if (window.confirm("Discard local edits and load the latest saved revision?")) {
+            setDraft({ ...structuredClone(selectedDoc.current.payload), id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision });
+          }
+        }}>Reload saved revision</Button>
+      </AlertDescription></Alert>}
       {draft && !preview && <Alert variant="destructive"><AlertDescription>The draft estimate cannot be calculated. Review line items for duplicate lump-sum offers or invalid amounts. Your edits are retained.</AlertDescription></Alert>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
         <div className="flex items-center gap-2"><span className="text-sm font-semibold">{workspace.project.projectName}</span><Badge variant="secondary">{documents.filter(d => d.status !== "archived").length} active BOQs</Badge><span className="hidden text-xs text-muted-foreground sm:inline">{workspace.categories.length} shared vendor categories</span></div>
         <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => { const title = window.prompt("Name this estimate snapshot")?.trim(); if (title) void guarded("snapshot", () => boq.createSnapshot(title), () => setNotice("Immutable estimate snapshot created.")); }}><Clock3 className="mr-1.5 h-4 w-4" />Save snapshot</Button>
+        <Button variant="outline" size="sm" disabled={hasUnsavedDocumentEdits || !!busy} title={hasUnsavedDocumentEdits ? "Save or discard edits before creating a snapshot" : undefined} onClick={createSnapshot}><Clock3 className="mr-1.5 h-4 w-4" />Save snapshot</Button>
           <Button variant="outline" size="sm" onClick={() => selectedDoc ? void openHistory(selectedDoc) : setNotice("Select a BOQ to inspect its revision history.")} disabled={!documents.length}><RefreshCw className="mr-1.5 h-4 w-4" />Revisions</Button>
         </div>
       </div>
@@ -297,7 +364,7 @@ export default function BoqEstimationPage() {
         </section>
 
         <main className="min-w-0 space-y-4">
-          {draft ? <section className="space-y-4 rounded-lg border bg-card p-4 md:p-5">
+          {draft ? <section id="boq-document-editor" className="scroll-mt-4 space-y-4 rounded-lg border bg-card p-4 md:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{selectedDoc ? `Revision ${selectedDoc.currentRevision} · ${selectedDoc.current.authorName} · ${new Date(selectedDoc.current.createdAt).toLocaleDateString()}` : "New reviewed BOQ"}</p><h2 className="mt-1 text-lg font-semibold">{selectedDoc?.title ?? "Review and edit BOQ"}</h2><p className="text-xs text-muted-foreground">Draft edits are local until you explicitly save a revision.</p></div><div className="flex flex-wrap gap-2">{selectedDoc?.sourceName && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" href={boq.sourceUrl(selectedDoc.id)}><ArrowDownToLine className="mr-2 h-4 w-4" />Original</a>}{selectedDoc && <Button variant="outline" onClick={() => void openHistory(selectedDoc)}><RefreshCw className="mr-2 h-4 w-4" />History</Button>}{selectedDoc && <Button variant="outline" disabled={hasUnsavedDocumentEdits} title={hasUnsavedDocumentEdits ? "Save the edit or discard it before archiving" : "Archive document in a new revision"} onClick={() => guarded("archive", () => boq.saveDocument({ ...selectedDoc.current.payload, id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision, status: "archived" }), () => { setSelectedId(""); setDraft(null); setNotice("Document archived. Its revisions remain available."); })}><Archive className="mr-2 h-4 w-4" />Archive</Button>}<Button onClick={saveRevision} disabled={!!busy || !draft.title.trim() || !draft.number.trim()}><Save className="mr-2 h-4 w-4" />{busy === "save" ? "Saving…" : "Save revision"}</Button></div></div>
             {uploadWarnings.length > 0 && <Alert><AlertTriangle className="h-4 w-4" /><AlertDescription><strong>Extraction needs review</strong><ul className="mt-1 list-disc pl-5">{uploadWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul></AlertDescription></Alert>}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -313,9 +380,13 @@ export default function BoqEstimationPage() {
             <div className="flex flex-wrap justify-between gap-3 border-t pt-3 text-sm"><span className="text-muted-foreground">Working project total (incl. GST)</span><strong className="tabular-nums">{money(preview?.total)}</strong></div>
           </section> : <Card><CardContent className="py-12 text-center"><FileText className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h2 className="font-semibold">Choose a BOQ to review</h2><p className="mt-1 text-sm text-muted-foreground">Select a saved document, upload a source, or create a blank BOQ.</p><Button className="mt-4" variant="outline" onClick={createBlank}><Plus className="mr-2 h-4 w-4" />Create BOQ</Button></CardContent></Card>}
 
-          <section className="rounded-lg border bg-card p-4"><div className="mb-3 flex items-center justify-between"><div><h2 className="font-semibold capitalize">{viewMode} estimate</h2><p className="text-xs text-muted-foreground">Active document lines only. Archived BOQs are excluded.</p></div><Badge variant="outline">{preview?.itemCount ?? 0} lines</Badge></div>
-            {viewMode === "consolidated" ? <div className="grid gap-4 md:grid-cols-2"><Breakdown title="By category" values={preview?.groups.category ?? {}} labelFor={categoryName} /><Breakdown title="By room" values={preview?.groups.room ?? {}} /></div> : <div className="space-y-2">{Object.entries(preview?.groups[viewMode] ?? {}).length ? Object.entries(preview?.groups[viewMode] ?? {}).sort((a,b) => b[1]-a[1]).map(([key,value]) => { const label = viewMode === "category" ? categoryName(key) : key; const lines = (preview?.rows ?? []).filter(line => viewMode === "category" ? (line.subcategoryId || line.categoryId || "Uncategorised") === key : (line.room || "Unspecified") === key); const covered = lines.filter(line => line.quotes.some(quote => comparableBoqQuote(line, quote))).length; const docCount = Array.from(new Set(lines.map(line => line.documentId))).length; return <div key={key} className="flex justify-between gap-3 border-b py-2 text-sm last:border-0"><div className="min-w-0"><p className="truncate">{label}</p><p className="text-xs text-muted-foreground">{docCount} BOQ{docCount === 1 ? "" : "s"} · {covered}/{lines.length} lines covered</p></div><strong className="shrink-0 tabular-nums">{money(value)}</strong></div>; }) : <p className="py-5 text-center text-sm text-muted-foreground">No categorized estimate lines.</p>}</div>}
+          <section className="rounded-lg border bg-card p-4"><div className="mb-3 flex items-center justify-between"><div><h2 className="font-semibold capitalize">{viewMode} estimate</h2><p className="text-xs text-muted-foreground">Current active BOQ lines. Expand a group to inspect items and open its document.</p></div><Badge variant="outline">{preview?.itemCount ?? 0} lines</Badge></div>
+            {viewMode === "consolidated" ? <div className="grid gap-4 md:grid-cols-2">
+              <EstimateBreakdown title="By category" mode="category" groups={categoryGroups} categories={categories} expanded={expandedEstimateGroups} onToggle={toggleEstimateGroup} onOpenDocument={openEstimateDocument} documentNames={documentNames} />
+              <EstimateBreakdown title="By room" mode="room" groups={roomGroups} categories={categories} expanded={expandedEstimateGroups} onToggle={toggleEstimateGroup} onOpenDocument={openEstimateDocument} documentNames={documentNames} />
+            </div> : <EstimateBreakdown title={viewMode === "category" ? "By category" : "By room"} mode={viewMode} groups={viewMode === "category" ? categoryGroups : roomGroups} categories={categories} expanded={expandedEstimateGroups} onToggle={toggleEstimateGroup} onOpenDocument={openEstimateDocument} documentNames={documentNames} />}
           </section>
+          <BoqComparisonTable rows={preview?.rows ?? []} quotations={existingQuotations} suggestedMatches={suggestedMatches} documentNames={documentNames} onOpenDocument={openEstimateDocument} />
 
           <section id="boq-reports" className="scroll-mt-4 rounded-lg border bg-card p-4"><div className="mb-3"><h2 className="font-semibold">Reports &amp; immutable snapshots</h2><p className="text-xs text-muted-foreground">Export a live report or an exact historical summary.</p></div><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_140px_120px_1fr_auto]">
             <Select value={exportMode} onValueChange={v => setExportMode(v as ExportMode)}><SelectTrigger aria-label="Export report type"><SelectValue /></SelectTrigger><SelectContent>{(["priced","unpriced","comparison","category","room","consolidated","variance","awaiting"] as ExportMode[]).map(m => <SelectItem key={m} value={m}>{m.replace(/^./, x => x.toUpperCase())}</SelectItem>)}</SelectContent></Select>
@@ -323,16 +394,21 @@ export default function BoqEstimationPage() {
             <Select value={exportDocumentId} onValueChange={setExportDocumentId}><SelectTrigger aria-label="Export scope"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="project">Whole project</SelectItem>{documentOptions.map(d => <SelectItem key={d.id} value={d.id}>{d.number} · {d.title}</SelectItem>)}</SelectContent></Select>
             <Select value={exportSnapshot || "live"} onValueChange={v => setExportSnapshot(v === "live" ? "" : v)}><SelectTrigger aria-label="Snapshot"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="live">Current live estimate</SelectItem>{workspace.snapshots.map(s => <SelectItem key={s.id} value={s.id}>{s.title} · {new Date(s.createdAt).toLocaleDateString()}</SelectItem>)}</SelectContent></Select>
             <Button asChild><a href={exportHref(exportMode, exportFormat, exportSnapshot ? undefined : (exportDocumentId !== "project" ? exportDocumentId : undefined), exportSnapshot ? undefined : documentOptions.find(d=>d.id===exportDocumentId)?.currentRevision, exportSnapshot || undefined)}><ArrowDownToLine className="mr-2 h-4 w-4" />Export</a></Button>
-          </div>{workspace.snapshots.length > 0 && <div className="mt-3 divide-y rounded-md border">{workspace.snapshots.map(s => <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"><span><strong>{s.title}</strong><span className="ml-2 text-xs text-muted-foreground">{s.authorName} · {new Date(s.createdAt).toLocaleString()}</span></span><span className="font-medium tabular-nums">{money(s.payload.summary.total)}</span></div>)}</div>}</section>
+          </div>{activeSnapshot && <SavedSnapshotSummary snapshot={activeSnapshot} />}{workspace.snapshots.length > 0 && <div className="mt-3 divide-y rounded-md border">{workspace.snapshots.map(s => <button type="button" key={s.id} onClick={() => setExportSnapshot(s.id)} aria-pressed={exportSnapshot === s.id} className={`flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-sm ${exportSnapshot === s.id ? "bg-primary/5" : "hover:bg-muted/40"}`}><span><strong>{s.title}</strong><span className="ml-2 text-xs text-muted-foreground">{s.authorName} · {new Date(s.createdAt).toLocaleString()}</span></span><span className="font-medium tabular-nums">{money(s.payload.summary.total)}</span></button>)}</div>}</section>
         </main>
       </div>
     </>}
 
-    <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settingsDraft} setSettings={setSettingsDraft} onSave={() => guarded("settings", () => boq.saveSettings({ ...settingsDraft, expectedVersion: workspace?.settingsVersion }), () => { setSettingsOpen(false); setNotice("Estimate settings saved."); })} />
+    <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settingsDraft} setSettings={setSettingsDraft} onSave={() => guarded("settings", () => boq.saveSettings(settingsDraft), () => { setSettingsOpen(false); setNotice("Estimate settings saved."); })} />
     <BoqHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} revisions={history} settings={workspace?.settings} originalItems={selectedDoc?.initial?.payload.items} comparePair={comparePair} setComparePair={setComparePair} exportRevision={(revision,format)=>boq.exportUrl(format,"priced",{documentId:history[0]?.documentId,revision})} />
     <BoqQuoteReview key={projectId} open={matchOpen} onOpenChange={setMatchOpen} proposals={proposals} draft={draft} quotations={existingQuotations} onAccept={acceptProposal} />
     {inviteVendor && rfqDocument && <BoqInviteDialog vendor={inviteVendor} open={!!inviteVendor} onOpenChange={open => { if (!open) { setInviteVendor(null); setRfqDocument(null); } }} initialProjectId={projectId} initialDocument={rfqDocument} />}
-    <Dialog open={!!rfqDocument && !inviteVendor} onOpenChange={open => { if (!open) setRfqDocument(null); }}><DialogContent><DialogHeader><DialogTitle>RFQ ready to send</DialogTitle><DialogDescription>{rfqDocument?.name} has been generated from the selected BOQ lines. Choose a vendor to open the existing invitation workflow.</DialogDescription></DialogHeader><Select value={rfqVendorChoice} onValueChange={setRfqVendorChoice}><SelectTrigger><SelectValue placeholder="Choose vendor" /></SelectTrigger><SelectContent>{workspace?.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select><DialogFooter><Button variant="outline" onClick={()=>setRfqDocument(null)}>Close</Button><Button disabled={!rfqVendorChoice} onClick={()=>{const vendor=workspace?.vendors.find(v=>v.id===rfqVendorChoice);if(vendor)setInviteVendor(vendor);}}>Continue to invite</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!rfqDocument && !inviteVendor} onOpenChange={open => { if (!open) setRfqDocument(null); }}><DialogContent><DialogHeader><DialogTitle>RFQ ready to send</DialogTitle><DialogDescription>{rfqDocument?.name} has been generated from the selected BOQ lines. Download it or choose a vendor to open the existing invitation workflow.</DialogDescription></DialogHeader><Select value={rfqVendorChoice} onValueChange={setRfqVendorChoice}><SelectTrigger><SelectValue placeholder="Choose vendor" /></SelectTrigger><SelectContent>{workspace?.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select>{!workspace?.canSendRfq && <p className="text-sm text-muted-foreground">Project managers can prepare and download RFQs. An admin or designer must send vendor invitations.</p>}<DialogFooter><Button variant="outline" onClick={()=>setRfqDocument(null)}>Close</Button><Button variant="outline" disabled={!!busy} onClick={()=> selectedDoc && void guarded("download-rfq", async()=>{
+      const bytes=await boq.downloadRfq(selectedDoc.id,rfqItems);
+      const url=URL.createObjectURL(bytes);const link=document.createElement("a");
+      link.href=url;link.download=rfqDocument?.name ?? "RFQ.xlsx";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),10000);
+    })}>Download RFQ</Button><Button disabled={!rfqVendorChoice || !workspace?.canSendRfq} onClick={()=>{const vendor=workspace?.vendors.find(v=>v.id===rfqVendorChoice);if(vendor)setInviteVendor(vendor);}}>Continue to invite</Button></DialogFooter></DialogContent></Dialog>
   </div>;
 }
 
@@ -340,9 +416,112 @@ function Metric({ label, value, note, emphasis }: { label: string; value: string
   return <Card className={emphasis ? "border-primary/25 bg-primary/[.035]" : ""}><CardContent className="p-4"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className={`mt-1 text-xl font-semibold tabular-nums ${emphasis ? "text-primary" : ""}`}>{value}</p><p className="mt-1 text-xs text-muted-foreground">{note}</p></CardContent></Card>;
 }
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="block space-y-1.5 text-xs font-medium text-muted-foreground"><span>{label}</span>{children}</label>; }
-function Breakdown({ title, values, labelFor }: { title: string; values: Record<string, number>; labelFor?: (key: string) => string }) {
-  return <div><h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3><div className="space-y-2">{Object.entries(values).sort((a,b)=>b[1]-a[1]).map(([k,v])=><div key={k} className="flex justify-between gap-3 text-sm"><span className="truncate">{labelFor?.(k) ?? k}</span><span className="tabular-nums">{money(v)}</span></div>)}</div></div>;
+type EstimateRow = BoqSummary["rows"][number];
+type EstimateGroup = {
+  key: string;
+  rows: EstimateRow[];
+  amount: number;
+  boqCount: number;
+  coveredCount: number;
+  valueCoverage: number | null;
+};
+function summarizeEstimateRows(rows: EstimateRow[], groupKey: (row: EstimateRow) => string): EstimateGroup[] {
+  const grouped = new Map<string, EstimateRow[]>();
+  rows.forEach(row => {
+    const key = groupKey(row);
+    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  });
+  return Array.from(grouped.entries()).map(([key, groupRows]) => {
+    let baseline = 0;
+    let coveredBaseline = 0;
+    const coveredCount = groupRows.filter(row => row.quotes.some(quote => comparableBoqQuote(row, quote))).length;
+    groupRows.forEach(row => {
+      const designerValue = calculateBoqLine({ ...row, rateSource: "designer" });
+      const valuation = designerValue.priced ? designerValue.total : row.calculated.priced ? row.calculated.total : null;
+      if (valuation !== null) {
+        baseline += valuation;
+        if (row.quotes.some(quote => comparableBoqQuote(row, quote))) coveredBaseline += valuation;
+      }
+    });
+    return {
+      key,
+      rows: groupRows,
+      amount: groupRows.reduce((sum, row) => sum + row.calculated.total, 0),
+      boqCount: Array.from(new Set(groupRows.map(row => row.documentId))).length,
+      coveredCount,
+      valueCoverage: baseline > 0 ? coveredBaseline / baseline * 100 : null,
+    };
+  }).sort((a, b) => b.amount - a.amount);
 }
+function categoryIcon(name: string) {
+  const value = name.toLowerCase();
+  if (value.includes("light")) return Lightbulb;
+  if (value.includes("floor") || value.includes("wall") || value.includes("finish")) return Layers3;
+  if (value.includes("furniture") || value.includes("carpentry") || value.includes("kitchen") || value.includes("door")) return Package;
+  if (value.includes("electrical") || value.includes("plumb") || value.includes("bath") || value.includes("hvac") || value.includes("automation")) return Wrench;
+  return Folder;
+}
+function EstimateBreakdown({ title, mode, groups, categories, expanded, onToggle, onOpenDocument, documentNames }: {
+  title: string;
+  mode: "category" | "room";
+  groups: EstimateGroup[];
+  categories: VendorCategory[];
+  expanded: Set<string>;
+  onToggle: (key: string) => void;
+  onOpenDocument: (id: string) => void;
+  documentNames: Record<string, string>;
+}) {
+  const categoryName = (id: string) => id === "Uncategorised" ? id : categories.find(category => category.id === id)?.name ?? id;
+  return <div className="min-w-0">
+    <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{mode === "category" ? <Layers3 className="h-4 w-4" /> : <MapPin className="h-4 w-4" />}{title}</h3>
+    {groups.length === 0 ? <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">No estimate lines.</p> : <div className="space-y-1">
+      {groups.map(group => {
+        const label = mode === "category" ? categoryName(group.key) : group.key;
+        const Icon = mode === "category" ? categoryIcon(label) : MapPin;
+        const groupKey = `${mode}:${group.key}`;
+        const isOpen = expanded.has(groupKey);
+        return <div key={groupKey} className="overflow-hidden rounded-md border">
+          <button type="button" aria-expanded={isOpen} onClick={() => onToggle(groupKey)} className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted/40">
+            <span className="flex min-w-0 items-start gap-2.5"><Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="min-w-0"><span className="block truncate text-sm font-medium">{label}</span><span className="mt-0.5 block text-xs text-muted-foreground">{group.boqCount} BOQ{group.boqCount === 1 ? "" : "s"} · {group.rows.length} items · quotation coverage {group.coveredCount}/{group.rows.length} items · {group.valueCoverage == null ? "—" : `${number(group.valueCoverage)}%`} by value</span></span></span>
+            <span className="shrink-0 text-right"><span className="block text-sm font-semibold tabular-nums">{money(group.amount)}</span><span className="text-[11px] text-muted-foreground">{isOpen ? "Hide items" : "View items"}</span></span>
+          </button>
+          {isOpen && <div className="divide-y border-t bg-muted/15">
+            {group.rows.length === 0 && <p className="px-3 py-3 pl-9 text-xs text-muted-foreground">No current BOQ items in this group.</p>}
+            {group.rows.map(row => <div key={`${row.documentId}:${row.id}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5 pl-9 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{row.itemNumber ? `${row.itemNumber} · ` : ""}{row.description}</p>
+                <p className="truncate text-xs text-muted-foreground">{row.room || "No room"} · {row.quantity ?? "Quantity missing"} {row.unit || "Unit missing"} · {row.subcategoryId ? categoryName(row.subcategoryId) : "No subcategory"}</p>
+                <p className="truncate text-xs text-muted-foreground">{documentNames[row.documentId] ?? (row.documentId === "draft" ? "Unsaved BOQ draft" : row.documentId)}</p>
+              </div>
+              <span className="text-right text-xs"><strong className="block tabular-nums">{row.calculated.priced ? money(row.calculated.total) : "Unpriced"}</strong><span className="text-muted-foreground">{row.quotes.some(quote => comparableBoqQuote(row, quote)) ? "Quotation reviewed" : "Awaiting reviewed offer"}</span></span>
+              <Button type="button" size="sm" variant="outline" disabled={row.documentId === "draft"} onClick={() => onOpenDocument(row.documentId)} aria-label={`Open ${documentNames[row.documentId] ?? "BOQ document"}`}>{row.documentId === "draft" ? "Draft" : "Open BOQ"}</Button>
+            </div>)}
+          </div>}
+        </div>;
+      })}
+    </div>}
+  </div>;
+}
+
+type SnapshotView = { id: string; title: string; authorName: string; createdAt: string; payload: { summary: BoqSummary } };
+function SavedSnapshotSummary({ snapshot }: { snapshot: SnapshotView }) {
+  const summary = snapshot.payload.summary;
+  return <section className="mt-3 rounded-lg border border-primary/25 bg-primary/[.035] p-4" aria-label="Selected historical estimate snapshot">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><Badge variant="outline">Immutable snapshot</Badge><h3 className="mt-2 font-semibold">{snapshot.title}</h3><p className="text-xs text-muted-foreground">Saved by {snapshot.authorName} · {new Date(snapshot.createdAt).toLocaleString()}</p></div><div className="text-right"><p className="text-xs text-muted-foreground">Saved project total</p><p className="text-xl font-semibold tabular-nums">{money(summary.total)}</p></div></div>
+    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+      <SnapshotValue label="Designer baseline" value={money(summary.designerEstimate)} />
+      <SnapshotValue label="Quotation-based" value={money(summary.quotationEstimate)} />
+      <SnapshotValue label="Awaiting quotations" value={money(summary.awaitingQuotations)} />
+      <SnapshotValue label="Provisional" value={money(summary.provisional)} />
+      <SnapshotValue label="GST" value={money(summary.gst)} />
+      <SnapshotValue label="Contingency" value={money(summary.contingency)} />
+      <SnapshotValue label="Coverage by items" value={`${number(summary.coverageByCount)}%`} />
+      <SnapshotValue label="Coverage by value" value={summary.coverageByValue == null ? "—" : `${number(summary.coverageByValue)}%`} />
+      <SnapshotValue label="Budget variance" value={summary.variance == null ? "—" : `${summary.variance > 0 ? "+" : ""}${money(summary.variance)}`} />
+    </div>
+  </section>;
+}
+function SnapshotValue({ label, value }: { label: string; value: string }) { return <div className="rounded-md border bg-background/70 p-2.5"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-sm font-semibold tabular-nums">{value}</p></div>; }
 
 function SettingsDialog({ open, onOpenChange, settings, setSettings, onSave }: { open: boolean; onOpenChange: (open: boolean) => void; settings: BoqSettings; setSettings: (s: BoqSettings) => void; onSave: () => void }) {
   const [chargeLabel, setChargeLabel] = useState("");

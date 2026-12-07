@@ -17,7 +17,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Vendor } from "@shared/schema";
 
 interface QuoteTemplate { id: string; name: string; categoryId: string; }
-interface Project { id: string; project_name?: string; name?: string; }
+interface Project { id: string; projectName?: string; project_name?: string; name?: string; }
 interface VendorCategory { id: string; name: string; children?: VendorCategory[]; }
 
 const schema = z.object({
@@ -56,7 +56,9 @@ export default function InviteVendorDialog({ vendor, open, onOpenChange, initial
   });
 
   const { data: projects = [] } = useQuery<Project[]>({
-    queryKey: ["/api/projects"],
+    queryKey: ["/api/projects", initialDocument ? "boq-rfq" : "rfq"],
+    queryFn: async () => (await apiRequest("GET", initialDocument
+      ? "/api/projects?feature=boq_estimation" : "/api/projects")).json(),
     enabled: open,
   });
 
@@ -282,7 +284,7 @@ export default function InviteVendorDialog({ vendor, open, onOpenChange, initial
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Project</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select onValueChange={field.onChange} value={field.value} disabled={!!initialProjectId && !!initialDocument}>
                       <FormControl>
                         <SelectTrigger>
                           <FolderOpen className="h-4 w-4 mr-2 text-muted-foreground" />

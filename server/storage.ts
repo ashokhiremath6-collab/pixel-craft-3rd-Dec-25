@@ -4490,6 +4490,11 @@ export class DBStorage implements IStorage {
           FROM progress_report_attachments pra
           WHERE pra.org_id = ${orgId}
           UNION ALL
+          -- Original BOQ sources retained for project cost estimation
+          SELECT COALESCE(pb.source_size, 0)
+          FROM project_boq_documents pb
+          WHERE pb.org_id = ${orgId}
+          UNION ALL
           -- Quote files: project_vendors → projects
           SELECT COALESCE(qf.file_size, 0)
           FROM quote_files qf

@@ -17,14 +17,16 @@ import { BoqError, readBoqWorkspace, saveBoqDocument, saveBoqSettings, createBoq
   getBoqRevisions, proposeBoqMatches, type BoqScope } from "./service";
 
 type SaveFile = (buffer: Buffer, name: string, userId: string, mime: string, orgId?: string) => Promise<string>;
-type StagedSource = { token: string; path: string; name: string; projectId: string; orgId: string; expires: number };
+type StagedSource = { token: string; path: string; name: string; size: number; projectId: string; orgId: string; expires: number };
 
-export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile, checkStorage: (orgId: string, bytes: number) => Promise<void>) {
+export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile, checkStorage: (orgId: string, bytes: number) => Promise<void>,
+  handleLimitError?: (res: any, error: unknown) => boolean) {
   const router = Router({ mergeParams: true });
   const run = (handler: (req: any, res: any, scope: BoqScope) => Promise<any>) =>
     async (req: any, res: any) => {
       try { await handler(req, res, req.boqScope); }
       catch (error: any) {
+        if (handleLimitError?.(res, error)) return;
         const status = error instanceof BoqError || error instanceof VendorProjectAssignmentError
           ? error.status : error instanceof ZodError ? 400 : error.code === "23505" ? 409 : 500;
         res.status(status).json({ error: status === 500 ? "BOQ processing failed. Please retry or contact your workspace administrator." :
@@ -41,7 +43,7 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
           !context.accessibleProjectIds.has(projectId) || !hasFeatureOnProject(context, projectId, "boq_estimation")) {
         return res.status(403).json({ error: "BOQ & Cost Estimation is not enabled for this project." });
       }
-      req.boqScope = { orgId, projectId, userId: req.user.id,
+      req.boqScope = { orgId, projectId, userId: req.user.id, role: context.role,
         userName: [req.user.firstName, req.user.lastName].filter(Boolean).join(" ") || req.user.email || "Workspace member" };
       next();
     } catch { res.status(500).json({ error: "Unable to verify BOQ project access." }); }
@@ -53,7 +55,10 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
     next();
   }), run(async (req, res, scope) => {
     if (!req.file) throw new BoqError("Choose a BOQ file to upload.");
-    await checkStorage(scope.orgId, req.file.size);
+    const previous: StagedSource[] = req.session.boqSources ?? [];
+    const active = previous.filter(source => source.expires > Date.now() && source.orgId === scope.orgId);
+    if (active.length >= 10) throw new BoqError("Save your pending BOQ uploads before uploading more files.", 429);
+    await checkStorage(scope.orgId, req.file.size + active.reduce((sum, source) => sum + (source.size ?? 0), 0));
     const workspace = await readBoqWorkspace(scope);
     const result = await extractBoqDocument(req.file, workspace.categories);
     const directory = parseObjectPath(new ObjectStorageService().getPrivateObjectDir());
@@ -63,16 +68,21 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
       resumable: false, metadata: { contentType: req.file.mimetype || "application/octet-stream" },
     });
     const staged: StagedSource = {
-      token: randomUUID(), path: `/${directory.bucketName}/${key}`, name,
+      token: randomUUID(), path: `/${directory.bucketName}/${key}`, name, size: req.file.size,
       projectId: scope.projectId, orgId: scope.orgId, expires: Date.now() + 60 * 60 * 1000,
     };
-    const previous: StagedSource[] = req.session.boqSources ?? [];
-    const expired = previous.filter(source => source.expires <= Date.now());
+    // Grace period prevents an expiring ticket from deleting a source while a
+    // concurrent save is committing. Never delete an already retained original.
+    const cleanupBefore = Date.now() - 24 * 60 * 60 * 1000;
+    const expired = previous.filter(source => source.expires <= cleanupBefore);
     for (const source of expired) {
+      const [retained] = await db.select({ id: projectBoqDocuments.id }).from(projectBoqDocuments)
+        .where(eq(projectBoqDocuments.sourcePath, source.path)).limit(1);
+      if (retained) continue;
       const location = parseObjectPath(source.path);
       await objectStorageClient.bucket(location.bucketName).file(location.objectName).delete({ ignoreNotFound: true });
     }
-    req.session.boqSources = [...previous.filter(source => source.expires > Date.now()), staged];
+    req.session.boqSources = [...previous.filter(source => source.expires > cleanupBefore), staged];
     res.json({ ...result, sourceToken: staged.token, sourceName: name });
   }));
   router.post("/documents", run(async (req, res, scope) => {
@@ -86,8 +96,14 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
   }));
   router.put("/settings", run(async (req, res, scope) => res.json(await saveBoqSettings(scope, req.body))));
   router.post("/snapshots", run(async (req, res, scope) => {
-    const { title } = z.object({ title: z.string().trim().min(1).max(300) }).parse(req.body);
-    res.status(201).json(await createBoqSnapshot(scope, title));
+    const { title, expectedSettingsVersion, expectedRevisions } = z.object({
+      title: z.string().trim().min(1).max(300),
+      expectedSettingsVersion: z.number().int().min(0),
+      expectedRevisions: z.record(z.number().int().min(1)),
+    }).parse(req.body);
+    res.status(201).json(await createBoqSnapshot(scope, title, {
+      settingsVersion: expectedSettingsVersion, revisions: expectedRevisions,
+    }));
   }));
   router.get("/documents/:id/revisions", run(async (req, res, scope) => {
     const values = await getBoqRevisions(scope, req.params.id);
@@ -126,16 +142,28 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
     res.json({ linked: true });
   }));
   router.post("/documents/:id/rfq", run(async (req, res, scope) => {
-    const { itemIds } = z.object({ itemIds: z.array(z.string()).min(1).max(1000) }).parse(req.body);
+    const { itemIds, expectedRevision } = z.object({
+      itemIds: z.array(z.string()).min(1).max(1000), expectedRevision: z.number().int().positive().optional(),
+    }).parse(req.body);
     const workspace = await readBoqWorkspace(scope);
     const document = workspace.documents.find(doc => doc.id === req.params.id);
     if (!document) throw new BoqError("BOQ not found.", 404);
+    if (expectedRevision !== undefined && document.currentRevision !== expectedRevision) {
+      throw new BoqError("This BOQ changed since review. Refresh before generating its RFQ.", 409);
+    }
     const items = document.current.payload.items.filter(item => itemIds.includes(item.id));
     if (new Set(itemIds).size !== items.length) throw new BoqError("Choose items from this BOQ only.");
     const workbook = await renderBoqExport({ ...workspace, documents: [{
       ...document, current: { ...document.current, payload: { ...document.current.payload, items } },
     }] }, "unpriced", "xlsx");
     const name = `${document.number.replace(/[^\w-]/g, "_")}-RFQ.xlsx`;
+    if (req.query.download === "1") {
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.send(workbook);
+      return;
+    }
     const objectPath = await saveRfqFile(workbook, name, scope.userId, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", scope.orgId);
     res.json({ path: objectPath, name, projectId: scope.projectId });
   }));

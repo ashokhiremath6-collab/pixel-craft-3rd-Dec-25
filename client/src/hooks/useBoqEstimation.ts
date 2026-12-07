@@ -7,6 +7,8 @@ export type BoqWorkspace = {
   project: { id: string; projectName: string };
   documents: BoqDocumentView[]; categories: VendorCategory[]; vendors: Vendor[];
   quotations: BoqQuote[]; settings: BoqSettings; settingsVersion: number;
+  suggestedMatches: Array<{ documentId: string; quoteId: string; score: number }>;
+  canSendRfq: boolean;
   summary: BoqSummary;
   snapshots: Array<{ id: string; title: string; authorName: string; createdAt: string; payload: { summary: BoqSummary } }>;
 };
@@ -26,13 +28,24 @@ export function useBoqEstimation(projectId: string) {
     ...workspace,
     saveDocument: (document: BoqDocumentInput) => send<BoqDocumentView>("/documents", document),
     saveSettings: (settings: BoqSettings) => send<BoqSettings>("/settings", settings, "PUT"),
-    createSnapshot: (title: string) => send<{ id: string }>("/snapshots", { title }),
+    createSnapshot: (title: string) => {
+      if (!workspace.data) return Promise.reject(new Error("Load the estimate before approving a snapshot."));
+      return send<{ id: string }>("/snapshots", {
+        title, expectedSettingsVersion: workspace.data.settingsVersion,
+        expectedRevisions: Object.fromEntries(workspace.data.documents.map(doc => [doc.id, doc.currentRevision])),
+      });
+    },
     getRevisions: async (id: string): Promise<BoqRevision[]> => (await apiRequest("GET", `${base}/documents/${id}/revisions`)).json(),
     matchQuotations: (id: string, quoteIds: string[]) => send<{
       proposals: Array<{ lineId: string; quote: BoqQuote; score: number; warnings: string[] }>;
       unmatched: BoqQuote[];
     }>(`/documents/${id}/matches`, { quoteIds }),
-    generateRfq: (id: string, itemIds: string[]) => send<{ path: string; name: string; projectId: string }>(`/documents/${id}/rfq`, { itemIds }),
+    generateRfq: (id: string, itemIds: string[]) => send<{ path: string; name: string; projectId: string }>(`/documents/${id}/rfq`, {
+      itemIds, expectedRevision: workspace.data?.documents.find(doc => doc.id === id)?.currentRevision,
+    }),
+    downloadRfq: async (id: string, itemIds: string[]) => (await apiRequest("POST", `${base}/documents/${id}/rfq?download=1`, {
+      itemIds, expectedRevision: workspace.data?.documents.find(doc => doc.id === id)?.currentRevision,
+    })).blob(),
     upload: async (file: File): Promise<{ sourceToken: string; sourceName: string; items: BoqLine[]; warnings: string[] }> => {
       const form = new FormData(); form.append("file", file);
       const response = await fetch(`${base}/upload`, { method: "POST", credentials: "include", body: form });

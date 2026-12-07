@@ -277,7 +277,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.use(enforceExternalAgencyAccess);
-  if (BOQ_ESTIMATION_READY) registerBoqEstimationRoutes(app, uploadToObjectStorage, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
+  if (BOQ_ESTIMATION_READY) registerBoqEstimationRoutes(app, uploadToObjectStorage,
+    (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes), handleLimitError);
   registerRenderWorkspaceRoutes(app, (orgId, bytes) => checkOrgLimit(orgId, "storageGb", bytes));
 
   // Object Storage endpoints for permanent file storage

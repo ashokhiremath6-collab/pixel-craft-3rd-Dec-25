@@ -1,10 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as XLSX from "xlsx";
 import mammoth from "mammoth";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import os from "node:os";
+import { convertBoqOffice } from "./officeConversion";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { extractPdfText } from "../pdfText";
@@ -31,12 +28,10 @@ export async function extractBoqDocument(
   } else if (extension === ".docx") {
     text = (await mammoth.extractRawText({ buffer: file.buffer })).value;
   } else if (extension === ".doc") {
-    const folder = await mkdtemp(path.join(os.tmpdir(), "boq-word-"));
-    try {
-      const input = path.join(folder, "source.doc");
-      await writeFile(input, file.buffer);
-      text = (await promisify(execFile)("antiword", [input], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 })).stdout;
-    } finally { await rm(folder, { recursive: true, force: true }); }
+    // LibreOffice is already an explicit runtime dependency of this project;
+    // unlike a development-only antiword binary it is present after publishing.
+    const converted = await convertBoqOffice(file.buffer, "txt");
+    text = converted.toString("utf8");
   } else if (extension === ".pdf") {
     text = await extractPdfText(file.buffer);
     scanned = text.trim().length < 30;

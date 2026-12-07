@@ -15,6 +15,7 @@ export const projectBoqDocuments = pgTable("project_boq_documents", {
   currentRevision: integer("current_revision").notNull().default(1),
   sourcePath: text("source_path"),
   sourceName: text("source_name"),
+  sourceSize: integer("source_size").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, table => ({
   uniqueNumber: uniqueIndex("project_boq_number_unique").on(table.orgId, table.projectId, table.number),

@@ -1,8 +1,7 @@
 import { z } from "zod";
 
-// The module is isolated from normal app use until its paused validation is
-// finished. This lets unrelated fixes be published without exposing draft work.
-export const BOQ_ESTIMATION_READY = false;
+// Shared rollout gate keeps navigation, page routing and API availability in sync.
+export const BOQ_ESTIMATION_READY = true;
 
 const amount = z.number().finite().min(0).max(1_000_000_000);
 const text = z.string().max(8000);
@@ -31,6 +30,7 @@ export const boqLineSchema = z.object({
   manualRate: amount.nullable().default(null),
   rateSource: z.enum(["none", "designer", "lowest", "average", "preferred", "manual"]).default("none"),
   preferredVendorId: z.string().default(""),
+  preferredQuoteKey: z.string().max(300).default(""),
   gstPercent: z.number().min(0).max(100).nullable().default(null),
   discountPercent: z.number().min(0).max(100).default(0),
   discountAmount: amount.default(0),
@@ -54,10 +54,24 @@ export const boqSettingsSchema = z.object({
     amount, gstPercent: z.number().min(0).max(100).default(0),
   })).max(100).default([]),
   expectedVersion: z.number().int().min(0).optional(),
-});
+}).refine(value => new Set(value.charges.map(charge => charge.id)).size === value.charges.length,
+  { message: "Each additional charge must have a distinct ID.", path: ["charges"] });
 export type BoqLine = z.infer<typeof boqLineSchema>;
 export type BoqQuote = z.infer<typeof boqQuoteSchema>;
 export type BoqDocumentInput = z.infer<typeof boqDocumentInputSchema>;
+export function boqPayloadSignature(payload: BoqDocumentInput): string {
+  const { id: _id, expectedRevision: _revision, ...content } = payload;
+  const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, canonical(item)]));
+    }
+    return value;
+  };
+  // JSONB does not retain insertion order. Serialization order is not an edit.
+  return JSON.stringify(canonical(content));
+}
 export type BoqSettings = z.infer<typeof boqSettingsSchema>;
 export type BoqRevision = {
   id: string; documentId: string; revision: number; authorId: string;
@@ -81,6 +95,12 @@ export function comparableBoqQuote(line: BoqLine, quote: BoqQuote) {
     quote.priceBasis !== "unconfirmed" && (quote.priceBasis !== "inclusive" || line.gstPercent !== null);
   return line.kind === "item" && !!line.unit && normalizedBoqUnit(line.unit) === normalizedBoqUnit(quote.unit);
 }
+function preferredOffer(line: BoqLine, quotes: BoqQuote[]) {
+  const matches = quotes.filter(quote => quote.vendorId === line.preferredVendorId &&
+    (!line.preferredQuoteKey || `${quote.quoteId}:${quote.quoteItemId ?? ""}` === line.preferredQuoteKey));
+  // A vendor alone is not sufficient when they supplied several quotations.
+  return matches.length === 1 ? matches[0] : null;
+}
 export function selectedBoqRate(line: BoqLine): number | null {
   if (line.rateSource === "manual") return line.manualRate;
   if (line.rateSource === "designer") return line.designerRate;
@@ -90,10 +110,27 @@ export function selectedBoqRate(line: BoqLine): number | null {
   if (line.rateSource === "lowest" && valid.length) return Math.min(...valid.map(rate));
   if (line.rateSource === "average" && valid.length) return valid.reduce((sum, quote) => sum + rate(quote), 0) / valid.length;
   if (line.rateSource === "preferred") {
-    const quote = valid.find(quote => quote.vendorId === line.preferredVendorId);
+    const quote = preferredOffer(line, valid);
     return quote ? rate(quote) : null;
   }
   return null;
+}
+export function selectedBoqQuotes(line: BoqLine): BoqQuote[] {
+  const valid = line.quotes.filter(quote => comparableBoqQuote(line, quote));
+  if (line.rateSource === "preferred") {
+    const selected = preferredOffer(line, valid);
+    return selected ? [selected] : [];
+  }
+  if (line.rateSource === "average") return valid;
+  if (line.rateSource === "lowest") {
+    const rate = selectedBoqRate(line);
+    return valid.filter(quote => {
+      const effective = quote.lumpSum && quote.priceBasis === "inclusive"
+        ? quote.rate / (1 + (line.gstPercent ?? 0) / 100) : quote.rate;
+      return effective === rate;
+    });
+  }
+  return [];
 }
 function cents(value: number) {
   const result = Math.round((value + Number.EPSILON) * 100);
@@ -139,7 +176,7 @@ export function calculateBoqEstimate(documents: Array<{ id: string; status: stri
     if (line.quantity === null) warnings.push(`${line.itemNumber || line.description}: quantity not specified.`);
     if (result.rate === null && line.rateSource !== "none") warnings.push(`${line.description}: selected rate is unavailable or not technically reviewed.`);
     if (result.quotationBased && line.kind === "lump_sum") {
-      const quotes = line.quotes.filter(quote => comparableBoqQuote(line, quote));
+      const quotes = selectedBoqQuotes(line);
       for (const quote of quotes) {
         const key = quote.quoteId;
         if (seenLumpSums.has(key)) throw new Error("A lump-sum quotation cannot be counted against multiple BOQ lines.");
