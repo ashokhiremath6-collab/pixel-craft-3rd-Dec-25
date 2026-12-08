@@ -252,4 +252,56 @@ describe("scheduling workspace browser regressions", () => {
     expect(patchRequests[1].body.changes[0].changes).toMatchObject({ remarks: "Updated while saving" });
     await act(async () => patchRequests[1].resolve(json(workspace(task({ revision: 2, category: "Cabinetry", remarks: "Updated while saving" })))));
   });
+
+  it("groups timeline tasks into collapsible phase and category summary rows with expand/collapse all", async () => {
+    const multiPhaseWorkspace = {
+      ...workspace(),
+      tasks: [
+        task({ id: "t1", rowIndex: 1, name: "Brief & Concept", phase: "Design & Approvals", category: "Design", startDate: "2026-06-01", endDate: "2026-06-10", progressPercentage: "100" }),
+        task({ id: "t2", rowIndex: 2, name: "Demolition Work", phase: "Site Execution", category: "Civil", startDate: "2026-06-12", endDate: "2026-06-22", progressPercentage: "40" }),
+      ],
+      categories: ["Design", "Civil"],
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/scheduling/projects")) return json([{ id: "p1", projectName: "Studio" }]);
+      if (url === "/api/scheduling/p1") return json(multiPhaseWorkspace);
+      if (url === "/api/schedules/project/p1") return json([]);
+      return json({}, 404);
+    });
+    renderWorkspace();
+    await screen.findByText("Brief & Concept");
+    fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
+
+    // Defaults to Group by phase, collapsed when multiple phases exist
+    const designGroup = await screen.findByRole("button", { name: /Design & Approvals/i });
+    const siteGroup = screen.getByRole("button", { name: /Site Execution/i });
+    expect(designGroup.getAttribute("aria-expanded")).toBe("false");
+    expect(siteGroup.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Brief & Concept")).toBeNull();
+    expect(screen.queryByText("Demolition Work")).toBeNull();
+
+    // Expanding a single phase reveals only its tasks
+    fireEvent.click(designGroup);
+    expect(designGroup.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Brief & Concept")).toBeTruthy();
+    expect(screen.queryByText("Demolition Work")).toBeNull();
+
+    // Expand all reveals remaining groups, then Collapse all folds them back
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getByText("Demolition Work")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByText("Brief & Concept")).toBeNull();
+    expect(screen.queryByText("Demolition Work")).toBeNull();
+
+    // Group by category shows category summary rows
+    fireEvent.change(screen.getByLabelText("Group timeline"), { target: { value: "category" } });
+    expect(await screen.findByRole("button", { name: /Design/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Civil/i })).toBeTruthy();
+
+    // Flat list shows all tasks directly
+    fireEvent.change(screen.getByLabelText("Group timeline"), { target: { value: "source" } });
+    expect(await screen.findByText("Brief & Concept")).toBeTruthy();
+    expect(screen.getByText("Demolition Work")).toBeTruthy();
+  });
 });

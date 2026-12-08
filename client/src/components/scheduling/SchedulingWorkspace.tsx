@@ -14,7 +14,7 @@ import {
 } from "@shared/scheduling";
 import type { ScheduleChange, SchedulePatch, ScheduleWorkspace as Workspace } from "@shared/scheduling";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import Timeline from "./Timeline";
+import Timeline, { type TimelineGroupMode } from "./Timeline";
 import "./scheduling.css";
 
 type ProjectOption = { id: string; projectName: string };
@@ -94,7 +94,9 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
   const [reasonModal, setReasonModal] = useState<{ changes: ScheduleChange[]; reason: string; undoBatch?: UndoBatch; originalDrafts?: Record<string, SchedulePatch> } | null>(null);
   const [timelineZoom, setTimelineZoom] = useState<"week" | "month">("week");
   const [timelineCategory, setTimelineCategory] = useState("");
-  const [timelineGroup, setTimelineGroup] = useState<"source" | "category">("source");
+  const [timelineGroup, setTimelineGroup] = useState<TimelineGroupMode>("phase");
+  const [timelineExpandCmd, setTimelineExpandCmd] = useState<{ mode: "expand" | "collapse"; seq: number } | null>(null);
+  const [timelineGroupSummary, setTimelineGroupSummary] = useState({ totalGroups: 0, expandedCount: 0 });
   const [openMenu, setOpenMenu] = useState<"export" | "more" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
@@ -859,8 +861,8 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
               <AlertRows tasks={tasks} today={today} interval={interval} onTask={openTask} />
             </section>}
             {tab === "Timeline" && <section className="sched-pane sched-timeline">
-              <div className="sched-section-heading"><div><span className="sched-eyebrow">READ-ONLY · SAME PROJECT TASKS</span><h2>Project timeline</h2><p>Planned dates, actual activity, current forecast, and the baseline delay in one view.</p></div><div className="sched-timeline-controls"><select aria-label="Group timeline" value={timelineGroup} onChange={event => setTimelineGroup(event.target.value as "source" | "category")}><option value="source">Source order</option><option value="category">Group by category</option></select><select aria-label="Filter timeline category" value={timelineCategory} onChange={event => setTimelineCategory(event.target.value)}><option value="">All categories</option>{unique(tasks.map(task => task.category)).map(value => <option key={value} value={value}>{value}</option>)}</select><button className={timelineZoom === "week" ? "selected" : ""} onClick={() => setTimelineZoom("week")}>Weeks</button><button className={timelineZoom === "month" ? "selected" : ""} onClick={() => setTimelineZoom("month")}>Months</button></div></div>
-              <Timeline tasks={tasks.filter(task => rowKind(task) === "task" && (!timelineCategory || task.category === timelineCategory))} today={today} zoom={timelineZoom} groupBy={timelineGroup} interval={interval} />
+              <div className="sched-section-heading"><div><span className="sched-eyebrow">READ-ONLY · SAME PROJECT TASKS</span><h2>Project timeline</h2><p>Planned dates, actual activity, current forecast, and the baseline delay in one view.</p></div><div className="sched-timeline-controls"><select aria-label="Group timeline" value={timelineGroup} onChange={event => setTimelineGroup(event.target.value as TimelineGroupMode)}><option value="phase">Group by phase</option><option value="category">Group by category</option><option value="source">Flat list (source order)</option></select><select aria-label="Filter timeline category" value={timelineCategory} onChange={event => setTimelineCategory(event.target.value)}><option value="">All categories</option>{unique(tasks.map(task => task.category)).map(value => <option key={value} value={value}>{value}</option>)}</select>{timelineGroup !== "source" && timelineGroupSummary.totalGroups > 0 && <button type="button" onClick={() => setTimelineExpandCmd(current => ({ mode: timelineGroupSummary.expandedCount < timelineGroupSummary.totalGroups ? "expand" : "collapse", seq: (current?.seq || 0) + 1 }))}>{timelineGroupSummary.expandedCount < timelineGroupSummary.totalGroups ? "Expand all" : "Collapse all"}</button>}<button className={timelineZoom === "week" ? "selected" : ""} onClick={() => setTimelineZoom("week")}>Weeks</button><button className={timelineZoom === "month" ? "selected" : ""} onClick={() => setTimelineZoom("month")}>Months</button></div></div>
+              <Timeline tasks={tasks.filter(task => rowKind(task) === "task" && (!timelineCategory || task.category === timelineCategory))} today={today} zoom={timelineZoom} groupBy={timelineGroup} interval={interval} expandCommand={timelineExpandCmd} onExpandedSummaryChange={summary => setTimelineGroupSummary(prev => prev.totalGroups === summary.totalGroups && prev.expandedCount === summary.expandedCount ? prev : summary)} />
             </section>}
           </>}
       </Fragment>}
