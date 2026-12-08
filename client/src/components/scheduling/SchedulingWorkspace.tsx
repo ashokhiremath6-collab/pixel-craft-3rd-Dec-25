@@ -495,8 +495,8 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
   };
   const lockBaseline = async () => {
     if (!requireSettled()) return;
-    if (!window.confirm("Lock the current planned dates as the project baseline?")) return;
-    try { await apiRequest("POST", `${API}/${projectId}/baseline`, { action: "lock", confirmed: true }); await refreshWorkspace(); setMessage("Baseline locked."); }
+    if (!window.confirm("Lock the signed-off planned dates? After locking, any change to a planned date will ask for a reason.")) return;
+    try { await apiRequest("POST", `${API}/${projectId}/baseline`, { action: "lock", confirmed: true }); await refreshWorkspace(); setMessage("Planned dates locked. Future date changes will ask for a reason."); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Baseline could not be locked."); }
   };
   const loadHistory = async () => {
@@ -725,6 +725,9 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
                 <span className="sched-save-state is-saved"><Check size={14} /> Saved</span>}
             <button className="sched-quiet-button" onClick={() => void undo()} disabled={!canEdit || inFlightSaveRef.current} title={dirtyCount > 0 ? "Discard unsaved edits" : "Undo the latest saved schedule change"}><Undo2 size={15} /> Undo</button>
             <button className="sched-quiet-button" onClick={resetView} title="Return to Simple View, clear filters and restore original order"><RefreshCw size={15} /> Reset view</button>
+            {tasks.length > 0 && (schedule?.baselineLockedAt
+              ? <span className="sched-lock-badge" title="Signed-off dates are locked; changing a planned date requires a reason"><LockKeyhole size={13} /> Dates locked</span>
+              : canEdit && <button type="button" className="sched-quiet-button" onClick={() => void lockBaseline()} disabled={actionsBlocked} title="Lock planned dates after sign-off so future date changes require a reason"><LockKeyhole size={14} /> Lock dates</button>)}
           </div>
         </div>
         {message && <div className="sched-message" role="status">{message}<button onClick={() => setMessage("")} aria-label="Dismiss message"><X size={15} /></button></div>}

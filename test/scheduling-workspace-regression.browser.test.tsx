@@ -119,6 +119,29 @@ describe("scheduling workspace browser regressions", () => {
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
   });
+  it("shows Lock dates in the top bar and switches to Dates locked once signed off", async () => {
+    const original = fetchMock.getMockImplementation()!;
+    let locked = false;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/scheduling/p1/baseline" && init?.method === "POST") {
+        locked = true;
+        return json({ locked: true });
+      }
+      if (url === "/api/scheduling/p1") {
+        return json({
+          ...workspace(),
+          schedules: [{ id: "s1", status: "active", baselineLockedAt: locked ? "2026-12-08T10:00:00.000Z" : null }],
+        });
+      }
+      return original(input, init);
+    });
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: "Lock dates" }));
+    expect(await screen.findByText("Dates locked")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Lock dates" })).toBeNull();
+  });
   it("offers a downloadable blank copy and a working file picker before a checklist is loaded", async () => {
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.stubGlobal("URL", class extends URL {
