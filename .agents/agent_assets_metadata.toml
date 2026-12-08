@@ -136,3 +136,17 @@ mtime_ms = 1796663119359
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/d62270bb-86ac-464d-947d-2c1893573640/6a4511dd-449e-42bd-899c-b9ce0d7d3616"
 storage_version_token = "1796663200857862"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "OQKMk48NtMEmu80-Oagto"
+uri = "file://generated-artifacts/timeline-populated-example.html"
+type = "html"
+title = "Project Timeline (Gantt) — Populated Example"
+description = "Interactive preview of the exact current Timeline tab populated with sample Little Gibbs tasks (completed, in-progress, overdue, and upcoming), including Weeks/Months zoom and category filtering."
+logical_id = "b8f3457d-6925-4bda-bbf2-0301ef44335e"
+content_hash = "sha256:258f2ef8a3011a08bbcf5de4285b51f87cb355ad3e00e51ad0cfa153ed867b54"
+size = 17277
+mtime_ms = 1796725487635
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/b8f3457d-6925-4bda-bbf2-0301ef44335e/d4b7f4a1-6a63-4cf1-be8e-c7dd14918880"
+storage_version_token = "1796725498793952"
+content_type = "text/html"
