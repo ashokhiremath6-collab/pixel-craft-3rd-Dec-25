@@ -22,6 +22,7 @@ import { BoqQuoteReview } from "@/components/boq-estimation/BoqQuoteReview";
 import { BoqHistoryDialog } from "@/components/boq-estimation/BoqHistoryDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BoqComparisonTable } from "@/components/boq-estimation/BoqComparisonTable";
+import { BoqTenderingPanel } from "@/components/boq-estimation/BoqTenderingPanel";
 
 type ProjectOption = { id: string; projectName: string; clientName?: string };
 type MatchProposal = { lineId: string; quote: BoqQuote; score: number; warnings: string[] };
@@ -99,6 +100,9 @@ export default function BoqEstimationPage() {
   const [exportMode, setExportMode] = useState<ExportMode>("consolidated");
   const [exportFormat, setExportFormat] = useState<"xlsx" | "pdf">("xlsx");
   const [exportSnapshot, setExportSnapshot] = useState("");
+  const [workspaceTab, setWorkspaceTab] = useState<"estimate" | "tendering">("estimate");
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
 
   useEffect(() => {
     if (selectedDoc) setDraft(current => current?.id === selectedDoc.id ? current : {
@@ -131,6 +135,7 @@ export default function BoqEstimationPage() {
     setStatusFilter("all");
     setRevisionFilter("all");
     setExpandedEstimateGroups(new Set());
+    setWorkspaceTab("estimate");
   }, [projectId]);
   useEffect(() => { if (workspace && !settingsOpen) setSettingsDraft({ ...workspace.settings, expectedVersion: workspace.settingsVersion, charges: workspace.settings.charges.map(c => ({ ...c })) }); }, [projectId, workspace?.project.id, workspace?.settingsVersion, settingsOpen]);
 
@@ -342,9 +347,38 @@ export default function BoqEstimationPage() {
       </AlertDescription></Alert>}
       {draft && !preview && <Alert variant="destructive"><AlertDescription>The draft estimate cannot be calculated. Review line items for duplicate lump-sum offers or invalid amounts. Your edits are retained.</AlertDescription></Alert>}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
-        <div className="flex items-center gap-2"><span className="text-sm font-semibold">{workspace.project.projectName}</span><Badge variant="secondary">{documents.filter(d => d.status !== "archived").length} active BOQs</Badge><span className="hidden text-xs text-muted-foreground sm:inline">{workspace.categories.length} shared vendor categories</span></div>
-        <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={hasUnsavedDocumentEdits || !!busy} title={hasUnsavedDocumentEdits ? "Save or discard edits before creating a snapshot" : undefined} onClick={createSnapshot}><Clock3 className="mr-1.5 h-4 w-4" />Save snapshot</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">{workspace.project.projectName}</span>
+          <Badge variant="secondary">{documents.filter(d => d.status !== "archived").length} active BOQs</Badge>
+          <span className="hidden text-xs text-muted-foreground sm:inline">{workspace.categories.length} shared vendor categories</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border bg-muted/50 p-0.5" role="tablist" aria-label="BOQ workflow stages">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceTab === "estimate"}
+              onClick={() => setWorkspaceTab("estimate")}
+              className={`rounded px-3 py-1.5 text-xs font-medium transition-colors ${workspaceTab === "estimate" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              1. BOQ &amp; Estimate
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceTab === "tendering"}
+              onClick={() => setWorkspaceTab("tendering")}
+              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition-colors ${workspaceTab === "tendering" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              2. Tendering &amp; Quotes
+              {selectedDoc && (workspace.tenders?.[selectedDoc.id]?.invitedCount ?? 0) > 0 && (
+                <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                  {workspace.tenders?.[selectedDoc.id]?.quotedVendorCount ?? 0}/{workspace.tenders?.[selectedDoc.id]?.invitedCount ?? 0}
+                </Badge>
+              )}
+            </button>
+          </div>
+          <Button variant="outline" size="sm" disabled={hasUnsavedDocumentEdits || !!busy} title={hasUnsavedDocumentEdits ? "Save or discard edits before creating a snapshot" : undefined} onClick={createSnapshot}><Clock3 className="mr-1.5 h-4 w-4" />Save snapshot</Button>
           <Button variant="outline" size="sm" onClick={() => selectedDoc ? void openHistory(selectedDoc) : setNotice("Select a BOQ to inspect its revision history.")} disabled={!documents.length}><RefreshCw className="mr-1.5 h-4 w-4" />Revisions</Button>
         </div>
       </div>
@@ -356,7 +390,10 @@ export default function BoqEstimationPage() {
           <label className="relative block"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search title, item or specification" className="pl-9" /></label>
           <div className="grid grid-cols-2 gap-2"><Select value={categoryFilter} onValueChange={setCategoryFilter}><SelectTrigger aria-label="Filter by category"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map(c => <SelectItem key={c.id} value={c.id}>{c.parentId ? `↳ ${c.name}` : c.name}</SelectItem>)}</SelectContent></Select><Select value={roomFilter} onValueChange={setRoomFilter}><SelectTrigger aria-label="Filter by room"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All rooms</SelectItem>{rooms.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent></Select><Select value={authorFilter} onValueChange={setAuthorFilter}><SelectTrigger aria-label="Filter by designer"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All designers</SelectItem>{Array.from(new Set(documents.map(d=>d.current.authorName))).map(author=><SelectItem key={author} value={author}>{author}</SelectItem>)}</SelectContent></Select><Select value={vendorFilter} onValueChange={setVendorFilter}><SelectTrigger aria-label="Filter by vendor"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{workspace.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger aria-label="Filter by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{["draft","review","approved","archived"].map(s=><SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select><Select value={revisionFilter} onValueChange={setRevisionFilter}><SelectTrigger aria-label="Filter by revision"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All revisions</SelectItem>{Array.from(new Set(documents.map(d=>String(d.currentRevision)))).sort((a,b)=>Number(b)-Number(a)).map(revision=><SelectItem key={revision} value={revision}>Revision {revision}</SelectItem>)}</SelectContent></Select></div>
           <div className="flex flex-wrap gap-1 rounded-md bg-muted/60 p-1" role="group" aria-label="Estimate view">{(["category", "room", "consolidated"] as const).map(mode => <button key={mode} onClick={() => setViewMode(mode)} className={`flex-1 rounded px-2 py-1.5 text-xs capitalize ${viewMode === mode ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}>{mode}</button>)}</div>
-          {documents.length === 0 ? <div className="rounded-md border border-dashed p-6 text-center"><FileText className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">No BOQs yet</p><p className="mt-1 text-xs text-muted-foreground">Upload a quantity schedule or start a reviewed document.</p></div> : filteredDocs.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No documents match these filters.</p> : <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">{filteredDocs.map(doc => <button key={doc.id} onClick={() => setSelectedId(doc.id)} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/50 ${selectedId === doc.id ? "border-primary/50 bg-primary/5" : "bg-background"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{doc.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{doc.number} · Rev {doc.currentRevision}</p></div><Badge variant={doc.status === "approved" ? "default" : "secondary"}>{doc.status}</Badge></div><div className="mt-3 flex justify-between gap-2 text-xs text-muted-foreground"><span>{doc.current.payload.items.length} lines · {doc.current.authorName}</span><span>{money(calculateBoqEstimate([{ id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items }], workspace.settings).total)}</span></div></button>)}</div>}
+          {documents.length === 0 ? <div className="rounded-md border border-dashed p-6 text-center"><FileText className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">No BOQs yet</p><p className="mt-1 text-xs text-muted-foreground">Upload a quantity schedule or start a reviewed document.</p></div> : filteredDocs.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No documents match these filters.</p> : <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">{filteredDocs.map(doc => {
+            const docTender = workspace.tenders?.[doc.id];
+            return <button key={doc.id} onClick={() => setSelectedId(doc.id)} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/50 ${selectedId === doc.id ? "border-primary/50 bg-primary/5" : "bg-background"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{doc.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{doc.number} · Rev {doc.currentRevision}</p></div><Badge variant={doc.status === "approved" ? "default" : "secondary"}>{doc.status}</Badge></div><div className="mt-3 flex justify-between gap-2 text-xs text-muted-foreground"><span>{doc.current.payload.items.length} lines · {doc.current.authorName}</span><span>{money(calculateBoqEstimate([{ id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items }], workspace.settings).total)}</span></div>{docTender && (docTender.invitedCount > 0 || docTender.selectedProjectVendorId) && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">{docTender.selectedProjectVendorId ? <Badge className="bg-emerald-600 text-[10px] text-white hover:bg-emerald-600">Quote selected</Badge> : <Badge variant="outline" className="text-[10px]">{docTender.quotedVendorCount}/{docTender.invitedCount} quoted</Badge>}</div>}</button>;
+          })}</div>}
           <div className="grid grid-cols-2 gap-2 border-t pt-3">
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Upload className="h-4 w-4" />Upload BOQ<input type="file" accept=".xlsx,.xls,.csv,.pdf,.doc,.docx" className="sr-only" onChange={e => { void startUpload(e.target.files?.[0]); e.currentTarget.value = ""; }} /></label>
             <Button variant="outline" onClick={() => document.getElementById("boq-reports")?.scrollIntoView({ behavior: "smooth", block: "start" })}><FileSpreadsheet className="mr-2 h-4 w-4" />Exports</Button>
@@ -364,14 +401,67 @@ export default function BoqEstimationPage() {
         </section>
 
         <main className="min-w-0 space-y-4">
+          {workspaceTab === "tendering" ? (
+            selectedDoc ? (
+              <BoqTenderingPanel
+                document={selectedDoc}
+                estimateTotal={calculateBoqEstimate([{ id: selectedDoc.id, status: selectedDoc.status, items: selectedDoc.current.payload.items, originalItems: selectedDoc.initial?.payload.items }], workspace.settings).total}
+                tender={workspace.tenders?.[selectedDoc.id]}
+                categories={categories}
+                vendors={workspace.vendors}
+                canSendRfq={workspace.canSendRfq}
+                busy={busy}
+                onLinkVendor={async vendorId => {
+                  await guarded("link-vendor", () => boq.linkVendor(selectedDoc.id, vendorId), () => setNotice("Vendor linked to this BOQ. You can send the BOQ via Portal or upload their quote as Rev 0."));
+                }}
+                onUploadQuote={async payload => {
+                  await guarded("upload-quote", () => boq.uploadQuoteRevision(selectedDoc.id, payload), result => setNotice(`Saved Rev ${result.revisionNumber}. Synced with Comparative Quotes.`));
+                }}
+                onLinkExistingQuote={async projectVendorId => {
+                  await guarded("link-quote", () => boq.linkExistingQuote(selectedDoc.id, projectVendorId), () => setNotice("Existing vendor quote attached to this BOQ."));
+                }}
+                onSelectQuote={async (projectVendorId, selected) => {
+                  await guarded("select-quote", () => boq.selectQuote(selectedDoc.id, projectVendorId, selected), () => setNotice(selected ? "Quote revision selected for Project Cost." : "Quote revision deselected from Project Cost."));
+                }}
+                onSendViaPortal={async vendor => {
+                  const allIds = selectedDoc.current.payload.items.map(i => i.id);
+                  if (!allIds.length) {
+                    setNotice("Add at least one BOQ line before sending via Vendor Portal.");
+                    return;
+                  }
+                  await guarded("rfq", () => boq.generateRfq(selectedDoc.id, allIds), result => {
+                    setRfqDocument({ path: result.path, name: result.name });
+                    setInviteVendor(vendor);
+                  });
+                }}
+                onDownloadUnpricedBoq={() => {
+                  window.location.href = exportHref("unpriced", "xlsx", selectedDoc.id, selectedDoc.currentRevision);
+                }}
+                quoteFileUrl={boq.quoteFileUrl}
+              />
+            ) : (
+              <Card>
+                <CardContent className="py-12 text-center">
+                  <Send className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+                  <h2 className="font-semibold">Select a saved BOQ to tender</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Choose a BOQ from the library on the left (or save your new BOQ first) to link vendors, record Rev 0 / Rev 1 / Rev 2 quotes, and pick a winner for Project Cost.
+                  </p>
+                  <Button className="mt-4" variant="outline" onClick={() => setWorkspaceTab("estimate")}>
+                    Back to BOQ &amp; Estimate
+                  </Button>
+                </CardContent>
+              </Card>
+            )
+          ) : <>
           {draft ? <section id="boq-document-editor" className="scroll-mt-4 space-y-4 rounded-lg border bg-card p-4 md:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{selectedDoc ? `Revision ${selectedDoc.currentRevision} · ${selectedDoc.current.authorName} · ${new Date(selectedDoc.current.createdAt).toLocaleDateString()}` : "New reviewed BOQ"}</p><h2 className="mt-1 text-lg font-semibold">{selectedDoc?.title ?? "Review and edit BOQ"}</h2><p className="text-xs text-muted-foreground">Draft edits are local until you explicitly save a revision.</p></div><div className="flex flex-wrap gap-2">{selectedDoc?.sourceName && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" href={boq.sourceUrl(selectedDoc.id)}><ArrowDownToLine className="mr-2 h-4 w-4" />Original</a>}{selectedDoc && <Button variant="outline" onClick={() => void openHistory(selectedDoc)}><RefreshCw className="mr-2 h-4 w-4" />History</Button>}{selectedDoc && <Button variant="outline" disabled={hasUnsavedDocumentEdits} title={hasUnsavedDocumentEdits ? "Save the edit or discard it before archiving" : "Archive document in a new revision"} onClick={() => guarded("archive", () => boq.saveDocument({ ...selectedDoc.current.payload, id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision, status: "archived" }), () => { setSelectedId(""); setDraft(null); setNotice("Document archived. Its revisions remain available."); })}><Archive className="mr-2 h-4 w-4" />Archive</Button>}<Button onClick={saveRevision} disabled={!!busy || !draft.title.trim() || !draft.number.trim()}><Save className="mr-2 h-4 w-4" />{busy === "save" ? "Saving…" : "Save revision"}</Button></div></div>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{selectedDoc ? `Revision ${selectedDoc.currentRevision} · ${selectedDoc.current.authorName} · ${new Date(selectedDoc.current.createdAt).toLocaleDateString()}` : "New reviewed BOQ"}</p><h2 className="mt-1 text-lg font-semibold">{selectedDoc?.title ?? "Review and edit BOQ"}</h2><p className="text-xs text-muted-foreground">Draft edits are local until you explicitly save a revision.</p></div><div className="flex flex-wrap gap-2">{selectedDoc && <Button variant="outline" onClick={() => setWorkspaceTab("tendering")}><Send className="mr-2 h-4 w-4" />Tender to vendors</Button>}{selectedDoc?.sourceName && <a className="inline-flex h-9 items-center rounded-md border px-3 text-sm hover:bg-muted" href={boq.sourceUrl(selectedDoc.id)}><ArrowDownToLine className="mr-2 h-4 w-4" />Original</a>}{selectedDoc && <Button variant="outline" onClick={() => void openHistory(selectedDoc)}><RefreshCw className="mr-2 h-4 w-4" />History</Button>}{selectedDoc && <Button variant="outline" disabled={hasUnsavedDocumentEdits} title={hasUnsavedDocumentEdits ? "Save the edit or discard it before archiving" : "Archive document in a new revision"} onClick={() => guarded("archive", () => boq.saveDocument({ ...selectedDoc.current.payload, id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision, status: "archived" }), () => { setSelectedId(""); setDraft(null); setNotice("Document archived. Its revisions remain available."); })}><Archive className="mr-2 h-4 w-4" />Archive</Button>}<Button onClick={saveRevision} disabled={!!busy || !draft.title.trim() || !draft.number.trim()}><Save className="mr-2 h-4 w-4" />{busy === "save" ? "Saving…" : "Save revision"}</Button></div></div>
             {uploadWarnings.length > 0 && <Alert><AlertTriangle className="h-4 w-4" /><AlertDescription><strong>Extraction needs review</strong><ul className="mt-1 list-disc pl-5">{uploadWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul></AlertDescription></Alert>}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="BOQ number"><Input value={draft.number} onChange={e => updateDraft({ number: e.target.value })} /></Field>
               <Field label="Title"><Input value={draft.title} onChange={e => updateDraft({ title: e.target.value })} /></Field>
               <Field label="Status"><Select value={draft.status} onValueChange={value => updateDraft({ status: value as BoqDocumentInput["status"] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["draft", "review", "approved", "archived"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select></Field>
-              <Field label="Category"><Select value={draft.categoryId || "none"} onValueChange={v => updateDraft({ categoryId: v === "none" ? "" : v, subcategoryId: "" })}><SelectTrigger><SelectValue placeholder="Choose from vendor master" /></SelectTrigger><SelectContent><SelectItem value="none">Not classified</SelectItem>{categories.filter(c => !c.parentId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></Field>
+              <Field label="Category"><Select value={draft.categoryId || "none"} onValueChange={v => { if (v === "__create_new__") { setNewCategoryName(""); setNewCategoryOpen(true); return; } updateDraft({ categoryId: v === "none" ? "" : v, subcategoryId: "" }); }}><SelectTrigger><SelectValue placeholder="Choose from vendor master" /></SelectTrigger><SelectContent><SelectItem value="none">Not classified</SelectItem>{categories.filter(c => !c.parentId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}<SelectItem value="__create_new__">+ Create new category…</SelectItem></SelectContent></Select></Field>
               <Field label="Subcategory"><Select value={draft.subcategoryId || "none"} onValueChange={v => updateDraft({ subcategoryId: v === "none" ? "" : v })}><SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{categoryChildren(draft.categoryId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></Field>
               <Field label="Room / area"><Input value={draft.room} onChange={e => updateDraft({ room: e.target.value })} placeholder="e.g. Living room" /></Field>
             </div>
@@ -395,6 +485,7 @@ export default function BoqEstimationPage() {
             <Select value={exportSnapshot || "live"} onValueChange={v => setExportSnapshot(v === "live" ? "" : v)}><SelectTrigger aria-label="Snapshot"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="live">Current live estimate</SelectItem>{workspace.snapshots.map(s => <SelectItem key={s.id} value={s.id}>{s.title} · {new Date(s.createdAt).toLocaleDateString()}</SelectItem>)}</SelectContent></Select>
             <Button asChild><a href={exportHref(exportMode, exportFormat, exportSnapshot ? undefined : (exportDocumentId !== "project" ? exportDocumentId : undefined), exportSnapshot ? undefined : documentOptions.find(d=>d.id===exportDocumentId)?.currentRevision, exportSnapshot || undefined)}><ArrowDownToLine className="mr-2 h-4 w-4" />Export</a></Button>
           </div>{activeSnapshot && <SavedSnapshotSummary snapshot={activeSnapshot} />}{workspace.snapshots.length > 0 && <div className="mt-3 divide-y rounded-md border">{workspace.snapshots.map(s => <button type="button" key={s.id} onClick={() => setExportSnapshot(s.id)} aria-pressed={exportSnapshot === s.id} className={`flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-sm ${exportSnapshot === s.id ? "bg-primary/5" : "hover:bg-muted/40"}`}><span><strong>{s.title}</strong><span className="ml-2 text-xs text-muted-foreground">{s.authorName} · {new Date(s.createdAt).toLocaleString()}</span></span><span className="font-medium tabular-nums">{money(s.payload.summary.total)}</span></button>)}</div>}</section>
+          </>}
         </main>
       </div>
     </>}
@@ -409,6 +500,34 @@ export default function BoqEstimationPage() {
       link.href=url;link.download=rfqDocument?.name ?? "RFQ.xlsx";link.click();
       setTimeout(()=>URL.revokeObjectURL(url),10000);
     })}>Download RFQ</Button><Button disabled={!rfqVendorChoice || !workspace?.canSendRfq} onClick={()=>{const vendor=workspace?.vendors.find(v=>v.id===rfqVendorChoice);if(vendor)setInviteVendor(vendor);}}>Continue to invite</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={newCategoryOpen} onOpenChange={setNewCategoryOpen}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Create new category</DialogTitle>
+          <DialogDescription>Add a new vendor category to this workspace and assign it to this BOQ.</DialogDescription>
+        </DialogHeader>
+        <Input
+          value={newCategoryName}
+          onChange={e => setNewCategoryName(e.target.value)}
+          placeholder="e.g. Bespoke Carpentry, Decorative Lighting"
+          autoFocus
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setNewCategoryOpen(false)}>Cancel</Button>
+          <Button
+            disabled={!!busy || !newCategoryName.trim()}
+            onClick={() => void guarded("create-category", () => boq.createCategory(newCategoryName.trim()), created => {
+              updateDraft({ categoryId: created.id, subcategoryId: "" });
+              setNewCategoryOpen(false);
+              setNewCategoryName("");
+              setNotice(`Category "${created.name}" created and selected.`);
+            })}
+          >
+            Create category
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>;
 }
 

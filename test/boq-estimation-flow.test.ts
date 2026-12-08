@@ -58,7 +58,7 @@ vi.mock("../server/objectStorage", async () => {
 
 import { db, pool } from "../server/db";
 import { registerBoqEstimationRoutes } from "../server/boqEstimation/routes";
-import { projects, vendors, vendorCategories, projectVendors, boq,
+import { projects, vendors, vendorCategories, projectVendors, quoteFiles, activityLog, boq,
   projectBoqDocuments, projectBoqRevisions, projectBoqSettings, projectBoqSnapshots } from "../shared/schema";
 
 const integration = process.env.RUN_BOQ_INTEGRATION === "1" ? describe : describe.skip;
@@ -100,9 +100,12 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
     await db.delete(projectBoqSnapshots).where(inArray(projectBoqSnapshots.orgId, fixture.orgs));
     await db.delete(projectBoqSettings).where(inArray(projectBoqSettings.orgId, fixture.orgs));
     await db.delete(projectBoqDocuments).where(inArray(projectBoqDocuments.orgId, fixture.orgs));
+    await db.delete(activityLog).where(inArray(activityLog.orgId, fixture.orgs));
+    await db.delete(quoteFiles).where(inArray(quoteFiles.orgId, fixture.orgs));
     await db.delete(boq).where(eq(boq.id, ids.quoteItem));
-    await db.delete(projectVendors).where(eq(projectVendors.id, ids.quote));
-    await db.delete(vendors).where(eq(vendors.id, ids.vendor));
+    await db.delete(projectVendors).where(inArray(projectVendors.orgId, fixture.orgs));
+    await db.delete(vendors).where(inArray(vendors.orgId, fixture.orgs));
+    await db.delete(vendorCategories).where(inArray(vendorCategories.orgId, fixture.orgs));
     await db.delete(vendorCategories).where(eq(vendorCategories.id, ids.category));
     await db.delete(projects).where(inArray(projects.id, fixture.projectIds));
     await pool.end();
@@ -185,5 +188,73 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
     const oldSource = await request(app).post(`/api/boq-estimation/projects/${fixture.projectIds[1]}/documents`)
       .set({ "x-test-org": fixture.orgs[1] }).send(initial);
     expect(oldSource.status).toBe(400);
+
+    // Inline category creation (and case-insensitive deduplication)
+    const createdCat = await request(app).post(`${base()}/categories`).set(headers()).send({ name: "Bespoke Joinery" });
+    expect(createdCat.status).toBe(201);
+    expect(createdCat.body.name).toBe("Bespoke Joinery");
+    const dupCat = await request(app).post(`${base()}/categories`).set(headers()).send({ name: "bespoke joinery" });
+    expect(dupCat.status).toBe(201);
+    expect(dupCat.body.id).toBe(createdCat.body.id);
+
+    // Step 2 tendering: link vendor to BOQ, record Rev 0 + Rev 1 immutable quotes with file, select Rev 1 for Project Cost
+    const linked = await request(app).post(`${base()}/documents/${documentId}/vendors`).set(headers()).send({ vendorId: ids.vendor });
+    expect(linked.status).toBe(201);
+
+    const rev0 = await request(app)
+      .post(`${base()}/documents/${documentId}/quotes`)
+      .set(headers())
+      .field("vendorId", ids.vendor)
+      .field("quotedAmount", "500000")
+      .field("gstPercent", "18")
+      .field("notes", "Initial submission")
+      .attach("file", Buffer.from("%PDF-1.4 rev0"), "vendor-rev0.pdf");
+    expect(rev0.status, JSON.stringify(rev0.body)).toBe(201);
+    expect(rev0.body.revisionNumber).toBe(0);
+    expect(rev0.body.file?.id).toBeTruthy();
+
+    const rev1 = await request(app)
+      .post(`${base()}/documents/${documentId}/quotes`)
+      .set(headers())
+      .field("vendorId", ids.vendor)
+      .field("quotedAmount", "460000")
+      .field("gstPercent", "18")
+      .field("notes", "Post-negotiation discount")
+      .attach("file", Buffer.from("%PDF-1.4 rev1"), "vendor-rev1.pdf");
+    expect(rev1.status, JSON.stringify(rev1.body)).toBe(201);
+    expect(rev1.body.revisionNumber).toBe(1);
+    expect(rev1.body.projectVendor.id).not.toBe(rev0.body.projectVendor.id);
+    expect(rev1.body.projectVendor.isNegotiated).toBe(true);
+
+    // Download quote file (allowed for same org, denied for other org)
+    const downloadOk = await request(app).get(`${base()}/quote-files/${rev0.body.file.id}/download`).set(headers());
+    expect(downloadOk.status).toBe(200);
+    const downloadOtherOrg = await request(app)
+      .get(`/api/boq-estimation/projects/${fixture.projectIds[1]}/quote-files/${rev0.body.file.id}/download`)
+      .set({ "x-test-org": fixture.orgs[1] });
+    expect(downloadOtherOrg.status).toBe(404);
+
+    // Select Rev 0 then switch selection to Rev 1 — only Rev 1 stays Selected so Project Cost never double-counts
+    const sel0 = await request(app).post(`${base()}/documents/${documentId}/select-quote`).set(headers()).send({
+      projectVendorId: rev0.body.projectVendor.id, selected: true,
+    });
+    expect(sel0.status).toBe(200);
+    expect(sel0.body.status).toBe("Selected");
+
+    const sel1 = await request(app).post(`${base()}/documents/${documentId}/select-quote`).set(headers()).send({
+      projectVendorId: rev1.body.projectVendor.id, selected: true,
+    });
+    expect(sel1.status).toBe(200);
+    expect(sel1.body.status).toBe("Selected");
+
+    const tenderedWorkspace = (await request(app).get(base()).set(headers())).body;
+    const docTender = tenderedWorkspace.tenders[documentId];
+    expect(docTender.invitedCount).toBe(1);
+    expect(docTender.quotedVendorCount).toBe(1);
+    expect(docTender.lowestLatestAmount).toBe(460000);
+    expect(docTender.selectedProjectVendorId).toBe(rev1.body.projectVendor.id);
+    expect(docTender.vendors[0].revisions).toHaveLength(2);
+    expect(docTender.vendors[0].revisions[0].status).toBe("Quoted");
+    expect(docTender.vendors[0].revisions[1].status).toBe("Selected");
   }, 60000);
 });

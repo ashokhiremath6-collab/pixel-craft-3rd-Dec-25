@@ -15,6 +15,14 @@ import { extractBoqDocument } from "./extraction";
 import { renderBoqExport, type BoqExportMode } from "./exports";
 import { BoqError, readBoqWorkspace, saveBoqDocument, saveBoqSettings, createBoqSnapshot,
   getBoqRevisions, proposeBoqMatches, type BoqScope } from "./service";
+import {
+  createInlineBoqCategory,
+  getScopedQuoteFile,
+  linkExistingQuoteToBoq,
+  linkVendorToBoq,
+  recordBoqQuoteRevision,
+  selectBoqQuoteForProjectCost,
+} from "./tendering";
 
 type SaveFile = (buffer: Buffer, name: string, userId: string, mime: string, orgId?: string) => Promise<string>;
 type StagedSource = { token: string; path: string; name: string; size: number; projectId: string; orgId: string; expires: number };
@@ -44,6 +52,7 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
         return res.status(403).json({ error: "BOQ & Cost Estimation is not enabled for this project." });
       }
       req.boqScope = { orgId, projectId, userId: req.user.id, role: context.role,
+        userEmail: req.user.email || "",
         userName: [req.user.firstName, req.user.lastName].filter(Boolean).join(" ") || req.user.email || "Workspace member" };
       next();
     } catch { res.status(500).json({ error: "Unable to verify BOQ project access." }); }
@@ -140,6 +149,78 @@ export function registerBoqEstimationRoutes(app: Express, saveRfqFile: SaveFile,
     const { vendorId } = z.object({ vendorId: z.string().min(1) }).parse(req.body);
     await updateVendorWithProjects(vendorId, scope.orgId, {}, [scope.projectId]);
     res.json({ linked: true });
+  }));
+  router.post("/categories", run(async (req, res, scope) => {
+    const body = z.object({
+      name: z.string().trim().min(1).max(120),
+      parentId: z.string().nullable().optional(),
+    }).parse(req.body);
+    const created = await createInlineBoqCategory(scope, body);
+    res.status(201).json(created);
+  }));
+  router.post("/documents/:id/vendors", run(async (req, res, scope) => {
+    const { vendorId } = z.object({ vendorId: z.string().min(1) }).parse(req.body);
+    const linked = await linkVendorToBoq(scope, req.params.id, vendorId);
+    res.status(201).json(linked);
+  }));
+  router.post("/documents/:id/quotes", (req, res, next) => upload.single("file")(req, res, error => {
+    if (error) return res.status(400).json({ error: "Upload one supported quote file, no larger than 20 MB." });
+    next();
+  }), run(async (req, res, scope) => {
+    if (req.file) {
+      await checkStorage(scope.orgId, req.file.size);
+    }
+    const parsed = z.object({
+      vendorId: z.string().min(1),
+      quotedAmount: z.coerce.number().min(0),
+      gstPercent: z.union([z.literal(""), z.coerce.number().min(0).max(100)]).optional(),
+      dateOfQuotation: z.string().optional(),
+      notes: z.string().max(2000).optional(),
+      categoryId: z.string().optional(),
+    }).parse(req.body);
+    const saved = await recordBoqQuoteRevision(
+      scope,
+      req.params.id,
+      {
+        vendorId: parsed.vendorId,
+        quotedAmount: parsed.quotedAmount,
+        gstPercent: parsed.gstPercent === "" || parsed.gstPercent === undefined ? null : Number(parsed.gstPercent),
+        dateOfQuotation: parsed.dateOfQuotation?.trim() || null,
+        notes: parsed.notes,
+        categoryId: parsed.categoryId?.trim() || null,
+      },
+      req.file,
+    );
+    res.status(201).json(saved);
+  }));
+  router.post("/documents/:id/link-quote", run(async (req, res, scope) => {
+    const { projectVendorId } = z.object({ projectVendorId: z.string().min(1) }).parse(req.body);
+    const linked = await linkExistingQuoteToBoq(scope, req.params.id, projectVendorId);
+    res.json(linked);
+  }));
+  router.post("/documents/:id/select-quote", run(async (req, res, scope) => {
+    const { projectVendorId, selected } = z.object({
+      projectVendorId: z.string().min(1),
+      selected: z.boolean(),
+    }).parse(req.body);
+    const updated = await selectBoqQuoteForProjectCost(scope, req.params.id, projectVendorId, selected);
+    res.json(updated);
+  }));
+  router.get("/quote-files/:fileId/download", run(async (req, res, scope) => {
+    const fileRecord = await getScopedQuoteFile(scope, req.params.fileId);
+    const location = parseObjectPath(fileRecord.filePath);
+    const file = objectStorageClient.bucket(location.bucketName).file(location.objectName);
+    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(fileRecord.fileName || "quote")}`);
+    const types: Record<string, string> = {
+      ".csv": "text/csv; charset=utf-8", ".pdf": "application/pdf",
+      ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ".xls": "application/vnd.ms-excel", ".doc": "application/msword",
+      ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+    };
+    res.setHeader("Content-Type", types[path.extname(fileRecord.fileName ?? "").toLowerCase()] ?? "application/octet-stream");
+    res.setHeader("Cache-Control", "private, no-store");
+    file.createReadStream().on("error", () => { if (!res.headersSent) res.status(404).end(); else res.destroy(); }).pipe(res);
   }));
   router.post("/documents/:id/rfq", run(async (req, res, scope) => {
     const { itemIds, expectedRevision } = z.object({

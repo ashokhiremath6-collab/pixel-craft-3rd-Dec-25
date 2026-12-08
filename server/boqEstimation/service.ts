@@ -6,12 +6,13 @@ import { projects, vendors, vendorCategories, projectVendors, boq,
 import { boqDocumentInputSchema, boqSettingsSchema, calculateBoqEstimate,
   comparableBoqQuote, normalizedBoqUnit, selectedBoqRate,
   type BoqDocumentInput, type BoqDocumentView, type BoqQuote, type BoqLine } from "@shared/boqEstimation";
+import { readBoqTenders } from "./tendering";
 
 type Database = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class BoqError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
-export type BoqScope = { orgId: string; projectId: string; userId: string; userName: string; role?: string };
+export type BoqScope = { orgId: string; projectId: string; userId: string; userName: string; userEmail?: string; role?: string };
 const scopeWhere = (table: { orgId: any; projectId: any }, scope: BoqScope) =>
   and(eq(table.orgId, scope.orgId), eq(table.projectId, scope.projectId));
 
@@ -67,11 +68,13 @@ export async function readBoqWorkspace(scope: BoqScope, database: Database = db)
     for (const match of proposed.proposals) byQuote.set(match.quote.quoteId, Math.max(byQuote.get(match.quote.quoteId) ?? 0, match.score));
     return Array.from(byQuote, ([quoteId, score]) => ({ documentId: doc.id, quoteId, score }));
   });
+  const tenders = await readBoqTenders(scope, currentDocuments, vendorRows, database);
   return {
     project, documents: currentDocuments, categories: categoryRows, vendors: vendorRows,
     quotations, suggestedMatches, settings, settingsVersion: settingRows[0]?.version ?? 0,
     canSendRfq: scope.role === "admin" || scope.role === "designer",
     snapshots: snapshotRows,
+    tenders,
     summary: calculateBoqEstimate(currentDocuments.map(doc => ({
       id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items,
     })), settings),
