@@ -37,6 +37,34 @@ async function event(tx: Tx, scope: ScheduleScope, eventType: string, before: un
     scheduleId: task?.scheduleId ?? null, reason: reason ?? null,
   });
 }
+export async function recordScheduleActivity(
+  scope: ScheduleScope,
+  details: { fileName: string; description: string; taskId?: string; extraMeta?: Record<string, unknown> },
+) {
+  try {
+    const user = await storage.getUser(scope.userId);
+    const userName = user
+      ? [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email || "Team Member"
+      : "Team Member";
+    await storage.createActivity({
+      userId: scope.userId,
+      userName,
+      userEmail: user?.email ?? null,
+      orgId: scope.orgId,
+      projectId: scope.projectId,
+      activityType: "schedule",
+      fileName: details.fileName,
+      description: details.description,
+      metadata: {
+        projectId: scope.projectId,
+        ...(details.taskId ? { taskId: details.taskId } : {}),
+        ...(details.extraMeta ?? {}),
+      },
+    });
+  } catch (error) {
+    console.error("[Scheduling] Failed to record dashboard activity:", error);
+  }
+}
 export async function scheduleWorkspace(scope: ScheduleScope): Promise<ScheduleWorkspace> {
   await assertScheduleProject(scope);
   const { rows, schedules } = await records(scope);
@@ -110,9 +138,10 @@ async function validateAssignee(scope: ScheduleScope, id: string | null | undefi
   const allowed = await storage.getProjectsForUser(id, role.role, scope.orgId);
   if (!allowed.some(p => p.id === scope.projectId)) throw new ScheduleError("The responsible person must have access to this project.");
 }
-export async function saveScheduleChanges(scope: ScheduleScope, raw: unknown) {
+export async function saveScheduleChanges(scope: ScheduleScope, raw: unknown, options?: { skipActivity?: boolean }) {
   const input = batchSchema.parse(raw);
   for (const id of Array.from(new Set(input.changes.map(c => c.changes.assignedTo).filter(Boolean)))) await validateAssignee(scope, id);
+  const changedTasks: Task[] = [];
   await db.transaction(async tx => {
     await lockProject(tx, scope);
     const { rows, schedules } = await records(scope, tx);
@@ -144,13 +173,26 @@ export async function saveScheduleChanges(scope: ScheduleScope, raw: unknown) {
         ...patch, revision: previous.revision + 1, updatedAt: now, lastStatusAt: now, lastStatusBy: scope.userId,
       }).where(and(eq(tasks.id, previous.id), projectWhere(scope)));
       await event(tx, scope, baselineAmended ? "baseline_amended" : "task_updated", previous, { ...previous, ...patch }, previous, input.baselineReason);
+      changedTasks.push(previous);
     }
     await refreshScheduleAlerts(scope, tx);
   });
+  if (changedTasks.length > 0 && !options?.skipActivity) {
+    const first = changedTasks[0];
+    await recordScheduleActivity(scope, {
+      fileName: changedTasks.length === 1 ? first.name : `${changedTasks.length} schedule tasks updated`,
+      description: changedTasks.length === 1
+        ? `Updated schedule task "${first.name}"`
+        : `Updated ${changedTasks.length} schedule tasks (including "${first.name}")`,
+      taskId: first.id,
+      extraMeta: { updatedCount: changedTasks.length },
+    });
+  }
 }
 export async function addScheduleTask(scope: ScheduleScope, raw: unknown) {
   const patch = patchSchema.required({ name: true }).parse(raw);
   await validateAssignee(scope, patch.assignedTo);
+  let createdTask: Task | null = null;
   await db.transaction(async tx => {
     await lockProject(tx, scope);
     const { rows, schedules } = await records(scope, tx);
@@ -167,9 +209,18 @@ export async function addScheduleTask(scope: ScheduleScope, raw: unknown) {
     }).returning();
     const normalized = validatedTaskPatch(created, patch);
     const [saved] = await tx.update(tasks).set({ ...normalized, lastStatusAt: new Date(), lastStatusBy: scope.userId }).where(eq(tasks.id, created.id)).returning();
+    createdTask = saved;
     await event(tx, scope, "task_created", null, saved, saved);
     await refreshScheduleAlerts(scope, tx);
   });
+  if (createdTask) {
+    const saved = createdTask as Task;
+    await recordScheduleActivity(scope, {
+      fileName: saved.name,
+      description: `Added schedule task "${saved.name}"`,
+      taskId: saved.id,
+    });
+  }
 }
 export async function acknowledgeScheduleTasks(scope: ScheduleScope, raw: unknown) {
   const { ids, revisions } = z.object({

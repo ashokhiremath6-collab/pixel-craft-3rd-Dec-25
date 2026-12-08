@@ -23,7 +23,7 @@ vi.mock("../server/projectFeatureAccess", () => ({
   hasFeatureOnProject: (ctx: any) => ctx.enabled,
 }));
 import { db, pool } from "../server/db";
-import { tasks, projects, projectSchedules, schedulingEvents, taskAlerts, taskDependencies, users, userRoles } from "../shared/schema";
+import { activityLog, tasks, projects, projectSchedules, schedulingEvents, taskAlerts, taskDependencies, users, userRoles } from "../shared/schema";
 import { registerSchedulingRoutes, protectLegacyScheduleWrites } from "../server/scheduling/routes";
 import { initializeSchedule } from "../server/scheduling/service";
 const integration = process.env.RUN_SCHEDULING_INTEGRATION === "1" ? describe : describe.skip;
@@ -48,6 +48,7 @@ integration("checklist scheduling with the real development database", () => {
     await db.delete(taskDependencies).where(inArray(taskDependencies.fromTaskId, rowIds));
     await db.delete(taskAlerts).where(inArray(taskAlerts.taskId, rowIds));
     await db.delete(schedulingEvents).where(inArray(schedulingEvents.projectId, fixture.projects));
+    await db.delete(activityLog).where(inArray(activityLog.projectId, fixture.projects));
     await db.delete(tasks).where(inArray(tasks.projectId, fixture.projects));
     await db.delete(projectSchedules).where(inArray(projectSchedules.projectId, fixture.projects));
     await db.delete(projects).where(inArray(projects.id, fixture.projects));
@@ -207,7 +208,7 @@ integration("checklist scheduling with the real development database", () => {
     expect((await request(app).get(url()).set(headers())).body.tasks).toEqual(before);
     const denied = await request(app).post(`${url()}/import`).set(headers()).attach("file", await createBlankScheduleTemplate(), "blank.xlsx");
     expect(denied.status).toBe(400);
-    expect(denied.body.error).toContain("new, empty project");
+    expect(denied.body.error).toContain("already has schedule dates");
     const firstTaskRow = [...Array(sheet.rowCount - 1)].map((_, i) => sheet.getRow(i + 2)).find(r => r.getCell(7).value === "task")!;
     firstTaskRow.getCell(2).value = new Date(Date.UTC(2027, 0, 10));
     firstTaskRow.getCell(3).value = new Date(Date.UTC(2027, 0, 15));
@@ -247,5 +248,49 @@ integration("checklist scheduling with the real development database", () => {
     expect(after.remarks).toBe("Edited in Simple Excel");
     for (const field of ["category", "room", "owner", "actualStartDate", "actualCompletionDate", "revisedExpectedDate", "targetEndDate"]) expect(after[field], field).toBe(before[field]);
     expect(saved.body.tasks).toHaveLength(249);
+  });
+  it("fills an already-initialized blank checklist from the blank template and logs dashboard activities", async () => {
+    const target = `/api/scheduling/${fixture.projects[1]}`;
+    const targetHeaders = { "x-test-org": fixture.orgs[1], "x-test-role": "designer" };
+    // Reset project 1 to an initialized checklist with all blank dates (like Little Gibbs).
+    await db.delete(tasks).where(eq(tasks.projectId, fixture.projects[1]));
+    await db.delete(projectSchedules).where(eq(projectSchedules.projectId, fixture.projects[1]));
+    await db.delete(activityLog).where(eq(activityLog.projectId, fixture.projects[1]));
+    const init = await request(app).post(`${target}/initialize`).set(targetHeaders).send({ confirm: true });
+    expect(init.status).toBe(200);
+    expect(init.body.tasks).toHaveLength(249);
+
+    // Fill dates into a fresh blank template and import it onto the blank initialized checklist.
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await createBlankScheduleTemplate());
+    const sheet = book.getWorksheet("Schedule")!;
+    const firstTaskRow = [...Array(sheet.rowCount - 1)].map((_, i) => sheet.getRow(i + 2)).find(r => r.getCell(7).value === "task")!;
+    firstTaskRow.getCell(2).value = "2027-02-01";
+    firstTaskRow.getCell(3).value = "2027-02-10";
+    const filled = Buffer.from(await book.xlsx.writeBuffer());
+
+    const preview = await request(app).post(`${target}/import`).set(targetHeaders).attach("file", filled, "blank-filled.xlsx");
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({ rows: 249, updates: 1, additions: 0 });
+    const saved = await request(app).post(`${target}/import`).set(targetHeaders).field("confirmToken", preview.body.token).attach("file", filled, "blank-filled.xlsx");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.tasks).toHaveLength(249);
+    const updated = saved.body.tasks.find((row: any) => row.name === firstTaskRow.getCell(1).value);
+    expect(updated).toMatchObject({ startDate: "2027-02-01", endDate: "2027-02-10" });
+
+    // Once dates exist, re-importing the blank template is blocked.
+    const blocked = await request(app).post(`${target}/import`).set(targetHeaders).attach("file", filled, "blank-filled.xlsx");
+    expect(blocked.status).toBe(400);
+
+    // Verify both import and inline edits appear in Dashboard activity logs with orgId and taskId.
+    const edit = await request(app).patch(`${target}/tasks`).set(targetHeaders).send({
+      changes: [{ id: updated.id, revision: updated.revision, changes: { remarks: "Dashboard activity check" } }],
+    });
+    expect(edit.status).toBe(200);
+    const logs = await db.select().from(activityLog).where(eq(activityLog.projectId, fixture.projects[1]));
+    expect(logs.length).toBeGreaterThanOrEqual(2);
+    expect(logs.every(log => log.orgId === fixture.orgs[1] && log.activityType === "schedule" && Boolean((log.metadata as any)?.taskId))).toBe(true);
+    expect(logs.some(log => log.fileName === "blank-filled.xlsx")).toBe(true);
+    expect(logs.some(log => log.fileName === updated.name)).toBe(true);
   });
 });

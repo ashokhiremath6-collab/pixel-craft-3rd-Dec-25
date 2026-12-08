@@ -1253,8 +1253,8 @@ export default function Dashboard({
                         )
                       )}
 
-                      {/* Description — only for tasks and BOQ; invoice/quotation vendor names replace it */}
-                      {(activity.activityType.startsWith('task_') || activity.activityType.startsWith('boq_')) && activity.description && (
+                      {/* Description — for tasks, schedule updates, and BOQ */}
+                      {(activity.activityType.startsWith('task_') || activity.activityType.startsWith('boq_') || activity.activityType === 'schedule') && activity.description && (
                         <p className="text-xs mt-1 leading-snug line-clamp-2" style={{ color: "#374151" }}>
                           {activity.description}
                         </p>

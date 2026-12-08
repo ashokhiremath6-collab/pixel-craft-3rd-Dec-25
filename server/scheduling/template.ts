@@ -69,8 +69,8 @@ export async function createBlankScheduleTemplate() {
     "Use Excel dates or YYYY-MM-DD. Leave dates blank until known. Percent complete is a number from 0 to 100.",
     "Headings and LINK instructions are not tasks: do not enter dates, status or percentage on those rows.",
     "Keep the hidden source metadata columns and original row order when importing.",
-    "Import this filled template into a NEW, empty project schedule. Preview and confirm before saving.",
-    "For an existing project schedule, use Export > Complete > XLSX instead; its task IDs and revisions prevent duplicate rows.",
+    "Import this filled template into a new project, or one whose checklist still has empty dates. Preview and confirm before saving.",
+    "Once a project has schedule dates, use Export > Complete > XLSX to edit it; its task IDs and revisions prevent duplicate rows.",
     "Downloading this blank copy does not change or clear dates in any existing project.",
   ].forEach(text => { const row = guide.addRow([text]); row.alignment = { wrapText: true, vertical: "top" }; row.height = 36; });
   guide.getRow(1).font = { bold: true, size: 16 };
