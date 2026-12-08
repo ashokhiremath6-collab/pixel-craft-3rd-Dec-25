@@ -25,7 +25,7 @@ export const boqLineSchema = z.object({
   categoryId: z.string().max(100).default(""), subcategoryId: z.string().max(100).default(""),
   unit: z.string().max(80).default(""), quantity: amount.nullable().default(null),
   kind: z.enum(["item", "lump_sum"]).default("item"),
-  costType: z.enum(["material", "labour", "transport", "other"]).default("material"),
+  costType: z.string().trim().min(1).max(80).default("material"),
   designerRate: amount.nullable().default(null),
   manualRate: amount.nullable().default(null),
   rateSource: z.enum(["none", "designer", "lowest", "average", "preferred", "manual"]).default("none"),
@@ -40,7 +40,7 @@ export const boqLineSchema = z.object({
 export const boqDocumentInputSchema = z.object({
   id: z.string().optional(), expectedRevision: z.number().int().min(1).optional(),
   number: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(300),
-  status: z.enum(["draft", "review", "approved", "archived"]).default("draft"),
+  status: z.string().trim().min(1).max(60).default("draft"),
   categoryId: z.string().default(""), subcategoryId: z.string().default(""),
   room: z.string().max(200).default(""), sourceToken: z.string().optional(),
   items: z.array(boqLineSchema).min(1).max(1000),
@@ -50,7 +50,7 @@ export const boqSettingsSchema = z.object({
   contingencyPercent: z.number().min(0).max(100).default(0),
   charges: z.array(z.object({
     id: z.string(), label: z.string().min(1).max(200),
-    type: z.enum(["material", "labour", "transport", "other", "discount"]),
+    type: z.string().trim().min(1).max(80),
     amount, gstPercent: z.number().min(0).max(100).default(0),
   })).max(100).default([]),
   expectedVersion: z.number().int().min(0).optional(),
@@ -162,7 +162,7 @@ export function calculateBoqEstimate(documents: Array<{ id: string; status: stri
     const result = line.calculated;
     const original = calculateBoqLine({ ...line, rateSource: "designer" });
     basic += cents(result.basic); gst += cents(result.gst);
-    costTypes[line.costType] += cents(result.basic);
+    costTypes[line.costType] = (costTypes[line.costType] ?? 0) + cents(result.basic);
     const hasQuotation = line.quotes.some(quote => comparableBoqQuote(line, quote));
     if (hasQuotation) quoteCount++;
     if (!result.priced) unpricedCount++;
@@ -191,7 +191,7 @@ export function calculateBoqEstimate(documents: Array<{ id: string; status: stri
   for (const charge of settings.charges) {
     const value = cents(charge.amount);
     const sign = charge.type === "discount" ? -1 : 1;
-    costTypes[charge.type] += value * sign;
+    costTypes[charge.type] = (costTypes[charge.type] ?? 0) + value * sign;
     extra += value * sign;
     extraGst += cents(charge.amount * charge.gstPercent / 100) * sign;
   }

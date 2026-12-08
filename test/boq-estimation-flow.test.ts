@@ -189,13 +189,44 @@ integration("BOQ upload-to-estimate workflow with a real development database", 
       .set({ "x-test-org": fixture.orgs[1] }).send(initial);
     expect(oldSource.status).toBe(400);
 
-    // Inline category creation (and case-insensitive deduplication)
+    // Inline category + subcategory creation (and case-insensitive deduplication)
     const createdCat = await request(app).post(`${base()}/categories`).set(headers()).send({ name: "Bespoke Joinery" });
     expect(createdCat.status).toBe(201);
     expect(createdCat.body.name).toBe("Bespoke Joinery");
     const dupCat = await request(app).post(`${base()}/categories`).set(headers()).send({ name: "bespoke joinery" });
     expect(dupCat.status).toBe(201);
     expect(dupCat.body.id).toBe(createdCat.body.id);
+
+    const createdSub = await request(app).post(`${base()}/categories`).set(headers()).send({
+      name: "Walk-in Wardrobes",
+      parentId: createdCat.body.id,
+    });
+    expect(createdSub.status).toBe(201);
+    expect(createdSub.body.parentId).toBe(createdCat.body.id);
+
+    // Custom status and custom costType save cleanly on a BOQ document
+    const customSaved = await request(app).post(`${base()}/documents`).set(headers()).send({
+      number: "BOQ-CUSTOM-01",
+      title: "Custom Classified BOQ",
+      status: "Client review",
+      categoryId: createdCat.body.id,
+      subcategoryId: createdSub.body.id,
+      items: [{
+        id: "custom-line-1",
+        description: "Wardrobe shutter",
+        quantity: 2,
+        unit: "each",
+        costType: "Finishing",
+        categoryId: createdCat.body.id,
+        subcategoryId: createdSub.body.id,
+        designerRate: 5000,
+        rateSource: "designer",
+        gstPercent: 18,
+      }],
+    });
+    expect(customSaved.status, JSON.stringify(customSaved.body)).toBe(201);
+    expect(customSaved.body.status).toBe("Client review");
+    expect(customSaved.body.current.payload.items[0].costType).toBe("Finishing");
 
     // Step 2 tendering: link vendor to BOQ, record Rev 0 + Rev 1 immutable quotes with file, select Rev 1 for Project Cost
     const linked = await request(app).post(`${base()}/documents/${documentId}/vendors`).set(headers()).send({ vendorId: ids.vendor });

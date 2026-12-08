@@ -101,8 +101,39 @@ export default function BoqEstimationPage() {
   const [exportFormat, setExportFormat] = useState<"xlsx" | "pdf">("xlsx");
   const [exportSnapshot, setExportSnapshot] = useState("");
   const [workspaceTab, setWorkspaceTab] = useState<"estimate" | "tendering">("estimate");
-  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState("");
+  const [customOptionModal, setCustomOptionModal] = useState<
+    | null
+    | { kind: "category"; target: { scope: "doc" } | { scope: "item"; index: number } }
+    | { kind: "subcategory"; parentId: string; target: { scope: "doc" } | { scope: "item"; index: number } }
+    | { kind: "status" }
+    | { kind: "costType"; itemIndex: number }
+  >(null);
+  const [customOptionName, setCustomOptionName] = useState("");
+  const [customParentId, setCustomParentId] = useState("");
+  const [customParentName, setCustomParentName] = useState("");
+
+  const statusOptions = useMemo(() => {
+    const set = new Set<string>(["draft", "review", "approved", "archived"]);
+    documents.forEach(d => { if (d.status) set.add(d.status); });
+    if (draft?.status) set.add(draft.status);
+    return Array.from(set);
+  }, [documents, draft?.status]);
+
+  const customCostTypes = useMemo(() => {
+    const set = new Set<string>();
+    documents.forEach(d => d.current.payload.items.forEach(i => { if (i.costType) set.add(i.costType); }));
+    draft?.items.forEach(i => { if (i.costType) set.add(i.costType); });
+    return Array.from(set);
+  }, [documents, draft?.items]);
+
+  const openCustomOptionModal = (
+    modal: NonNullable<typeof customOptionModal>,
+  ) => {
+    setCustomOptionName("");
+    setCustomParentName("");
+    setCustomParentId(modal.kind === "subcategory" ? modal.parentId : "");
+    setCustomOptionModal(modal);
+  };
 
   useEffect(() => {
     if (selectedDoc) setDraft(current => current?.id === selectedDoc.id ? current : {
@@ -388,7 +419,7 @@ export default function BoqEstimationPage() {
         <section className="space-y-3 rounded-lg border bg-card p-3 md:p-4">
           <div className="flex items-center justify-between gap-2"><div><h2 className="font-semibold">Project BOQ library</h2><p className="text-xs text-muted-foreground">Search and filter reviewed documents</p></div><Button size="sm" onClick={createBlank}><Plus className="mr-1.5 h-4 w-4" />New</Button></div>
           <label className="relative block"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search title, item or specification" className="pl-9" /></label>
-          <div className="grid grid-cols-2 gap-2"><Select value={categoryFilter} onValueChange={setCategoryFilter}><SelectTrigger aria-label="Filter by category"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map(c => <SelectItem key={c.id} value={c.id}>{c.parentId ? `↳ ${c.name}` : c.name}</SelectItem>)}</SelectContent></Select><Select value={roomFilter} onValueChange={setRoomFilter}><SelectTrigger aria-label="Filter by room"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All rooms</SelectItem>{rooms.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent></Select><Select value={authorFilter} onValueChange={setAuthorFilter}><SelectTrigger aria-label="Filter by designer"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All designers</SelectItem>{Array.from(new Set(documents.map(d=>d.current.authorName))).map(author=><SelectItem key={author} value={author}>{author}</SelectItem>)}</SelectContent></Select><Select value={vendorFilter} onValueChange={setVendorFilter}><SelectTrigger aria-label="Filter by vendor"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{workspace.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger aria-label="Filter by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{["draft","review","approved","archived"].map(s=><SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select><Select value={revisionFilter} onValueChange={setRevisionFilter}><SelectTrigger aria-label="Filter by revision"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All revisions</SelectItem>{Array.from(new Set(documents.map(d=>String(d.currentRevision)))).sort((a,b)=>Number(b)-Number(a)).map(revision=><SelectItem key={revision} value={revision}>Revision {revision}</SelectItem>)}</SelectContent></Select></div>
+          <div className="grid grid-cols-2 gap-2"><Select value={categoryFilter} onValueChange={setCategoryFilter}><SelectTrigger aria-label="Filter by category"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map(c => <SelectItem key={c.id} value={c.id}>{c.parentId ? `↳ ${c.name}` : c.name}</SelectItem>)}</SelectContent></Select><Select value={roomFilter} onValueChange={setRoomFilter}><SelectTrigger aria-label="Filter by room"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All rooms</SelectItem>{rooms.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent></Select><Select value={authorFilter} onValueChange={setAuthorFilter}><SelectTrigger aria-label="Filter by designer"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All designers</SelectItem>{Array.from(new Set(documents.map(d=>d.current.authorName))).map(author=><SelectItem key={author} value={author}>{author}</SelectItem>)}</SelectContent></Select><Select value={vendorFilter} onValueChange={setVendorFilter}><SelectTrigger aria-label="Filter by vendor"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{workspace.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger aria-label="Filter by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{statusOptions.map(s=><SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select><Select value={revisionFilter} onValueChange={setRevisionFilter}><SelectTrigger aria-label="Filter by revision"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All revisions</SelectItem>{Array.from(new Set(documents.map(d=>String(d.currentRevision)))).sort((a,b)=>Number(b)-Number(a)).map(revision=><SelectItem key={revision} value={revision}>Revision {revision}</SelectItem>)}</SelectContent></Select></div>
           <div className="flex flex-wrap gap-1 rounded-md bg-muted/60 p-1" role="group" aria-label="Estimate view">{(["category", "room", "consolidated"] as const).map(mode => <button key={mode} onClick={() => setViewMode(mode)} className={`flex-1 rounded px-2 py-1.5 text-xs capitalize ${viewMode === mode ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}>{mode}</button>)}</div>
           {documents.length === 0 ? <div className="rounded-md border border-dashed p-6 text-center"><FileText className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">No BOQs yet</p><p className="mt-1 text-xs text-muted-foreground">Upload a quantity schedule or start a reviewed document.</p></div> : filteredDocs.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No documents match these filters.</p> : <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">{filteredDocs.map(doc => {
             const docTender = workspace.tenders?.[doc.id];
@@ -460,13 +491,13 @@ export default function BoqEstimationPage() {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="BOQ number"><Input value={draft.number} onChange={e => updateDraft({ number: e.target.value })} /></Field>
               <Field label="Title"><Input value={draft.title} onChange={e => updateDraft({ title: e.target.value })} /></Field>
-              <Field label="Status"><Select value={draft.status} onValueChange={value => updateDraft({ status: value as BoqDocumentInput["status"] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["draft", "review", "approved", "archived"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select></Field>
-              <Field label="Category"><Select value={draft.categoryId || "none"} onValueChange={v => { if (v === "__create_new__") { setNewCategoryName(""); setNewCategoryOpen(true); return; } updateDraft({ categoryId: v === "none" ? "" : v, subcategoryId: "" }); }}><SelectTrigger><SelectValue placeholder="Choose from vendor master" /></SelectTrigger><SelectContent><SelectItem value="none">Not classified</SelectItem>{categories.filter(c => !c.parentId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}<SelectItem value="__create_new__">+ Create new category…</SelectItem></SelectContent></Select></Field>
-              <Field label="Subcategory"><Select value={draft.subcategoryId || "none"} onValueChange={v => updateDraft({ subcategoryId: v === "none" ? "" : v })}><SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{categoryChildren(draft.categoryId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></Field>
+              <Field label="Status"><Select value={draft.status} onValueChange={value => { if (value === "__create_new__") { openCustomOptionModal({ kind: "status" }); return; } updateDraft({ status: value }); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{statusOptions.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}<SelectItem value="__create_new__">+ Create custom status…</SelectItem></SelectContent></Select></Field>
+              <Field label="Category"><Select value={draft.categoryId || "none"} onValueChange={v => { if (v === "__create_new__") { openCustomOptionModal({ kind: "category", target: { scope: "doc" } }); return; } updateDraft({ categoryId: v === "none" ? "" : v, subcategoryId: "" }); }}><SelectTrigger><SelectValue placeholder="Choose from vendor master" /></SelectTrigger><SelectContent><SelectItem value="none">Not classified</SelectItem>{categories.filter(c => !c.parentId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}<SelectItem value="__create_new__">+ Create new category…</SelectItem></SelectContent></Select></Field>
+              <Field label="Subcategory"><Select value={draft.subcategoryId || "none"} onValueChange={v => { if (v === "__create_new__") { openCustomOptionModal({ kind: "subcategory", parentId: draft.categoryId, target: { scope: "doc" } }); return; } updateDraft({ subcategoryId: v === "none" ? "" : v }); }}><SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{categoryChildren(draft.categoryId).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}<SelectItem value="__create_new__">+ Create new subcategory…</SelectItem></SelectContent></Select></Field>
               <Field label="Room / area"><Input value={draft.room} onChange={e => updateDraft({ room: e.target.value })} placeholder="e.g. Living room" /></Field>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3"><div><h3 className="font-semibold">Line items <span className="text-muted-foreground">({draft.items.length})</span></h3><p className="text-xs text-muted-foreground">Rates and totals preview from the shared calculation engine. Missing values stay blank.</p>{selectedDoc && hasUnsavedDocumentEdits && <p className="mt-1 text-xs font-medium text-amber-700">Save this revision before matching quotations or generating an RFQ.</p>}</div><div className="flex flex-wrap gap-2">{selectedDoc && <><Button variant="outline" size="sm" onClick={() => void generateRfq()} disabled={!!busy || hasUnsavedDocumentEdits || !rfqItems.length} title={hasUnsavedDocumentEdits ? "Save revision before generating the RFQ" : "Generate from the selected saved lines"}><Send className="mr-1.5 h-4 w-4" />RFQ selected ({rfqItems.length})</Button><Button variant="ghost" size="sm" onClick={() => { setRfqItems(draft.items.map(i => i.id)); }} disabled={rfqItems.length === draft.items.length}>Select all lines</Button></>}{selectedDoc && <Button variant="outline" size="sm" onClick={() => void doMatch()} disabled={!!busy || hasUnsavedDocumentEdits || !existingQuotations.length}><ArrowRightLeft className="mr-1.5 h-4 w-4" />Match offers</Button>}<Button size="sm" variant="outline" onClick={() => setDraft(current => current ? { ...current, items: [...current.items, newBoqLine()] } : current)}><Plus className="mr-1.5 h-4 w-4" />Add line</Button></div></div>
-            <div className="space-y-3">{draft.items.map((item, index) => <div key={item.id} className="space-y-2"><label className="inline-flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground"><Checkbox checked={rfqItems.includes(item.id)} onCheckedChange={checked => setRfqItems(current => checked ? Array.from(new Set(current.concat(item.id))) : current.filter(id=>id!==item.id))} />Include in RFQ</label><BoqItemEditor item={item} index={index} categories={categories} vendors={workspace.vendors} quotes={existingQuotations} canDelete={draft.items.length>1} onChange={line => updateItem(index, line)} onDelete={() => setDraft(current => current ? { ...current, items: current.items.filter((_, i) => i !== index) } : current)} /></div>)}</div>
+            <div className="space-y-3">{draft.items.map((item, index) => <div key={item.id} className="space-y-2"><label className="inline-flex cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground"><Checkbox checked={rfqItems.includes(item.id)} onCheckedChange={checked => setRfqItems(current => checked ? Array.from(new Set(current.concat(item.id))) : current.filter(id=>id!==item.id))} />Include in RFQ</label><BoqItemEditor item={item} index={index} categories={categories} vendors={workspace.vendors} quotes={existingQuotations} customCostTypes={customCostTypes} canDelete={draft.items.length>1} onChange={line => updateItem(index, line)} onDelete={() => setDraft(current => current ? { ...current, items: current.items.filter((_, i) => i !== index) } : current)} onRequestCreateCategory={() => openCustomOptionModal({ kind: "category", target: { scope: "item", index } })} onRequestCreateSubcategory={() => openCustomOptionModal({ kind: "subcategory", parentId: item.categoryId || draft.categoryId, target: { scope: "item", index } })} onRequestCreateCostType={() => openCustomOptionModal({ kind: "costType", itemIndex: index })} /></div>)}</div>
             <div className="flex flex-wrap justify-between gap-3 border-t pt-3 text-sm"><span className="text-muted-foreground">Working project total (incl. GST)</span><strong className="tabular-nums">{money(preview?.total)}</strong></div>
           </section> : <Card><CardContent className="py-12 text-center"><FileText className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h2 className="font-semibold">Choose a BOQ to review</h2><p className="mt-1 text-sm text-muted-foreground">Select a saved document, upload a source, or create a blank BOQ.</p><Button className="mt-4" variant="outline" onClick={createBlank}><Plus className="mr-2 h-4 w-4" />Create BOQ</Button></CardContent></Card>}
 
@@ -500,30 +531,128 @@ export default function BoqEstimationPage() {
       link.href=url;link.download=rfqDocument?.name ?? "RFQ.xlsx";link.click();
       setTimeout(()=>URL.revokeObjectURL(url),10000);
     })}>Download RFQ</Button><Button disabled={!rfqVendorChoice || !workspace?.canSendRfq} onClick={()=>{const vendor=workspace?.vendors.find(v=>v.id===rfqVendorChoice);if(vendor)setInviteVendor(vendor);}}>Continue to invite</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={newCategoryOpen} onOpenChange={setNewCategoryOpen}>
+    <Dialog open={!!customOptionModal} onOpenChange={open => { if (!open) setCustomOptionModal(null); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Create new category</DialogTitle>
-          <DialogDescription>Add a new vendor category to this workspace and assign it to this BOQ.</DialogDescription>
+          <DialogTitle>
+            {customOptionModal?.kind === "category" && "Create new category"}
+            {customOptionModal?.kind === "subcategory" && "Create new subcategory"}
+            {customOptionModal?.kind === "status" && "Create custom status"}
+            {customOptionModal?.kind === "costType" && "Create custom cost type"}
+          </DialogTitle>
+          <DialogDescription>
+            {customOptionModal?.kind === "category" && "Add a new category to this workspace and select it right away."}
+            {customOptionModal?.kind === "subcategory" && "Add a new subcategory under a parent category and select it right away."}
+            {customOptionModal?.kind === "status" && "Enter your own status title for this BOQ."}
+            {customOptionModal?.kind === "costType" && "Enter your own cost type title for this BOQ line."}
+          </DialogDescription>
         </DialogHeader>
-        <Input
-          value={newCategoryName}
-          onChange={e => setNewCategoryName(e.target.value)}
-          placeholder="e.g. Bespoke Carpentry, Decorative Lighting"
-          autoFocus
-        />
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setNewCategoryOpen(false)}>Cancel</Button>
-          <Button
-            disabled={!!busy || !newCategoryName.trim()}
-            onClick={() => void guarded("create-category", () => boq.createCategory(newCategoryName.trim()), created => {
-              updateDraft({ categoryId: created.id, subcategoryId: "" });
-              setNewCategoryOpen(false);
-              setNewCategoryName("");
-              setNotice(`Category "${created.name}" created and selected.`);
-            })}
+        <div className="space-y-3">
+          {customOptionModal?.kind === "subcategory" && (
+            <Field label="Parent category">
+              <Select value={customParentId || "__new_parent__"} onValueChange={v => setCustomParentId(v === "__new_parent__" ? "" : v)}>
+                <SelectTrigger><SelectValue placeholder="Choose parent category" /></SelectTrigger>
+                <SelectContent>
+                  {categories.filter(c => !c.parentId).map(c => (
+                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                  ))}
+                  <SelectItem value="__new_parent__">+ Create new parent category…</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {customOptionModal?.kind === "subcategory" && !customParentId && (
+            <Field label="New parent category title">
+              <Input
+                value={customParentName}
+                onChange={e => setCustomParentName(e.target.value)}
+                placeholder="e.g. Carpentry, Civil Work, Lighting"
+              />
+            </Field>
+          )}
+          <Field
+            label={
+              customOptionModal?.kind === "category" ? "Category title" :
+              customOptionModal?.kind === "subcategory" ? "Subcategory title" :
+              customOptionModal?.kind === "status" ? "Status title" :
+              "Cost type title"
+            }
           >
-            Create category
+            <Input
+              value={customOptionName}
+              onChange={e => setCustomOptionName(e.target.value)}
+              placeholder={
+                customOptionModal?.kind === "category" ? "e.g. Bespoke Carpentry, Decorative Lighting" :
+                customOptionModal?.kind === "subcategory" ? "e.g. Wardrobes, Loose Furniture, False Ceiling" :
+                customOptionModal?.kind === "status" ? "e.g. Client review, Tendered, On hold" :
+                "e.g. Installation, Hardware, Finishing"
+              }
+              autoFocus
+            />
+          </Field>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setCustomOptionModal(null)}>Cancel</Button>
+          <Button
+            disabled={
+              !!busy ||
+              !customOptionName.trim() ||
+              (customOptionModal?.kind === "subcategory" && !customParentId && !customParentName.trim())
+            }
+            onClick={() => {
+              const title = customOptionName.trim();
+              if (!customOptionModal || !title) return;
+              if (customOptionModal.kind === "status") {
+                updateDraft({ status: title });
+                setCustomOptionModal(null);
+                setNotice(`Status set to "${title}".`);
+                return;
+              }
+              if (customOptionModal.kind === "costType") {
+                const line = draft?.items[customOptionModal.itemIndex];
+                if (line) updateItem(customOptionModal.itemIndex, { ...line, costType: title });
+                setCustomOptionModal(null);
+                setNotice(`Cost type set to "${title}".`);
+                return;
+              }
+              if (customOptionModal.kind === "category") {
+                const target = customOptionModal.target;
+                void guarded("create-category", () => boq.createCategory(title), created => {
+                  if (target.scope === "doc") {
+                    updateDraft({ categoryId: created.id, subcategoryId: "" });
+                  } else {
+                    const line = draft?.items[target.index];
+                    if (line) updateItem(target.index, { ...line, categoryId: created.id, subcategoryId: "" });
+                  }
+                  setCustomOptionModal(null);
+                  setNotice(`Category "${created.name}" created and selected.`);
+                });
+                return;
+              }
+              if (customOptionModal.kind === "subcategory") {
+                const target = customOptionModal.target;
+                void guarded("create-subcategory", async () => {
+                  let resolvedParentId = customParentId;
+                  if (!resolvedParentId) {
+                    const parent = await boq.createCategory(customParentName.trim());
+                    resolvedParentId = parent.id;
+                  }
+                  const sub = await boq.createCategory(title, resolvedParentId);
+                  return { parentId: resolvedParentId, sub };
+                }, ({ parentId, sub }) => {
+                  if (target.scope === "doc") {
+                    updateDraft({ categoryId: parentId, subcategoryId: sub.id });
+                  } else {
+                    const line = draft?.items[target.index];
+                    if (line) updateItem(target.index, { ...line, categoryId: parentId, subcategoryId: sub.id });
+                  }
+                  setCustomOptionModal(null);
+                  setNotice(`Subcategory "${sub.name}" created and selected.`);
+                });
+              }
+            }}
+          >
+            Save &amp; select
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -645,11 +774,14 @@ function SnapshotValue({ label, value }: { label: string; value: string }) { ret
 function SettingsDialog({ open, onOpenChange, settings, setSettings, onSave }: { open: boolean; onOpenChange: (open: boolean) => void; settings: BoqSettings; setSettings: (s: BoqSettings) => void; onSave: () => void }) {
   const [chargeLabel, setChargeLabel] = useState("");
   const [chargeAmount, setChargeAmount] = useState("");
-  const [chargeType, setChargeType] = useState<"material"|"labour"|"transport"|"other"|"discount">("other");
+  const [chargeType, setChargeType] = useState<string>("other");
+  const [customChargeType, setCustomChargeType] = useState("");
+  const [creatingChargeType, setCreatingChargeType] = useState(false);
+  const chargeTypeOptions = Array.from(new Set(["material", "labour", "transport", "other", "discount", ...settings.charges.map(c => c.type), chargeType].filter(Boolean)));
   const updateCharge = (id: string, patch: Partial<BoqSettings["charges"][number]>) => setSettings({ ...settings, charges: settings.charges.map(c => c.id === id ? { ...c, ...patch } : c) });
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>Estimate settings</DialogTitle><DialogDescription>These settings affect the live project estimate only. Saving an estimate snapshot preserves its current summary.</DialogDescription></DialogHeader>
     <div className="grid gap-3 sm:grid-cols-2"><Field label="Original budget (INR)"><Input type="number" min="0" value={settings.budget ?? ""} onChange={e => setSettings({ ...settings, budget: e.target.value === "" ? null : Number(e.target.value) })} placeholder="Not set" /></Field><Field label="Contingency (%)"><Input type="number" min="0" max="100" value={settings.contingencyPercent} onChange={e => setSettings({ ...settings, contingencyPercent: Number(e.target.value) })} /></Field></div>
     <div className="space-y-2 border-t pt-3"><h3 className="text-sm font-semibold">Additional charges and discounts</h3>{settings.charges.map(c => <div key={c.id} className="grid grid-cols-[1fr_105px_82px_auto] gap-2"><Input aria-label="Charge label" value={c.label} onChange={e => updateCharge(c.id, { label: e.target.value })} /><Input aria-label="Charge amount" type="number" min="0" value={c.amount} onChange={e => updateCharge(c.id, { amount: Number(e.target.value) })} /><Input aria-label="GST percent" type="number" min="0" max="100" value={c.gstPercent} onChange={e => updateCharge(c.id, { gstPercent: Number(e.target.value) })} /><Button size="icon" variant="ghost" aria-label={`Remove ${c.label}`} onClick={() => setSettings({ ...settings, charges: settings.charges.filter(x => x.id !== c.id) })}><X className="h-4 w-4" /></Button></div>)}
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_120px_130px_auto]"><Input placeholder="Charge name" value={chargeLabel} onChange={e => setChargeLabel(e.target.value)} /><Input placeholder="Amount" type="number" min="0" value={chargeAmount} onChange={e => setChargeAmount(e.target.value)} /><Select value={chargeType} onValueChange={v => setChargeType(v as typeof chargeType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["material","labour","transport","other","discount"].map(t=><SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent></Select><Button variant="outline" disabled={!chargeLabel.trim() || !chargeAmount} onClick={() => { setSettings({ ...settings, charges: [...settings.charges, { id: crypto.randomUUID(), label: chargeLabel.trim(), amount: Number(chargeAmount), gstPercent: 0, type: chargeType }] }); setChargeLabel(""); setChargeAmount(""); }}><Plus className="h-4 w-4" /></Button></div></div>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_120px_130px_auto]"><Input placeholder="Charge name" value={chargeLabel} onChange={e => setChargeLabel(e.target.value)} /><Input placeholder="Amount" type="number" min="0" value={chargeAmount} onChange={e => setChargeAmount(e.target.value)} />{creatingChargeType ? <Input placeholder="Custom type" value={customChargeType} onChange={e => setCustomChargeType(e.target.value)} onBlur={() => { if (customChargeType.trim()) setChargeType(customChargeType.trim()); setCreatingChargeType(false); }} onKeyDown={e => { if (e.key === "Enter" && customChargeType.trim()) { setChargeType(customChargeType.trim()); setCreatingChargeType(false); } }} autoFocus /> : <Select value={chargeType} onValueChange={v => { if (v === "__create_new__") { setCustomChargeType(""); setCreatingChargeType(true); return; } setChargeType(v); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{chargeTypeOptions.map(t=><SelectItem key={t} value={t}>{t}</SelectItem>)}<SelectItem value="__create_new__">+ Create custom type…</SelectItem></SelectContent></Select>}<Button variant="outline" disabled={!chargeLabel.trim() || !chargeAmount} onClick={() => { const finalType = (creatingChargeType ? customChargeType.trim() : chargeType) || "other"; setSettings({ ...settings, charges: [...settings.charges, { id: crypto.randomUUID(), label: chargeLabel.trim(), amount: Number(chargeAmount), gstPercent: 0, type: finalType }] }); setChargeLabel(""); setChargeAmount(""); setCreatingChargeType(false); }}><Plus className="h-4 w-4" /></Button></div></div>
     <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button onClick={onSave}>Save settings</Button></DialogFooter></DialogContent></Dialog>;
 }

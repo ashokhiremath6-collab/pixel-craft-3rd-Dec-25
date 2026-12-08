@@ -11,18 +11,35 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronDown, Trash2, X } from "lucide-react";
 
 const money = (value: number | null) => value == null ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(value);
+const DEFAULT_COST_TYPES = ["material", "labour", "transport", "other"];
 type Props = {
   item: BoqLine;
   index: number;
   categories: VendorCategory[];
   vendors: Vendor[];
   quotes: BoqQuote[];
+  customCostTypes?: string[];
   canDelete: boolean;
   onChange: (line: BoqLine) => void;
   onDelete: () => void;
+  onRequestCreateCategory?: () => void;
+  onRequestCreateSubcategory?: () => void;
+  onRequestCreateCostType?: () => void;
 };
 const quoteKey = (quote: BoqQuote) => `${quote.quoteId}:${quote.quoteItemId ?? ""}`;
-export function BoqItemEditor({ item, index, categories, quotes, canDelete, onChange, onDelete }: Props) {
+export function BoqItemEditor({
+  item,
+  index,
+  categories,
+  quotes,
+  customCostTypes = [],
+  canDelete,
+  onChange,
+  onDelete,
+  onRequestCreateCategory,
+  onRequestCreateSubcategory,
+  onRequestCreateCostType,
+}: Props) {
   const change = (patch: Partial<BoqLine>) => onChange({ ...item, ...patch });
   const value = calculateBoqLine(item);
   const valid = item.quotes.filter(q => comparableBoqQuote(item, q));
@@ -36,6 +53,7 @@ export function BoqItemEditor({ item, index, categories, quotes, canDelete, onCh
   const selectable = quotes.filter(q => !item.quotes.some(existing => existing.quoteId === q.quoteId && existing.quoteItemId === q.quoteItemId));
   const parentCats = categories.filter(c => !c.parentId);
   const subs = categories.filter(c => c.parentId === item.categoryId);
+  const costTypeOptions = Array.from(new Set([...DEFAULT_COST_TYPES, ...customCostTypes, item.costType].filter(Boolean)));
   const updateQuote = (quote: BoqQuote, patch: Partial<BoqQuote>) => change({ quotes: item.quotes.map(q => q.quoteId === quote.quoteId && q.quoteItemId === quote.quoteItemId ? { ...q, ...patch } : q) });
   const previewSource = selectedBoqRate(item);
   const rateSourceLabel = item.rateSource === "preferred"
@@ -55,11 +73,11 @@ export function BoqItemEditor({ item, index, categories, quotes, canDelete, onCh
       <Field label="Detailed specifications" wide><Textarea rows={2} value={item.specifications} onChange={e => change({ specifications: e.target.value })} /></Field>
       <Field label="Brand / model"><Input value={item.brand} onChange={e => change({ brand: e.target.value })} /></Field>
       <Field label="Room / location"><Input value={item.room} onChange={e => change({ room: e.target.value })} /></Field>
-      <Field label="Category"><Select value={item.categoryId || "none"} onValueChange={v => change({ categoryId: v === "none" ? "" : v, subcategoryId: "" })}><SelectTrigger><SelectValue placeholder="Choose category" /></SelectTrigger><SelectContent><SelectItem value="none">Unclassified</SelectItem>{parentCats.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></Field>
-      <Field label="Subcategory"><Select value={item.subcategoryId || "none"} onValueChange={v => change({ subcategoryId: v === "none" ? "" : v })}><SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{subs.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></Field>
+      <Field label="Category"><Select value={item.categoryId || "none"} onValueChange={v => { if (v === "__create_new__") { onRequestCreateCategory?.(); return; } change({ categoryId: v === "none" ? "" : v, subcategoryId: "" }); }}><SelectTrigger><SelectValue placeholder="Choose category" /></SelectTrigger><SelectContent><SelectItem value="none">Unclassified</SelectItem>{parentCats.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}{onRequestCreateCategory && <SelectItem value="__create_new__">+ Create new category…</SelectItem>}</SelectContent></Select></Field>
+      <Field label="Subcategory"><Select value={item.subcategoryId || "none"} onValueChange={v => { if (v === "__create_new__") { onRequestCreateSubcategory?.(); return; } change({ subcategoryId: v === "none" ? "" : v }); }}><SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent><SelectItem value="none">None</SelectItem>{subs.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}{onRequestCreateSubcategory && <SelectItem value="__create_new__">+ Create new subcategory…</SelectItem>}</SelectContent></Select></Field>
       <Field label="Unit"><Input value={item.unit} onChange={e => change({ unit: e.target.value })} placeholder="sqft, each, m…" /></Field>
       <Field label="Line type"><Select value={item.kind} onValueChange={v => change({ kind: v as BoqLine["kind"], ...(v === "lump_sum" ? { quantity: 1 } : {}) })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="item">Measured item</SelectItem><SelectItem value="lump_sum">Lump sum</SelectItem></SelectContent></Select></Field>
-      <Field label="Cost type"><Select value={item.costType} onValueChange={v => change({ costType: v as BoqLine["costType"] })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["material","labour","transport","other"].map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}</SelectContent></Select></Field>
+      <Field label="Cost type"><Select value={item.costType} onValueChange={v => { if (v === "__create_new__") { onRequestCreateCostType?.(); return; } change({ costType: v }); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{costTypeOptions.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}{onRequestCreateCostType && <SelectItem value="__create_new__">+ Create custom cost type…</SelectItem>}</SelectContent></Select></Field>
       <Field label="Quantity"><Input type="number" min="0" step="any" value={item.quantity ?? ""} onChange={e => change({ quantity: e.target.value === "" ? null : Number(e.target.value) })} placeholder="Not specified" /></Field>
       <Field label="Designer estimated unit rate"><Input type="number" min="0" step="any" value={item.designerRate ?? ""} onChange={e => change({ designerRate: e.target.value === "" ? null : Number(e.target.value) })} placeholder="Not specified" /></Field>
       <Field label="Rate source"><Select value={item.rateSource} onValueChange={v => change({ rateSource: v as BoqLine["rateSource"] })}><SelectTrigger aria-label="Rate source"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No selected rate</SelectItem><SelectItem value="designer">Designer estimate</SelectItem><SelectItem value="lowest">Lowest comparable offer</SelectItem><SelectItem value="average">Average comparable offers</SelectItem><SelectItem value="preferred">Preferred vendor</SelectItem><SelectItem value="manual">Manual provisional rate</SelectItem></SelectContent></Select></Field>
