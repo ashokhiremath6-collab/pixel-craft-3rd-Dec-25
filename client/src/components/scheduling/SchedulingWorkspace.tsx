@@ -95,9 +95,33 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
   const [timelineZoom, setTimelineZoom] = useState<"week" | "month">("week");
   const [timelineCategory, setTimelineCategory] = useState("");
   const [timelineGroup, setTimelineGroup] = useState<"source" | "category">("source");
+  const [openMenu, setOpenMenu] = useState<"export" | "more" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      const activeRef = openMenu === "export" ? exportMenuRef.current : moreMenuRef.current;
+      if (target && activeRef?.contains(target)) return;
+      setOpenMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
 
   const projectsQuery = useQuery<ProjectOption[]>({
     queryKey: [`${API}/projects`],
@@ -715,16 +739,26 @@ export default function SchedulingWorkspace({ onLegacyTools }: { onLegacyTools?:
                 <button className={`sched-view-switch ${view === "simple" ? "selected" : ""}`} onClick={() => setView("simple")}>Simple</button>
                 <button className={`sched-view-switch ${view === "detailed" ? "selected" : ""}`} onClick={() => setView("detailed")}>Detailed</button>
                 <button className="sched-tool-button" onClick={addTask} disabled={!canEdit || actionsBlocked}><Plus size={15} /> Add task</button>
-                <details className="sched-menu"><summary><Download size={15} /> Export</summary><div className="sched-menu-pop"><p>Export layout: <strong>{view === "simple" ? "Simple · 6 fields" : "Detailed"}</strong></p><button onClick={() => void downloadBlankTemplate()}><Download size={14} /> Download blank template</button>{["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}</div></details>
-                <details className="sched-menu"><summary><Settings2 size={15} /> More</summary><div className="sched-menu-pop">
-                  <button disabled={actionsBlocked} onClick={() => void initialize(false)}><RefreshCw size={14} /> Preview checklist additions</button>
-                  <button disabled={!canEdit || importBusy || actionsBlocked} onClick={() => importInputRef.current?.click()}><Upload size={14} /> Import file</button>
-                  <button onClick={() => void lockBaseline()} disabled={!canEdit || !!schedule?.baselineLockedAt || actionsBlocked}><LockKeyhole size={14} />{schedule?.baselineLockedAt ? "Baseline locked" : "Lock baseline"}</button>
-                  <button onClick={() => void loadHistory()}><History size={14} /> View history</button>
-                  <button disabled={actionsBlocked} onClick={() => void runAlerts()}><RefreshCw size={14} /> Recalculate alerts</button>
-                  {originalUploads.map(item => <a key={item.id} className="sched-original-download" href={`/api/schedules/${encodeURIComponent(item.id)}/download-original`} download><Download size={13} /> Download original · {item.fileName}</a>)}
-                  {onLegacyTools && legacyUploads.length > 0 && <button disabled={actionsBlocked} onClick={() => { if (requireSettled()) onLegacyTools(); }}><ListChecks size={14} /> Original scheduling tools</button>}
-                </div></details>
+                <div className="sched-menu" ref={exportMenuRef}>
+                  <button type="button" className="sched-tool-button" aria-expanded={openMenu === "export"} aria-haspopup="menu" onClick={() => setOpenMenu(current => current === "export" ? null : "export")}><Download size={15} /> Export</button>
+                  {openMenu === "export" && <div className="sched-menu-pop" role="menu" onClick={event => { if ((event.target as HTMLElement).closest("button, a")) setOpenMenu(null); }}>
+                    <p>Export layout: <strong>{view === "simple" ? "Simple · 6 fields" : "Detailed"}</strong></p>
+                    <button type="button" onClick={() => void downloadBlankTemplate()}><Download size={14} /> Download blank template</button>
+                    {["complete", "overdue", "upcoming", "weekly", "category", "baseline", "gantt"].map(report => <div key={report}><b>{report[0].toUpperCase() + report.slice(1)}</b><button type="button" disabled={actionsBlocked} onClick={() => void exportReport("xlsx", report)}>XLSX</button><button type="button" disabled={actionsBlocked} onClick={() => void exportReport("pdf", report)}>PDF</button></div>)}
+                  </div>}
+                </div>
+                <div className="sched-menu" ref={moreMenuRef}>
+                  <button type="button" className="sched-tool-button" aria-expanded={openMenu === "more"} aria-haspopup="menu" onClick={() => setOpenMenu(current => current === "more" ? null : "more")}><Settings2 size={15} /> More</button>
+                  {openMenu === "more" && <div className="sched-menu-pop" role="menu" onClick={event => { if ((event.target as HTMLElement).closest("button, a")) setOpenMenu(null); }}>
+                    <button type="button" disabled={actionsBlocked} onClick={() => void initialize(false)}><RefreshCw size={14} /> Preview checklist additions</button>
+                    <button type="button" disabled={!canEdit || importBusy || actionsBlocked} onClick={() => importInputRef.current?.click()}><Upload size={14} /> Import file</button>
+                    <button type="button" onClick={() => void lockBaseline()} disabled={!canEdit || !!schedule?.baselineLockedAt || actionsBlocked}><LockKeyhole size={14} />{schedule?.baselineLockedAt ? "Baseline locked" : "Lock baseline"}</button>
+                    <button type="button" onClick={() => void loadHistory()}><History size={14} /> View history</button>
+                    <button type="button" disabled={actionsBlocked} onClick={() => void runAlerts()}><RefreshCw size={14} /> Recalculate alerts</button>
+                    {originalUploads.map(item => <a key={item.id} className="sched-original-download" href={`/api/schedules/${encodeURIComponent(item.id)}/download-original`} download><Download size={13} /> Download original · {item.fileName}</a>)}
+                    {onLegacyTools && legacyUploads.length > 0 && <button type="button" disabled={actionsBlocked} onClick={() => { if (requireSettled()) onLegacyTools(); }}><ListChecks size={14} /> Original scheduling tools</button>}
+                  </div>}
+                </div>
               </div>
               <div className="sched-filter-line">
                 <Filter size={15} />

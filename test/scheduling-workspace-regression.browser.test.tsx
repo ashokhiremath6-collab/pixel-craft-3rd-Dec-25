@@ -87,14 +87,37 @@ describe("scheduling workspace browser regressions", () => {
       String(input).includes("/export?") ? { ...json({}), blob: async () => new Blob(["workbook"]) } : original(input, init));
     renderWorkspace();
     await screen.findByText("Sample task");
-    fireEvent.click(screen.getByText("Export", { exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
     fireEvent.click(screen.getAllByRole("button", { name: "XLSX", exact: true })[0]);
+    expect(screen.queryByRole("menu")).toBeNull();
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("report=complete&view=simple"))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Detailed", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
     fireEvent.click(screen.getAllByRole("button", { name: "XLSX", exact: true })[0]);
+    expect(screen.queryByRole("menu")).toBeNull();
     await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("report=complete&view=detailed"))).toBe(true);
+  });
+  it("closes the Export and More dropdowns on outside click, Escape, or selecting an option", async () => {
+    renderWorkspace();
+    await screen.findByText("Sample task");
+
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
   it("offers a downloadable blank copy and a working file picker before a checklist is loaded", async () => {
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
