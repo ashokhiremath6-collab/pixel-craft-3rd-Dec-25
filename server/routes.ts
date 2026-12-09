@@ -3713,6 +3713,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 quotationName: fileLabel,
                 quotationValue: fileAmount,
                 quoteFileId: file.id,
+                quoteFilePath: file.filePath,
+                quoteFileName: file.fileName,
               });
             }
           } else {
@@ -15079,9 +15081,10 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(403).json({ error: "Access denied to this project" });
       }
 
-      const [renders, moodboardItems, workingDrawings, specs, minutes, tasks, sharedProgressReports] = await Promise.all([
+      const [renders, moodboardItems, conceptDrawings, workingDrawings, specs, minutes, tasks, sharedProgressReports, projectVendorRows] = await Promise.all([
         storage.getMoodboardsByProject(projectId, 'render'),
         storage.getMoodboardsByProject(projectId, 'moodboard'),
+        storage.getDrawingsForProject(null, projectId, undefined, 'concept'),
         storage.getDrawingsForProject(null, projectId, undefined, 'working'),
         storage.getAllSpecifications(access.orgId),
         storage.getMeetingMinutesByProject(projectId),
@@ -15091,8 +15094,38 @@ Return your response in the following JSON format only (no markdown, no code blo
           eq(progressReports.orgId, project.orgId!),
           eq(progressReports.deletionPending, false),
         )).orderBy(desc(progressReports.reportDate), desc(progressReports.createdAt)),
+        storage.getProjectVendors(projectId),
       ]);
       const sharedReportFiles = await loadProgressReportRows(sharedProgressReports.map(report => report.id));
+
+      // Build read-only list of vendors assigned to this project (with category & quote summary)
+      const uniqueVendorIds = Array.from(new Set(projectVendorRows.map(pv => pv.vendorId).filter((id): id is string => !!id)));
+      const [vendorEntities, allCategories] = uniqueVendorIds.length > 0
+        ? await Promise.all([storage.getVendorsByIds(uniqueVendorIds), storage.getAllVendorCategories()])
+        : [[], []];
+      const categoryNameById = new Map(allCategories.map(c => [c.id, c.name]));
+      const pvByVendor = new Map<string, typeof projectVendorRows>();
+      for (const pv of projectVendorRows) {
+        if (!pv.vendorId) continue;
+        const list = pvByVendor.get(pv.vendorId) || [];
+        list.push(pv);
+        pvByVendor.set(pv.vendorId, list);
+      }
+      const portalProjectVendors = vendorEntities
+        .map(v => {
+          const rows = pvByVendor.get(v.id) || [];
+          return {
+            id: v.id,
+            name: v.name,
+            categoryName: (v.categoryId && categoryNameById.get(v.categoryId)) || rows[0]?.category || "Uncategorized",
+            contactPerson: v.contactPerson || null,
+            phone: v.phone || null,
+            email: v.email || null,
+            quoteCount: rows.length,
+            hasSelectedQuote: rows.some(r => r.status === "Selected"),
+          };
+        })
+        .sort((a, b) => a.categoryName.localeCompare(b.categoryName) || a.name.localeCompare(b.name));
 
       let orgName: string | undefined;
       if (project.orgId) {
@@ -15107,7 +15140,9 @@ Return your response in the following JSON format only (no markdown, no code blo
         project,
         renders,
         moodboards: moodboardItems,
+        conceptDrawings,
         workingDrawings,
+        projectVendors: portalProjectVendors,
         specifications: specs,
         meetingMinutes: minutes,
         tasks,

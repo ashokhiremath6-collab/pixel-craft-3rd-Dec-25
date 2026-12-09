@@ -16,8 +16,9 @@ export interface FileScope {
 
 const clientFeatures = new Set<ProjectFeatureKey>([
   "project_brief", "project_scheduling", "renders", "moodboards",
-  "working_drawings", "permission_drawings", "specifications",
-  "meeting_minutes", "progress_reports", "chat", "accounts",
+  "concept_drawings", "working_drawings", "permission_drawings",
+  "specifications", "meeting_minutes", "progress_reports", "chat",
+  "accounts", "vendors", "comparative_quotes",
 ]);
 
 export function canReadFileScope(ctx: EffectiveFeatureContext, scope: FileScope, linkedVendorId?: string | null): boolean {
