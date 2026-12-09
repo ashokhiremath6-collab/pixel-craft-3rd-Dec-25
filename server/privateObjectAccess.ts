@@ -17,8 +17,9 @@ export interface FileScope {
 const clientFeatures = new Set<ProjectFeatureKey>([
   "project_brief", "project_scheduling", "renders", "moodboards",
   "concept_drawings", "working_drawings", "permission_drawings",
-  "specifications", "meeting_minutes", "progress_reports", "chat",
-  "accounts", "vendors", "comparative_quotes",
+  "specifications", "catalogues", "meeting_minutes", "progress_reports",
+  "chat", "accounts", "vendors", "comparative_quotes", "unit_rate_quotes",
+  "works_orders", "boq_estimation", "accessories_checklist",
 ]);
 
 export function canReadFileScope(ctx: EffectiveFeatureContext, scope: FileScope, linkedVendorId?: string | null): boolean {
@@ -29,7 +30,7 @@ export function canReadFileScope(ctx: EffectiveFeatureContext, scope: FileScope,
       && ["comparative_quotes", "vendors"].includes(scope.feature);
   }
   if (ctx.role === "client") {
-    if (!scope.projectId) return ["specifications", "sops"].includes(scope.feature);
+    if (!scope.projectId) return ["specifications", "catalogues"].includes(scope.feature);
     if (!clientFeatures.has(scope.feature)) return false;
   }
   if (ctx.role === "external_agency" && !scope.projectId) return false;

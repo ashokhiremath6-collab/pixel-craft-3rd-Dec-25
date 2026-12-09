@@ -86,7 +86,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FileViewerModal } from "@/components/FileViewerModal";
 import { differenceInHours } from "date-fns";
 import { format, parseISO, formatDistanceToNow } from "date-fns";
-import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room, ProgressReport } from "@shared/schema";
+import type { Project, Moodboard, Specification, MeetingMinutes, Task, VendorCategory, Drawing, DrawingRevision, Room, ProgressReport, CatalogueItem, HandoverItem, WorksOrder } from "@shared/schema";
 import { formatCurrencyCompact } from "@/lib/currencyUtils";
 import { resolveClientPortalProjectId } from "@/lib/clientPortalSelection";
 
@@ -112,14 +112,45 @@ interface PortalProjectVendor {
   hasSelectedQuote: boolean;
 }
 
+interface PortalWorksOrder extends WorksOrder {
+  vendorName?: string | null;
+  category?: string | null;
+}
+
+interface PortalBoqDocument {
+  id: string;
+  number: string;
+  title: string;
+  status: string;
+  currentRevision: number;
+  room?: string;
+  items: Array<{
+    id?: string;
+    itemNumber?: string;
+    description?: string;
+    specifications?: string;
+    quantity?: number | null;
+    unit?: string;
+    designerRate?: number | null;
+    manualRate?: number | null;
+    gstPercent?: number | null;
+  }>;
+  updatedAt?: string;
+}
+
 interface PortalData {
   project: Project;
   renders: Moodboard[];
   moodboards: Moodboard[];
   conceptDrawings?: PortalDrawing[];
   workingDrawings: PortalDrawing[];
+  permissionDrawings?: PortalDrawing[];
   projectVendors?: PortalProjectVendor[];
+  worksOrders?: PortalWorksOrder[];
+  boqDocuments?: PortalBoqDocument[];
+  catalogueItems?: CatalogueItem[];
   specifications: Specification[];
+  accessoriesChecklist?: HandoverItem[];
   meetingMinutes: MeetingMinutes[];
   tasks: Task[];
   progressReports: PortalProgressReport[];
@@ -135,13 +166,20 @@ const PROJECT_TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "timeline", label: "Timeline", icon: Clock },
   { id: "project-cost", label: "Project Cost", icon: Receipt },
+  { id: "boq-estimation", label: "BOQ & Cost Estimation", icon: DollarSign },
   { id: "payments", label: "Accounts", icon: CreditCard },
   { id: "concept-drawings", label: "Concept Drawings", icon: BookOpen },
   { id: "renders", label: "Renders", icon: Sparkles },
   { id: "moodboards", label: "Moodboards", icon: Image },
   { id: "drawings", label: "Working Drawings", icon: PenTool },
+  { id: "permission-drawings", label: "Permission Drawings", icon: PenTool },
   { id: "vendors", label: "Vendors", icon: Users },
   { id: "comparative-quotes", label: "Comparative Quotes", icon: TrendingUp },
+  { id: "unit-rate-quotes", label: "Unit Rate Quotes", icon: IndianRupee },
+  { id: "works-orders", label: "Works Orders", icon: FileText },
+  { id: "catalogues", label: "Catalogues", icon: Building2 },
+  { id: "specifications", label: "Specifications", icon: File },
+  { id: "accessories-checklist", label: "Accessories Checklist", icon: CheckCircle2 },
   { id: "minutes", label: "Meeting Minutes", icon: Calendar },
   { id: "progress-reports", label: "Progress Reports", icon: ClipboardList },
   { id: "chat", label: "Chat", icon: SendHorizonal },
@@ -2294,7 +2332,15 @@ function VendorsSection({ vendors }: { vendors: PortalProjectVendor[] }) {
   );
 }
 
-function ComparativeQuotesSection({ quotations }: { quotations: CostQuotation[] }) {
+function ComparativeQuotesSection({
+  quotations,
+  emptyTitle = "No comparative quotes yet",
+  emptyDescription = "Vendor quotations and comparative statements will appear here once your designer uploads them.",
+}: {
+  quotations: CostQuotation[];
+  emptyTitle?: string;
+  emptyDescription?: string;
+}) {
   const [search, setSearch] = useState("");
   const [viewer, setViewer] = useState<{ url: string; name: string; isImg: boolean; downloadName: string } | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
@@ -2336,8 +2382,8 @@ function ComparativeQuotesSection({ quotations }: { quotations: CostQuotation[] 
     return (
       <EmptyState
         icon={TrendingUp}
-        title="No comparative quotes yet"
-        description="Vendor quotations and comparative statements will appear here once your designer uploads them."
+        title={emptyTitle}
+        description={emptyDescription}
       />
     );
   }
@@ -2627,6 +2673,253 @@ function EmptyState({
 }
 
 // ── MAIN PORTAL APP ───────────────────────────────────────────────────────────
+function WorksOrdersSection({ items }: { items: PortalWorksOrder[] }) {
+  const [viewer, setViewer] = useState<{ url: string; name: string; isImg: boolean; downloadName: string } | null>(null);
+  if (items.length === 0) {
+    return <EmptyState icon={FileText} title="No works orders yet" description="Issued works orders for this project will appear here." />;
+  }
+  return (
+    <div className="space-y-3 max-w-4xl">
+      {items.map(wo => {
+        const path = wo.signedFilePath || wo.draftFilePath;
+        const name = wo.signedFileName || wo.draftFileName || wo.orderNumber || "works-order.pdf";
+        const url = getFileUrl(path, name);
+        const isImg = isImageFile(name);
+        return (
+          <Card key={wo.id}>
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-sm">{wo.orderNumber || "Works Order"}</span>
+                  {wo.status && <Badge variant="secondary" className="text-xs capitalize">{wo.status}</Badge>}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {[wo.vendorName, wo.category, wo.totalAmount ? fmtCurrency(wo.totalAmount) : null].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              {url && (
+                <div className="flex items-center gap-1">
+                  <Button size="sm" variant="outline" onClick={() => setViewer({ url, name: wo.orderNumber || name, isImg, downloadName: name })}>
+                    <Eye className="h-3.5 w-3.5 mr-1" />View
+                  </Button>
+                  <Button size="icon" variant="ghost" asChild aria-label="Download works order">
+                    <a href={url} download={name}><Download className="h-3.5 w-3.5" /></a>
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })}
+      {viewer && (
+        <FileViewerModal
+          isOpen={!!viewer}
+          onClose={() => setViewer(null)}
+          fileUrl={viewer.url}
+          fileName={viewer.name}
+          fileType={viewer.isImg ? "image" : "pdf"}
+          downloadFileName={viewer.downloadName}
+        />
+      )}
+    </div>
+  );
+}
+
+function BoqSection({ documents }: { documents: PortalBoqDocument[] }) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  if (documents.length === 0) {
+    return <EmptyState icon={DollarSign} title="No BOQs yet" description="Bills of Quantities and cost estimates for this project will appear here." />;
+  }
+  return (
+    <div className="space-y-3 max-w-5xl">
+      {documents.map(doc => {
+        const isOpen = !!expanded[doc.id];
+        return (
+          <Card key={doc.id}>
+            <Collapsible open={isOpen} onOpenChange={() => setExpanded(prev => ({ ...prev, [doc.id]: !prev[doc.id] }))}>
+              <CollapsibleTrigger asChild>
+                <button type="button" className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-muted/30 transition-colors">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm">{doc.title}</span>
+                      <Badge variant="outline" className="text-xs">{doc.number}</Badge>
+                      <Badge variant="secondary" className="text-xs capitalize">{doc.status}</Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Rev {doc.currentRevision} · {doc.items.length} {doc.items.length === 1 ? "line item" : "line items"}
+                      {doc.room ? ` · ${doc.room}` : ""}
+                    </p>
+                  </div>
+                  <ChevronDown className={`h-4 w-4 text-muted-foreground shrink-0 transition-transform ${isOpen ? "" : "-rotate-90"}`} />
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="px-4 pb-4 overflow-x-auto border-t pt-3">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Item</TableHead>
+                        <TableHead>Qty / Unit</TableHead>
+                        <TableHead className="text-right">Rate</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {doc.items.map((item, idx) => {
+                        const rate = item.manualRate ?? item.designerRate ?? null;
+                        const qty = item.quantity ?? null;
+                        const amount = rate != null && qty != null ? rate * qty : null;
+                        return (
+                          <TableRow key={item.id || idx}>
+                            <TableCell className="text-sm">
+                              <div className="font-medium">{item.itemNumber ? `${item.itemNumber} · ` : ""}{item.description || "—"}</div>
+                              {item.specifications && <div className="text-xs text-muted-foreground">{item.specifications}</div>}
+                            </TableCell>
+                            <TableCell className="text-sm whitespace-nowrap">{qty != null ? `${qty} ${item.unit || ""}` : "—"}</TableCell>
+                            <TableCell className="text-right tabular-nums text-sm whitespace-nowrap">{rate != null ? fmtCurrency(rate) : "—"}</TableCell>
+                            <TableCell className="text-right tabular-nums font-medium text-sm whitespace-nowrap">{amount != null ? fmtCurrency(amount) : "—"}</TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+function CataloguesSection({ items }: { items: CatalogueItem[] }) {
+  const [search, setSearch] = useState("");
+  const [viewer, setViewer] = useState<{ url: string; name: string; isImg: boolean; downloadName: string } | null>(null);
+  if (items.length === 0) {
+    return <EmptyState icon={Building2} title="No catalogues yet" description="Product catalogues shared by your designer will appear here." />;
+  }
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? items.filter(it =>
+        (it.name || "").toLowerCase().includes(q) ||
+        it.mainCategory.toLowerCase().includes(q) ||
+        it.subcategory.toLowerCase().includes(q) ||
+        (it.vendorBrand || "").toLowerCase().includes(q)
+      )
+    : items;
+
+  return (
+    <div className="space-y-4 max-w-5xl">
+      <div className="relative max-w-sm">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+        <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search catalogues…" className="pl-9" />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {filtered.map(item => {
+          const url = getFileUrl(item.filePath || item.aiImagePath, item.fileName || (item.filePath || item.aiImagePath || "").split("/").pop());
+          const isImg = isImageFile(item.fileName || item.filePath || item.aiImagePath);
+          return (
+            <Card key={item.id} className="overflow-hidden flex flex-col">
+              {url && isImg && (
+                <div className="aspect-video bg-muted overflow-hidden cursor-pointer" onClick={() => setViewer({ url, name: item.name || item.subcategory, isImg: true, downloadName: item.fileName || "catalogue.jpg" })}>
+                  <img src={url} alt={item.name || item.subcategory} className="w-full h-full object-cover" />
+                </div>
+              )}
+              <CardContent className="p-4 flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap gap-1 mb-1">
+                    <Badge variant="secondary" className="text-[11px]">{item.mainCategory}</Badge>
+                    <Badge variant="outline" className="text-[11px]">{item.subcategory}</Badge>
+                  </div>
+                  <p className="font-medium text-sm">{item.name || item.subcategory}</p>
+                  {item.vendorBrand && <p className="text-xs text-muted-foreground">{item.vendorBrand}</p>}
+                  {item.description && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{item.description}</p>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  {url && (
+                    <Button size="sm" variant="outline" onClick={() => setViewer({ url, name: item.name || item.subcategory, isImg, downloadName: item.fileName || "catalogue" })}>
+                      <Eye className="h-3.5 w-3.5 mr-1" />View
+                    </Button>
+                  )}
+                  {item.catalogueUrl && (
+                    <Button size="sm" variant="ghost" asChild>
+                      <a href={item.catalogueUrl} target="_blank" rel="noopener noreferrer">Open link</a>
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+      {viewer && (
+        <FileViewerModal
+          isOpen={!!viewer}
+          onClose={() => setViewer(null)}
+          fileUrl={viewer.url}
+          fileName={viewer.name}
+          fileType={viewer.isImg ? "image" : "pdf"}
+          downloadFileName={viewer.downloadName}
+        />
+      )}
+    </div>
+  );
+}
+
+function AccessoriesChecklistSection({ items }: { items: HandoverItem[] }) {
+  if (items.length === 0) {
+    return <EmptyState icon={CheckCircle2} title="No accessories checklist items yet" description="Accessories and handover checklist items for this project will appear here." />;
+  }
+  const grouped = new Map<string, HandoverItem[]>();
+  for (const item of items) {
+    const cat = item.category || "General";
+    const list = grouped.get(cat) || [];
+    list.push(item);
+    grouped.set(cat, list);
+  }
+  return (
+    <div className="space-y-4 max-w-4xl">
+      {Array.from(grouped.entries()).map(([category, list]) => (
+        <Card key={category}>
+          <CardHeader className="py-3 px-4">
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-sm font-semibold">{category}</CardTitle>
+              <Badge variant="secondary" className="text-xs">{list.length}</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-0 px-4 pb-3 overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Qty</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Notes</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {list.map(item => (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium text-sm">{item.name}</TableCell>
+                    <TableCell className="text-sm whitespace-nowrap">{item.quantity} {item.unit}</TableCell>
+                    <TableCell>
+                      <Badge variant={item.status === "installed" ? "default" : "secondary"} className={item.status === "installed" ? "bg-emerald-600 text-white hover:bg-emerald-600 capitalize" : "capitalize"}>
+                        {item.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{item.notes || "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export default function ClientPortalApp({
   previewMode = false,
   onExitPreview,
@@ -2713,12 +3006,12 @@ export default function ClientPortalApp({
 
   const { data: costCategories = [] } = useQuery<VendorCategory[]>({
     queryKey: ["/api/vendor-categories/tree"],
-    enabled: activeTab === "project-cost" || activeTab === "comparative-quotes",
+    enabled: activeTab === "project-cost" || activeTab === "comparative-quotes" || activeTab === "unit-rate-quotes",
   });
 
   const { data: costQuotationsData } = useQuery<{ projects: Project[]; quotations: Record<string, CostQuotation[]> }>({
     queryKey: ["/api/quotations"],
-    enabled: (activeTab === "project-cost" || activeTab === "comparative-quotes") && !!effectiveProjectId,
+    enabled: (activeTab === "project-cost" || activeTab === "comparative-quotes" || activeTab === "unit-rate-quotes") && !!effectiveProjectId,
     staleTime: 0,
     refetchOnMount: "always",
   });
@@ -2744,7 +3037,8 @@ export default function ClientPortalApp({
   const hasContent = !bapLoading && (
     (portalData?.renders?.length ?? 0) > 0 ||
     (portalData?.workingDrawings?.length ?? 0) > 0 ||
-    (portalData?.conceptDrawings?.length ?? 0) > 0
+    (portalData?.conceptDrawings?.length ?? 0) > 0 ||
+    (portalData?.permissionDrawings?.length ?? 0) > 0
   );
   const noProposal = !bapLoading && !briefAndProposal?.proposal;
   const isUnlocked = (briefAndProposal?.isUnlocked ?? false) || (noProposal && hasContent);
@@ -3025,6 +3319,9 @@ export default function ClientPortalApp({
                     quotations={costQuotations}
                   />
                 )}
+                {isUnlocked && activeTab === "boq-estimation" && (
+                  <BoqSection documents={portalData?.boqDocuments || []} />
+                )}
                 {isUnlocked && activeTab === "payments" && effectiveProjectId && (
                   <PaymentsSection projectId={effectiveProjectId} />
                 )}
@@ -3045,11 +3342,40 @@ export default function ClientPortalApp({
                 {isUnlocked && activeTab === "drawings" && (
                   <DrawingsSection items={portalData?.workingDrawings || []} projectId={effectiveProjectId} />
                 )}
+                {isUnlocked && activeTab === "permission-drawings" && (
+                  <DrawingsSection
+                    items={portalData?.permissionDrawings || []}
+                    projectId={effectiveProjectId}
+                    emptyTitle="No permission drawings yet"
+                    emptyDescription="Statutory and permission drawings for this project will appear here once uploaded."
+                  />
+                )}
                 {isUnlocked && activeTab === "vendors" && (
                   <VendorsSection vendors={portalData?.projectVendors || []} />
                 )}
                 {isUnlocked && activeTab === "comparative-quotes" && (
-                  <ComparativeQuotesSection quotations={costQuotations} />
+                  <ComparativeQuotesSection
+                    quotations={costQuotations.filter(q => q.unitRateSubtype !== "quote")}
+                  />
+                )}
+                {isUnlocked && activeTab === "unit-rate-quotes" && (
+                  <ComparativeQuotesSection
+                    quotations={costQuotations.filter(q => q.unitRateSubtype === "quote")}
+                    emptyTitle="No unit rate quotes yet"
+                    emptyDescription="Unit rate vendor quotations for this project will appear here once uploaded."
+                  />
+                )}
+                {isUnlocked && activeTab === "works-orders" && (
+                  <WorksOrdersSection items={portalData?.worksOrders || []} />
+                )}
+                {isUnlocked && activeTab === "catalogues" && (
+                  <CataloguesSection items={portalData?.catalogueItems || []} />
+                )}
+                {isUnlocked && activeTab === "specifications" && (
+                  <SpecificationsSection items={portalData?.specifications || []} />
+                )}
+                {isUnlocked && activeTab === "accessories-checklist" && (
+                  <AccessoriesChecklistSection items={portalData?.accessoriesChecklist || []} />
                 )}
                 {isUnlocked && activeTab === "minutes" && (
                   <MinutesSection items={portalData?.meetingMinutes || []} />

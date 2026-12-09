@@ -97,6 +97,8 @@ import {
   progressReports,
   progressReportAttachments,
   projectClients,
+  projectBoqDocuments,
+  projectBoqRevisions,
   userRoles,
   users,
 } from "@shared/schema";
@@ -15081,12 +15083,29 @@ Return your response in the following JSON format only (no markdown, no code blo
         return res.status(403).json({ error: "Access denied to this project" });
       }
 
-      const [renders, moodboardItems, conceptDrawings, workingDrawings, specs, minutes, tasks, sharedProgressReports, projectVendorRows] = await Promise.all([
+      const effectiveOrgId = project.orgId ?? access.orgId;
+      const [
+        renders,
+        moodboardItems,
+        conceptDrawings,
+        workingDrawings,
+        permissionDrawings,
+        specs,
+        minutes,
+        tasks,
+        sharedProgressReports,
+        projectVendorRows,
+        projectWorksOrders,
+        orgCatalogueItems,
+        orgHandoverItems,
+        boqDocsRows,
+      ] = await Promise.all([
         storage.getMoodboardsByProject(projectId, 'render'),
         storage.getMoodboardsByProject(projectId, 'moodboard'),
         storage.getDrawingsForProject(null, projectId, undefined, 'concept'),
         storage.getDrawingsForProject(null, projectId, undefined, 'working'),
-        storage.getAllSpecifications(access.orgId),
+        storage.getDrawingsForProject(null, projectId, undefined, 'permission'),
+        storage.getAllSpecifications(effectiveOrgId),
         storage.getMeetingMinutesByProject(projectId),
         storage.getTasksByProject(projectId),
         db.select().from(progressReports).where(and(
@@ -15095,8 +15114,44 @@ Return your response in the following JSON format only (no markdown, no code blo
           eq(progressReports.deletionPending, false),
         )).orderBy(desc(progressReports.reportDate), desc(progressReports.createdAt)),
         storage.getProjectVendors(projectId),
+        storage.getWorksOrdersByProject(projectId),
+        storage.getAllCatalogueItems(effectiveOrgId),
+        effectiveOrgId ? storage.getHandoverItems(effectiveOrgId) : Promise.resolve([]),
+        effectiveOrgId
+          ? db.select().from(projectBoqDocuments).where(and(
+              eq(projectBoqDocuments.projectId, projectId),
+              eq(projectBoqDocuments.orgId, effectiveOrgId),
+            )).orderBy(desc(projectBoqDocuments.createdAt))
+          : Promise.resolve([]),
       ]);
       const sharedReportFiles = await loadProgressReportRows(sharedProgressReports.map(report => report.id));
+
+      // Load latest revision for each active BOQ document on this project
+      const activeBoqDocs = boqDocsRows.filter(d => d.status !== "archived");
+      const boqRevs = activeBoqDocs.length > 0
+        ? await db.select().from(projectBoqRevisions).where(inArray(projectBoqRevisions.documentId, activeBoqDocs.map(d => d.id)))
+        : [];
+      const boqRevByDoc = new Map<string, typeof boqRevs[number]>();
+      for (const rev of boqRevs) {
+        const cur = boqRevByDoc.get(rev.documentId);
+        if (!cur || rev.revision > cur.revision) boqRevByDoc.set(rev.documentId, rev);
+      }
+      const portalBoqDocuments = activeBoqDocs.map(doc => {
+        const rev = boqRevByDoc.get(doc.id);
+        const payload = (rev?.payload || {}) as any;
+        return {
+          id: doc.id,
+          number: doc.number,
+          title: doc.title,
+          status: doc.status,
+          currentRevision: doc.currentRevision,
+          room: payload.room || "",
+          items: Array.isArray(payload.items) ? payload.items : [],
+          updatedAt: rev?.createdAt ?? doc.createdAt,
+        };
+      });
+
+      const projectAccessories = orgHandoverItems.filter((it: any) => !it.projectId || it.projectId === projectId);
 
       // Build read-only list of vendors assigned to this project (with category & quote summary)
       const uniqueVendorIds = Array.from(new Set(projectVendorRows.map(pv => pv.vendorId).filter((id): id is string => !!id)));
@@ -15142,8 +15197,13 @@ Return your response in the following JSON format only (no markdown, no code blo
         moodboards: moodboardItems,
         conceptDrawings,
         workingDrawings,
+        permissionDrawings,
         projectVendors: portalProjectVendors,
+        worksOrders: projectWorksOrders,
+        boqDocuments: portalBoqDocuments,
+        catalogueItems: orgCatalogueItems,
         specifications: specs,
+        accessoriesChecklist: projectAccessories,
         meetingMinutes: minutes,
         tasks,
         progressReports: sharedProgressReports.map(report => ({
