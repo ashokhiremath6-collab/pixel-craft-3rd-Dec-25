@@ -93,6 +93,11 @@ describe("external agency authorization", () => {
   ])("denies %s %s", async (method, path) => {
     await (supertest(app()) as any)[method](path).send({ role: "admin" }).expect(403);
   });
+  it("allows already-logged-in external agency users to open public invitation token links", async () => {
+    await supertest(app()).get("/api/invitations/token/some-token").expect(200);
+    await supertest(app()).post("/api/invitations/token/some-token/accept").expect(200);
+    await supertest(app()).get("/api/invitations").expect(403);
+  });
   it("does not change the restrictions of other workspace roles", async () => {
     vi.mocked(storage.getUserRoleForOrg).mockResolvedValue({ role: "admin" } as any);
     await supertest(app()).get("/api/users").expect(200);

@@ -18,9 +18,11 @@ export const enforceExternalAgencyAccess: RequestHandler = async (req, res, next
       req.path === `/api/organisations/${orgId}`;
     const ownSessionAction = req.method === "POST" &&
       ["/api/auth/logout", "/api/user/switch-org", "/api/member-preview/exit"].includes(req.path);
+    const publicInviteLookup = (req.method === "GET" && /^\/api\/invitations\/token\/[^/]+$/.test(req.path)) ||
+      (req.method === "POST" && /^\/api\/invitations\/token\/[^/]+\/accept$/.test(req.path));
     // Cleanup only discards this session's unused upload tickets, never saved reports.
     const discardOwnStagedUpload = req.method === "DELETE" && req.path === "/api/progress-reports/uploads";
-    if (selfWorkspaceRead || ownSessionAction || discardOwnStagedUpload ||
+    if (selfWorkspaceRead || ownSessionAction || publicInviteLookup || discardOwnStagedUpload ||
         (req.method === "GET" && isExternalAgencyRead(req.path)) ||
         isExternalAgencyUpload(req.method, req.path)) return next();
     return res.status(403).json({
