@@ -34,12 +34,65 @@ const FROM_ADDRESS =
   process.env.SMTP_USER ||
   "onboarding@resend.dev";
 
-export function getBaseUrl(req?: { protocol?: string; hostname?: string }): string {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
-  if (req?.protocol && req?.hostname) return `${req.protocol}://${req.hostname}`;
+export const CANONICAL_PROD_URL = "https://pixelcraftdesigns.com";
+
+export function getBaseUrl(req?: { protocol?: string; hostname?: string; get?: (header: string) => string | undefined }): string {
+  const configured = process.env.APP_URL?.replace(/\/$/, "");
+  if (configured && !/olympikdesign\.com/i.test(configured)) {
+    return configured;
+  }
+  const host = (req?.get?.("host") || req?.hostname || "").toLowerCase();
+  const isProdHost =
+    host === "olympikdesign.com" ||
+    host === "www.olympikdesign.com" ||
+    host === "pixelcraftdesigns.com" ||
+    host === "www.pixelcraftdesigns.com" ||
+    host.endsWith(".replit.app");
+  if (isProdHost || process.env.NODE_ENV === "production") {
+    return CANONICAL_PROD_URL;
+  }
+  if (req?.protocol && host) return `${req.protocol}://${host}`;
   const domains = process.env.REPLIT_DOMAINS;
   if (domains) return `https://${domains.split(",")[0]}`;
   return "http://localhost:5000";
+}
+
+export async function sendMagicSignInEmail(to: string, magicUrl: string): Promise<void> {
+  const subject = "Your 1-Click Sign-In Link — Pixelcraft Designs";
+  const text = [
+    "Hi,",
+    "",
+    "Tap the link below to sign straight into Pixelcraft Designs without a password:",
+    "",
+    magicUrl,
+    "",
+    "This link works once and expires in 30 minutes.",
+    "If you didn't request this email, you can safely ignore it.",
+  ].join("\n");
+  const html = `
+    <div style="background:#f4f6fa;padding:24px;font-family:Arial,sans-serif;color:#17243a">
+      <div style="max-width:560px;margin:auto;background:#ffffff;border-radius:12px;padding:28px;border:1px solid #e2e8f0">
+        <div style="color:#073679;font-size:20px;font-weight:700;margin-bottom:12px">Pixelcraft Designs</div>
+        <h2 style="margin:0 0 12px;font-size:18px;color:#0f172a">Sign in with one tap</h2>
+        <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155">
+          Tap the button below to open your workspace immediately — no password needed.
+        </p>
+        <p style="margin:0 0 24px">
+          <a href="${magicUrl}" style="display:inline-block;background:#073679;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 24px;border-radius:8px">
+            Sign in to Pixelcraft Designs
+          </a>
+        </p>
+        <p style="margin:0 0 12px;font-size:12px;color:#64748b">
+          This link works once and expires in 30 minutes. If the button doesn't open, copy and paste this link into your browser:
+        </p>
+        <p style="margin:0 0 16px;font-size:12px;word-break:break-all;color:#073679">${magicUrl}</p>
+        <p style="margin:0;font-size:12px;color:#94a3b8">
+          If you didn't ask for this link, you can safely ignore this email.
+        </p>
+      </div>
+    </div>
+  `;
+  await sendEmail({ to, subject, html, text });
 }
 
 async function sendEmail(opts: {

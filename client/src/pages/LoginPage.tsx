@@ -11,14 +11,14 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import { useLocation } from "wouter";
-import { Eye, EyeOff, LogIn, CheckCircle2, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, LogIn, CheckCircle2, AlertCircle, Mail } from "lucide-react";
 
 interface LoginPageProps {
   onLoginSuccess?: () => void;
 }
 
 const loginSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.string().trim().email("Please enter a valid email address"),
   password: z.string().min(1, "Password is required"),
 });
 
@@ -29,6 +29,8 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [, navigate] = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [sendingMagicLink, setSendingMagicLink] = useState(false);
+  const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
 
   const params = new URLSearchParams(window.location.search);
   const isVerified = params.get("verified") === "true";
@@ -57,7 +59,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(values),
+        body: JSON.stringify({ email: values.email.trim(), password: values.password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -70,6 +72,35 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
       toast({ title: "Sign in failed", description: err.message, variant: "destructive" });
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function handleSendMagicLink() {
+    const email = loginForm.getValues("email").trim();
+    if (!email || !email.includes("@")) {
+      loginForm.setError("email", { message: "Enter your email address first" });
+      return;
+    }
+    setSendingMagicLink(true);
+    try {
+      const res = await fetch("/api/auth/request-magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Could not send sign-in link");
+      }
+      setMagicLinkSentTo(email);
+      toast({
+        title: "Check your email",
+        description: "We sent you a 1-click sign-in link (valid for 30 minutes).",
+      });
+    } catch (err: any) {
+      toast({ title: "Could not send link", description: err.message, variant: "destructive" });
+    } finally {
+      setSendingMagicLink(false);
     }
   }
 
@@ -90,13 +121,21 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               <span>Email verified! Sign in below to access your workspace.</span>
             </div>
           )}
+          {magicLinkSentTo && (
+            <div className="flex items-start gap-2 rounded-md bg-green-50 border border-green-200 p-3 text-sm text-green-800">
+              <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
+              <span>
+                We sent a 1-click sign-in link to <strong>{magicLinkSentTo}</strong>. Open your inbox (or spam folder) and tap the link to sign right in.
+              </span>
+            </div>
+          )}
           {hasError && (
             <div className="flex items-start gap-2 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-red-600" />
               <span>
                 {hasError === "invalid_magic_link"
-                  ? "This 1-click access link is no longer valid. Please ask your administrator for a new link or sign in with your password below."
-                  : "The verification link is invalid or has already been used. Please sign up again."}
+                  ? "This 1-click link has expired or been replaced. Enter your email below and tap \"Email me a 1-click sign-in link\" for a fresh one."
+                  : "The verification link is invalid or has already been used. Please sign in below or request a 1-click sign-in link."}
               </span>
             </div>
           )}
@@ -159,6 +198,17 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                     Sign in
                   </>
                 )}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={sendingMagicLink}
+                onClick={handleSendMagicLink}
+                data-testid="button-email-magic-link"
+              >
+                <Mail className="h-4 w-4 mr-2" />
+                {sendingMagicLink ? "Sending 1-click link…" : "Email me a 1-click sign-in link"}
               </Button>
             </form>
           </Form>

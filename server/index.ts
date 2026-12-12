@@ -563,8 +563,15 @@ app.use((req, res, next) => {
         created_by VARCHAR REFERENCES users(id),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         last_used_at TIMESTAMP,
-        revoked_at TIMESTAMP
+        revoked_at TIMESTAMP,
+        expires_at TIMESTAMP,
+        single_use BOOLEAN NOT NULL DEFAULT FALSE
       )
+    `);
+    await db.execute(sql`
+      ALTER TABLE magic_login_links
+        ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS single_use BOOLEAN NOT NULL DEFAULT FALSE
     `);
     await db.execute(sql`
       CREATE INDEX IF NOT EXISTS magic_login_links_user_org_idx

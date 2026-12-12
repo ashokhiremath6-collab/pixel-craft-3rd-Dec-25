@@ -43,6 +43,7 @@ import { storage } from "./storage";
 import { paymentsForProject } from "@shared/vendorPaymentScope";
 import { getClientPortalAccounts } from "./clientPortalAccounts";
 import { getWorkspaceAssignmentAccess } from "./projectAssignmentAccess";
+import { getBaseUrl } from "./email";
 import { getProjectCostAccounting } from "./projectCostAccounting";
 import { DRAWING_FEATURES, drawingFeatureForType, parseDrawingType } from "@shared/drawingTypes";
 import { mergeReportActivities, visibleReportProjectIds } from "./progressReportActivity";
@@ -1427,8 +1428,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const visibleInvites = requestRole === "admin"
         ? invites
         : invites.filter(invite => invite.role !== "client");
-      const domains = process.env.REPLIT_DOMAINS;
-      const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+      const baseUrl = getBaseUrl(req);
       const invitesWithUrl = await Promise.all(visibleInvites.map(async (inv) => {
         const pendingAssignments = await storage.getPendingProjectInviteAssignments(inv.id);
         const projectIds = pendingAssignments.map(a => a.projectId);
@@ -1548,8 +1548,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         );
       }
 
-      const domains = process.env.REPLIT_DOMAINS;
-      const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+      const baseUrl = getBaseUrl(req);
       const inviterName = [callerUser.firstName, callerUser.lastName].filter(Boolean).join(" ") || callerUser.email || "A team member";
 
       // existingUser already fetched above — use it to set the email CTA for returning vendors
@@ -1615,8 +1614,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const newExpiry = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days
       const updated = await storage.updateInvitationToken(invite.id, newToken, newExpiry);
 
-      const domains = process.env.REPLIT_DOMAINS;
-      const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+      const baseUrl = getBaseUrl(req);
       const inviterName = [callerUser.firstName, callerUser.lastName].filter(Boolean).join(" ") || callerUser.email || "A team member";
 
       try {
@@ -1626,7 +1624,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.error("[INVITE] Failed to resend invitation email:", emailErr);
       }
 
-      res.json(updated);
+      res.json({ ...updated, inviteUrl: `${baseUrl}/invite/${newToken}` });
     } catch (err) {
       console.error("Resend invitation error:", err);
       res.status(500).json({ error: "Failed to resend invitation" });
@@ -1711,14 +1709,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         createdBy: (req.user as any)?.id ?? null,
       });
 
-      const host = req.get("host") || "";
-      const isProdHost =
-        host === "olympikdesign.com" ||
-        host === "www.olympikdesign.com" ||
-        host === "pixelcraftdesigns.com" ||
-        host === "www.pixelcraftdesigns.com" ||
-        host.endsWith(".replit.app");
-      const baseUrl = isProdHost ? "https://pixelcraftdesigns.com" : `${req.protocol}://${host}`;
+      const baseUrl = getBaseUrl(req);
       res.json({
         url: `${baseUrl}/magic-login/${rawToken}`,
         userId,
@@ -1768,18 +1759,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .limit(1);
 
       if (!link) return res.redirect("/login?error=invalid_magic_link");
+      if (link.expiresAt && link.expiresAt < new Date()) {
+        return res.redirect("/login?error=invalid_magic_link");
+      }
 
       const roleRecord = await storage.getUserRoleForOrg(link.userId, link.orgId);
-      if (!roleRecord || !roleRecord.isActive || roleRecord.role === "admin") {
+      // Reusable admin-created 1-click links are strictly non-admin; self-service single-use email links work for any active member.
+      if (!roleRecord || !roleRecord.isActive || (!link.singleUse && roleRecord.role === "admin")) {
         return res.redirect("/login?error=invalid_magic_link");
       }
 
       const user = await storage.getUser(link.userId);
       if (!user) return res.redirect("/login?error=invalid_magic_link");
 
+      const now = new Date();
       await db
         .update(magicLoginLinks)
-        .set({ lastUsedAt: new Date() })
+        .set({
+          lastUsedAt: now,
+          ...(link.singleUse ? { revokedAt: now } : {}),
+        })
         .where(eq(magicLoginLinks.id, link.id));
 
       req.logIn(user, (loginErr) => {
@@ -1869,16 +1868,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   };
 
-  // POST /api/invitations/token/:token/accept — accept invite and create account
+  // POST /api/invitations/token/:token/accept — accept invite and create account (password optional for seamless 1-step onboarding)
   app.post("/api/invitations/token/:token/accept", async (req, res) => {
     try {
       const parsed = parseBody(z.object({
         firstName: z.string().optional(),
         lastName: z.string().optional(),
-        password: z.string().min(8, "Password must be at least 8 characters."),
+        password: z.string().optional(),
       }), req.body);
       if (!parsed.ok) return res.status(400).json({ error: parsed.error });
       const { firstName, lastName, password } = parsed.data;
+      const trimmedPassword = typeof password === "string" ? password : "";
+      if (trimmedPassword.length > 0 && trimmedPassword.length < 8) {
+        return res.status(400).json({ error: "Password must be at least 8 characters." });
+      }
 
       const invite = await storage.getInvitationByToken(req.params.token);
       if (!invite) return res.status(404).json({ error: "Invitation not found or already used." });
@@ -1930,13 +1933,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         req.logIn(existing, (err) => {
           if (err) return res.status(500).json({ error: "Account linked but auto-login failed." });
-          res.json({ success: true });
+          (req.session as any).activeOrgId = invite.orgId;
+          req.session.save((saveErr) => {
+            if (saveErr) return res.status(500).json({ error: "Account linked but session save failed. Please sign in." });
+            res.json({ success: true });
+          });
         });
         return;
       }
 
-      // New user
-      const hash = await bcrypt.hash(password, 12);
+      // New user (password is optional — users can enter immediately and use 1-click sign-in links anytime)
+      const hash = trimmedPassword.length >= 8 ? await bcrypt.hash(trimmedPassword, 12) : null;
       const userId = randomUUID();
       const newUser = await storage.upsertUser({
         id: userId,
@@ -1987,7 +1994,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       req.logIn(newUser, (err) => {
         if (err) return res.status(500).json({ error: "Account created but auto-login failed. Please sign in." });
-        res.json({ success: true });
+        (req.session as any).activeOrgId = invite.orgId;
+        req.session.save((saveErr) => {
+          if (saveErr) return res.status(500).json({ error: "Account created but session save failed. Please sign in." });
+          res.json({ success: true });
+        });
       });
     } catch (err) {
       console.error("Accept invitation error:", err);

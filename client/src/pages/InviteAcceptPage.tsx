@@ -9,20 +9,19 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { queryClient } from "@/lib/queryClient";
-import { Eye, EyeOff, UserCheck, AlertTriangle, Loader2, LogIn } from "lucide-react";
+import { Eye, EyeOff, UserCheck, AlertTriangle, Loader2, LogIn, Mail, CheckCircle2 } from "lucide-react";
 
 const newAccountSchema = z.object({
-  firstName: z.string().min(1, "First name is required"),
-  lastName: z.string().min(1, "Last name is required"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  confirmPassword: z.string(),
-}).refine(d => d.password === d.confirmPassword, {
-  message: "Passwords do not match",
-  path: ["confirmPassword"],
+  firstName: z.string().trim().min(1, "Please enter your name"),
+  lastName: z.string().trim().optional(),
+  password: z.string().optional(),
+}).refine((d) => !d.password || d.password.length >= 8, {
+  message: "Password must be at least 8 characters (or leave blank to sign in without a password)",
+  path: ["password"],
 });
 
 const loginSchema = z.object({
-  email: z.string().email("Invalid email"),
+  email: z.string().trim().email("Invalid email"),
   password: z.string().min(1, "Password is required"),
 });
 
@@ -43,10 +42,14 @@ interface AlreadyAcceptedState {
 
 export default function InviteAcceptPage() {
   const [location, navigate] = useLocation();
-  const token = location.startsWith("/invite/") ? location.slice("/invite/".length) : undefined;
+  const rawTokenSegment = location.startsWith("/invite/") ? location.slice("/invite/".length) : "";
+  const token = rawTokenSegment.split("?")[0].split("#")[0].replace(/\/+$/, "") || undefined;
   const { toast } = useToast();
   const [showPassword, setShowPassword] = useState(false);
+  const [wantPassword, setWantPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [sendingMagicLink, setSendingMagicLink] = useState(false);
+  const [magicLinkSentTo, setMagicLinkSentTo] = useState<string | null>(null);
   const [inviteDetails, setInviteDetails] = useState<InviteDetails | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [alreadyAccepted, setAlreadyAccepted] = useState<AlreadyAcceptedState | null>(null);
@@ -54,7 +57,7 @@ export default function InviteAcceptPage() {
 
   const form = useForm<NewAccountValues>({
     resolver: zodResolver(newAccountSchema),
-    defaultValues: { firstName: "", lastName: "", password: "", confirmPassword: "" },
+    defaultValues: { firstName: "", lastName: "", password: "" },
   });
 
   const loginForm = useForm<LoginValues>({
@@ -99,7 +102,7 @@ export default function InviteAcceptPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ password: "existing-account-placeholder" }),
+        body: JSON.stringify({}),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to join workspace");
@@ -121,20 +124,44 @@ export default function InviteAcceptPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          firstName: values.firstName,
-          lastName: values.lastName,
-          password: values.password,
+          firstName: values.firstName.trim(),
+          lastName: values.lastName?.trim() || undefined,
+          password: wantPassword && values.password ? values.password : undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to accept invitation");
       await queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
-      toast({ title: "Welcome!", description: "Your account has been created." });
+      toast({ title: "Welcome!", description: "You're signed in and ready to go." });
       navigate("/");
     } catch (err: any) {
       toast({ title: "Failed to accept invitation", description: err.message, variant: "destructive" });
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function handleSendMagicLink() {
+    const email = (loginForm.getValues("email") || alreadyAccepted?.email || "").trim();
+    if (!email || !email.includes("@")) {
+      loginForm.setError("email", { message: "Enter your email address first" });
+      return;
+    }
+    setSendingMagicLink(true);
+    try {
+      const res = await fetch("/api/auth/request-magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not send sign-in link");
+      setMagicLinkSentTo(email);
+      toast({ title: "Check your email", description: "We sent you a 1-click sign-in link." });
+    } catch (err: any) {
+      toast({ title: "Could not send link", description: err.message, variant: "destructive" });
+    } finally {
+      setSendingMagicLink(false);
     }
   }
 
@@ -232,6 +259,22 @@ export default function InviteAcceptPage() {
                     <><LogIn className="h-4 w-4 mr-2" />Sign in</>
                   )}
                 </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={sendingMagicLink}
+                  onClick={handleSendMagicLink}
+                >
+                  <Mail className="h-4 w-4 mr-2" />
+                  {sendingMagicLink ? "Sending 1-click link…" : "Email me a 1-click sign-in link"}
+                </Button>
+                {magicLinkSentTo && (
+                  <div className="flex items-start gap-2 rounded-md bg-green-50 border border-green-200 p-3 text-xs text-green-800">
+                    <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
+                    <span>Sent a 1-click sign-in link to <strong>{magicLinkSentTo}</strong>. Check your inbox!</span>
+                  </div>
+                )}
                 <div className="text-center pt-1">
                   <button
                     type="button"
@@ -341,9 +384,9 @@ export default function InviteAcceptPage() {
                     name="lastName"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Last name</FormLabel>
+                        <FormLabel>Last name <span className="text-muted-foreground font-normal">(optional)</span></FormLabel>
                         <FormControl>
-                          <Input placeholder="Smith" autoComplete="family-name" {...field} />
+                          <Input placeholder="Optional" autoComplete="family-name" {...field} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -351,58 +394,52 @@ export default function InviteAcceptPage() {
                   />
                 </div>
 
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Input
-                            type={showPassword ? "text" : "password"}
-                            placeholder="At least 8 characters"
-                            autoComplete="new-password"
-                            {...field}
-                          />
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            onClick={() => setShowPassword(v => !v)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                          >
-                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                          </button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="confirmPassword"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Confirm password</FormLabel>
-                      <FormControl>
-                        <Input
-                          type={showPassword ? "text" : "password"}
-                          placeholder="Repeat your password"
-                          autoComplete="new-password"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {wantPassword ? (
+                  <FormField
+                    control={form.control}
+                    name="password"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Password <span className="text-muted-foreground font-normal">(optional)</span></FormLabel>
+                        <FormControl>
+                          <div className="relative">
+                            <Input
+                              type={showPassword ? "text" : "password"}
+                              placeholder="At least 8 characters"
+                              autoComplete="new-password"
+                              {...field}
+                            />
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onClick={() => setShowPassword(v => !v)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                            >
+                              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No password needed — you can sign in anytime with a 1-click email link.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setWantPassword(true)}
+                      className="underline hover:text-foreground font-medium"
+                    >
+                      Set a password instead
+                    </button>
+                  </p>
+                )}
 
                 <Button type="submit" className="w-full" disabled={isLoading}>
                   {isLoading ? (
-                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Creating account…</>
-                  ) : "Create account & join"}
+                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Opening workspace…</>
+                  ) : "Enter Workspace"}
                 </Button>
               </form>
             </Form>

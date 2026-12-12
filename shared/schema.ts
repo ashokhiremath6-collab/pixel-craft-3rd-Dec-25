@@ -1538,6 +1538,8 @@ export const magicLoginLinks = pgTable("magic_login_links", {
   createdAt: timestamp("created_at").notNull().default(sql`now()`),
   lastUsedAt: timestamp("last_used_at"),
   revokedAt: timestamp("revoked_at"),
+  expiresAt: timestamp("expires_at"),
+  singleUse: boolean("single_use").notNull().default(false),
 }, (table) => ({
   userOrgIdx: index("magic_login_links_user_org_idx").on(table.userId, table.orgId),
 }));

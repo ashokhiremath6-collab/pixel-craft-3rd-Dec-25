@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
+import { queryClient } from "@/lib/queryClient";
 import { useLocation, useSearch } from "wouter";
 import { Eye, EyeOff, CheckCircle, XCircle } from "lucide-react";
 
@@ -45,10 +46,17 @@ export default function ResetPasswordPage() {
       const res = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ token, password: values.password }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Reset failed");
+      if (data.signedIn) {
+        await queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+        toast({ title: "Password updated", description: "You are now signed in." });
+        navigate("/");
+        return;
+      }
       setSuccess(true);
     } catch (err: any) {
       setError(err.message);

@@ -4,8 +4,10 @@ import bcrypt from "bcrypt";
 import session from "express-session";
 import type { Express, RequestHandler } from "express";
 import connectPg from "connect-pg-simple";
-import { randomUUID } from "crypto";
+import { randomUUID, randomBytes, createHash } from "crypto";
 import { storage } from "./storage";
+import { db } from "./db";
+import { magicLoginLinks } from "@shared/schema";
 import { isExternalAgencyRead, isExternalAgencyUpload } from "@shared/externalAgency";
 
 function externalAgencyDocumentRequest(req: any, role?: string): boolean {
@@ -13,7 +15,7 @@ function externalAgencyDocumentRequest(req: any, role?: string): boolean {
     ((req.method === "GET" && isExternalAgencyRead(req.path)) ||
       isExternalAgencyUpload(req.method, req.path));
 }
-import { sendPasswordResetEmail, sendVerificationEmail, sendInvitationEmail } from "./email";
+import { sendPasswordResetEmail, sendVerificationEmail, sendInvitationEmail, sendMagicSignInEmail, getBaseUrl } from "./email";
 
 export function getSession() {
   const sessionTtl = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -74,13 +76,7 @@ function slugify(name: string): string {
     .slice(0, 50) || "workspace";
 }
 
-function getBaseUrl(req?: { protocol?: string; hostname?: string }): string {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
-  const domains = process.env.REPLIT_DOMAINS;
-  if (domains) return `https://${domains.split(",")[0]}`;
-  if (req?.protocol && req?.hostname) return `${req.protocol}://${req.hostname}`;
-  return "http://localhost:5000";
-}
+const magicLinkRequestCooldown = new Map<string, number>();
 
 export async function setupAuth(app: Express) {
   app.set("trust proxy", 1);
@@ -142,17 +138,84 @@ export async function setupAuth(app: Express) {
       }
       req.logIn(user, (loginErr) => {
         if (loginErr) return next(loginErr);
-        return res.json({
-          success: true,
-          user: {
-            id: user.id,
-            email: user.email,
-            firstName: user.firstName,
-            lastName: user.lastName,
-          },
+        if (user.orgId && !(req.session as any).activeOrgId) {
+          (req.session as any).activeOrgId = user.orgId;
+        }
+        req.session.save((saveErr) => {
+          if (saveErr) return next(saveErr);
+          return res.json({
+            success: true,
+            user: {
+              id: user.id,
+              email: user.email,
+              firstName: user.firstName,
+              lastName: user.lastName,
+            },
+          });
         });
       });
     })(req, res, next);
+  });
+
+  // POST /api/auth/request-magic-link — self-service 30-minute single-use 1-click sign-in email
+  app.post("/api/auth/request-magic-link", async (req, res) => {
+    try {
+      const rawEmail = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      if (!rawEmail || !rawEmail.includes("@")) {
+        return res.status(400).json({ error: "Please enter a valid email address." });
+      }
+
+      const genericResponse = {
+        success: true,
+        message: "If that email has an account, we sent a 1-click sign-in link to your inbox.",
+      };
+
+      const now = Date.now();
+      const lastRequested = magicLinkRequestCooldown.get(rawEmail) || 0;
+      if (now - lastRequested < 30_000) {
+        return res.json(genericResponse);
+      }
+      magicLinkRequestCooldown.set(rawEmail, now);
+
+      const user = await storage.getUserByEmail(rawEmail);
+      if (!user) {
+        return res.json(genericResponse);
+      }
+
+      // Resolve an active workspace for this user
+      const userOrgs = await storage.getUserOrgs(user.id);
+      const activeOrgId =
+        (user.orgId && userOrgs.some((o) => o.orgId === user.orgId) ? user.orgId : null) ||
+        userOrgs[0]?.orgId ||
+        user.orgId;
+      if (!activeOrgId) {
+        return res.json(genericResponse);
+      }
+
+      const rawToken = randomBytes(32).toString("hex");
+      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+      const expiresAt = new Date(now + 30 * 60 * 1000); // 30 minutes
+      await db.insert(magicLoginLinks).values({
+        tokenHash,
+        userId: user.id,
+        orgId: activeOrgId,
+        createdBy: user.id,
+        expiresAt,
+        singleUse: true,
+      });
+
+      const magicUrl = `${getBaseUrl(req as any)}/magic-login/${rawToken}`;
+      try {
+        await sendMagicSignInEmail(rawEmail, magicUrl);
+      } catch (emailErr) {
+        console.error("[AUTH] Failed to send magic sign-in email:", emailErr);
+      }
+
+      return res.json(genericResponse);
+    } catch (err) {
+      console.error("[AUTH] Request magic link error:", err);
+      return res.status(500).json({ error: "Could not send sign-in link. Please try again." });
+    }
   });
 
   // POST /api/auth/logout
@@ -279,14 +342,10 @@ export async function setupAuth(app: Express) {
       }
 
       const token = randomUUID();
-      const expiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+      const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
       await storage.setPasswordResetToken(user.id, token, expiry);
 
-      const baseUrl =
-        process.env.APP_URL ||
-        (process.env.REPLIT_DOMAINS
-          ? `https://${process.env.REPLIT_DOMAINS.split(",")[0]}`
-          : `${req.protocol}://${req.hostname}`);
+      const baseUrl = getBaseUrl(req as any);
 
       try {
         await sendPasswordResetEmail(normalizedEmail, token, baseUrl);
@@ -329,7 +388,19 @@ export async function setupAuth(app: Express) {
       const hash = await bcrypt.hash(password, 12);
       await storage.resetPassword(user.id, hash);
 
-      return res.json({ success: true, message: "Password reset successfully. You can now sign in." });
+      const freshUser = (await storage.getUser(user.id)) || user;
+      return req.logIn(freshUser, (loginErr) => {
+        if (loginErr) {
+          console.error("[AUTH] Auto-login after password reset failed:", loginErr);
+          return res.json({ success: true, signedIn: false, message: "Password reset successfully. You can now sign in." });
+        }
+        if (freshUser.orgId) {
+          (req.session as any).activeOrgId = freshUser.orgId;
+        }
+        req.session.save(() => {
+          return res.json({ success: true, signedIn: true, message: "Password updated! Signing you in..." });
+        });
+      });
     } catch (err) {
       console.error("[AUTH] Reset password error:", err);
       return res.status(500).json({ error: "Failed to reset password. Please try again." });

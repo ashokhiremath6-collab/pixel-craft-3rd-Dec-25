@@ -11,7 +11,7 @@ import { useLocation } from "wouter";
 import { ArrowLeft, MailCheck } from "lucide-react";
 
 const schema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.string().trim().email("Please enter a valid email address"),
 });
 type Values = z.infer<typeof schema>;
 
@@ -66,10 +66,7 @@ export default function ForgotPasswordPage() {
               <MailCheck className="h-12 w-12 text-primary" />
               <p className="font-medium">Check your email</p>
               <p className="text-sm text-muted-foreground">
-                If that email is registered, a reset link has been sent. Check your inbox (and spam folder).
-              </p>
-              <p className="text-xs text-muted-foreground">
-                If SMTP is not configured, the reset token will appear in the server console log.
+                If that email is registered, a reset link has been sent (valid for 24 hours). Check your inbox and spam folder.
               </p>
               <Button variant="outline" onClick={() => navigate("/login")} className="mt-2">
                 Back to sign in
