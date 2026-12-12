@@ -38,23 +38,23 @@ export const CANONICAL_PROD_URL = "https://pixelcraftdesigns.com";
 
 export function getBaseUrl(req?: { protocol?: string; hostname?: string; get?: (header: string) => string | undefined }): string {
   const configured = process.env.APP_URL?.replace(/\/$/, "");
-  if (configured && !/olympikdesign\.com/i.test(configured)) {
+  if (configured && !/olympikdesign\.com/i.test(configured) && !/\.replit\.dev/i.test(configured)) {
     return configured;
   }
   const host = (req?.get?.("host") || req?.hostname || "").toLowerCase();
-  const isProdHost =
+  const isReplitOrProdHost =
     host === "olympikdesign.com" ||
     host === "www.olympikdesign.com" ||
     host === "pixelcraftdesigns.com" ||
     host === "www.pixelcraftdesigns.com" ||
-    host.endsWith(".replit.app");
-  if (isProdHost || process.env.NODE_ENV === "production") {
+    host.endsWith(".replit.app") ||
+    host.endsWith(".replit.dev");
+  // Never hand out a private .replit.dev preview URL — it traps external users behind Replit's Google/Allow OAuth gate.
+  if (isReplitOrProdHost || process.env.NODE_ENV === "production") {
     return CANONICAL_PROD_URL;
   }
   if (req?.protocol && host) return `${req.protocol}://${host}`;
-  const domains = process.env.REPLIT_DOMAINS;
-  if (domains) return `https://${domains.split(",")[0]}`;
-  return "http://localhost:5000";
+  return CANONICAL_PROD_URL;
 }
 
 export async function sendMagicSignInEmail(to: string, magicUrl: string): Promise<void> {

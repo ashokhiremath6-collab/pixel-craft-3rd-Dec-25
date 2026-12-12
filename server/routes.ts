@@ -1173,11 +1173,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.setPasswordResetToken(userId, token, expiry);
       }
 
-      const domains = process.env.REPLIT_DOMAINS;
-      const baseUrl =
-        process.env.APP_URL ||
-        (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
-
+      const baseUrl = getBaseUrl(req);
       const resetUrl = `${baseUrl}/reset-password?token=${token}`;
       res.json({ resetUrl, email: user.email });
     } catch (error) {
@@ -1918,8 +1914,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 const unsubscribeToken = await storage.getOrCreateUnsubscribeToken(inviter.id);
                 const inviteeName = [existing.firstName, existing.lastName].filter(Boolean).join(" ") || existing.email;
                 const org = await storage.getOrganisation(invite.orgId);
-                const domains = process.env.REPLIT_DOMAINS;
-                const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+                const baseUrl = getBaseUrl(req);
                 await sendInvitationAcceptedEmail(inviter.notificationEmail || inviter.email, inviteeName, org?.name || "your workspace", {
                   unsubscribeToken,
                   baseUrl,
@@ -1979,8 +1974,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               const unsubscribeToken = await storage.getOrCreateUnsubscribeToken(inviter.id);
               const inviteeName = [newUser.firstName, newUser.lastName].filter(Boolean).join(" ") || newUser.email;
               const org = await storage.getOrganisation(invite.orgId);
-              const domains = process.env.REPLIT_DOMAINS;
-              const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+              const baseUrl = getBaseUrl(req);
               await sendInvitationAcceptedEmail(inviter.notificationEmail || inviter.email, inviteeName, org?.name || "your workspace", {
                 unsubscribeToken,
                 baseUrl,
@@ -2104,8 +2098,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               if (project) {
                 const { sendProjectUpdateEmail } = await import("./email");
                 const unsubscribeToken = await storage.getOrCreateUnsubscribeToken(userId);
-                const domains = process.env.REPLIT_DOMAINS;
-                const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+                const baseUrl = getBaseUrl(req);
                 await sendProjectUpdateEmail(assignedUser.notificationEmail || assignedUser.email, project.projectName, assignerName, { unsubscribeToken, baseUrl });
               }
             }
@@ -2866,8 +2859,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const updaterName = updaterUser
             ? ([updaterUser.firstName, updaterUser.lastName].filter(Boolean).join(" ") || updaterUser.email || "Your team")
             : "Your team";
-          const domains = process.env.REPLIT_DOMAINS;
-          const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+          const baseUrl = getBaseUrl(req);
           const { sendProjectUpdateEmail } = await import("./email");
           for (const assignment of assignments) {
             const assignedUser = await storage.getUser(assignment.userId);
@@ -2944,8 +2936,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const updaterName = updaterUser
             ? ([updaterUser.firstName, updaterUser.lastName].filter(Boolean).join(" ") || updaterUser.email || "Your team")
             : "Your team";
-          const domains = process.env.REPLIT_DOMAINS;
-          const baseUrl = process.env.APP_URL || (domains ? `https://${domains.split(",")[0]}` : `${req.protocol}://${req.hostname}`);
+          const baseUrl = getBaseUrl(req);
           const { sendProjectUpdateEmail } = await import("./email");
           for (const assignment of assignments) {
             const assignedUser = await storage.getUser(assignment.userId);

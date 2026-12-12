@@ -784,33 +784,48 @@ export default function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 text-sm bg-muted px-3 py-2 rounded-md font-mono truncate text-muted-foreground">
-                {`${window.location.origin}/org/${orgData.slug}`}
-              </code>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(`${window.location.origin}/org/${orgData.slug}`);
-                    setCopiedWorkspaceLink(true);
-                    setTimeout(() => setCopiedWorkspaceLink(false), 2500);
-                  } catch {
-                    toast({ title: "Could not copy", description: "Please copy the URL manually.", variant: "destructive" });
-                  }
-                }}
-              >
-                {copiedWorkspaceLink ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                onClick={() => window.open(`${window.location.origin}/org/${orgData.slug}`, "_blank")}
-              >
-                <ExternalLink className="h-4 w-4" />
-              </Button>
-            </div>
+            {(() => {
+              const host = window.location.hostname.toLowerCase();
+              const shareOrigin =
+                host.endsWith(".replit.dev") ||
+                host.endsWith(".replit.app") ||
+                host === "olympikdesign.com" ||
+                host === "www.olympikdesign.com" ||
+                host === "pixelcraftdesigns.com" ||
+                host === "www.pixelcraftdesigns.com"
+                  ? "https://pixelcraftdesigns.com"
+                  : window.location.origin;
+              const workspaceUrl = `${shareOrigin}/org/${orgData.slug}`;
+              return (
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-sm bg-muted px-3 py-2 rounded-md font-mono truncate text-muted-foreground">
+                    {workspaceUrl}
+                  </code>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(workspaceUrl);
+                        setCopiedWorkspaceLink(true);
+                        setTimeout(() => setCopiedWorkspaceLink(false), 2500);
+                      } catch {
+                        toast({ title: "Could not copy", description: "Please copy the URL manually.", variant: "destructive" });
+                      }
+                    }}
+                  >
+                    {copiedWorkspaceLink ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => window.open(workspaceUrl, "_blank")}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </Button>
+                </div>
+              );
+            })()}
             <p className="text-xs text-muted-foreground mt-2">
               Tip: open the link, then use your browser's "Add to Dock" or "Add to Home Screen" option to create a one-tap shortcut for this workspace.
             </p>
