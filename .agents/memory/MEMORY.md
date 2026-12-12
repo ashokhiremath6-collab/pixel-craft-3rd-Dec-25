@@ -51,3 +51,4 @@
 - [LibreOffice conversion on Nix](libreoffice-nix.md) — declaring the package is insufficient for npm binary discovery; pass bare output formats, not dotted extensions.
 - [Scheduling simplicity](scheduling-simplicity-policy.md) — preserve checklist hierarchy and original commitments; no duplicate module, mandatory dependencies or extra approval workflows.
 - [SheetJS native ESM](xlsx-native-esm.md) — namespace imports can omit SSF in production even when development tests pass; test numeric Excel dates in native Node.
+- [Brand domain preference](brand-domain-preference.md) — always refer to the live app URL as pixelcraftdesigns.com rather than olympikdesign.com.
