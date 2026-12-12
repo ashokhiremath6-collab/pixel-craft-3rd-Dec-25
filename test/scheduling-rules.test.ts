@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { describeSchedulePatchFields, formatScheduleTaskUpdateDescription, mergeScheduleFieldChanges } from "../server/scheduling/service";
 import { addDays, applicable, durationDays, normalizedStatus, reviewState, rowKind, scheduleSummary, scheduleToday, taskAlertsFor } from "../shared/scheduling";
 import type { Task, ProjectSchedule } from "../shared/schema";
 import { readScheduleMaster } from "../server/scheduling/master";
@@ -78,5 +79,21 @@ describe("approved scheduling master and calendar rules", () => {
     expect(() => validatedTaskPatch(task(), { actualStartDate: "2026-12-08", actualCompletionDate: "2026-12-07" })).toThrow();
     const saved = validatedTaskPatch(task(), { status: "completed" }, new Date("2026-12-07T08:00:00Z"));
     expect(saved).toMatchObject({ status: "completed", progressPercentage: "100", actualCompletionDate: "2026-12-07" });
+  });
+  it("summarizes and merges rapid field edits for a single schedule task activity card", () => {
+    const first = describeSchedulePatchFields(
+      task({ startDate: "2026-12-01", progressPercentage: "20" }),
+      { startDate: "2026-12-03", progressPercentage: "40" },
+    );
+    expect(formatScheduleTaskUpdateDescription("Working Drawings Ground floor", first))
+      .toBe('Updated "Working Drawings Ground floor" (dates, progress 40%)');
+
+    const second = describeSchedulePatchFields(
+      task({ progressPercentage: "40", notes: "" }),
+      { progressPercentage: "60", notes: "Sent to site" },
+    );
+    const merged = mergeScheduleFieldChanges(first, second);
+    expect(formatScheduleTaskUpdateDescription("Working Drawings Ground floor", merged))
+      .toBe('Updated "Working Drawings Ground floor" (dates, progress 60%, notes)');
   });
 });

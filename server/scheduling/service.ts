@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
-import { tasks, projectSchedules, schedulingEvents, projects, rooms, vendorCategories, taskAlerts, users, type Task } from "@shared/schema";
+import { activityLog, tasks, projectSchedules, schedulingEvents, projects, rooms, vendorCategories, taskAlerts, users, type Task } from "@shared/schema";
 import { applicable, dayDifference, outstanding, reviewState, rowKind, scheduleToday, taskAlertsFor, ALERT_LABELS, type ScheduleWorkspace } from "@shared/scheduling";
 import { readScheduleMaster } from "./master";
 import { batchSchema, patchSchema, ScheduleError, validatedTaskPatch } from "./validation";
@@ -37,11 +37,123 @@ async function event(tx: Tx, scope: ScheduleScope, eventType: string, before: un
     scheduleId: task?.scheduleId ?? null, reason: reason ?? null,
   });
 }
+export type ScheduleFieldChange = { group: string; label: string };
+
+const SCHEDULE_ACTIVITY_COALESCE_MS = 15 * 60 * 1000;
+
+export function describeSchedulePatchFields(
+  previous: Partial<Task>,
+  patch: Record<string, unknown>,
+): ScheduleFieldChange[] {
+  const byGroup = new Map<string, string>();
+  for (const [field, value] of Object.entries(patch)) {
+    const old = previous[field as keyof Task];
+    const changed = (field === "progressPercentage" || field === "duration")
+      ? Number(old) !== Number(value)
+      : old !== value;
+    if (!changed) continue;
+    if (field === "startDate" || field === "endDate" || field === "targetStartDate" || field === "targetEndDate" || field === "duration") {
+      byGroup.set("dates", "dates");
+    } else if (field === "progressPercentage") {
+      byGroup.set("progress", `progress ${Number(value)}%`);
+    } else if (field === "status") {
+      byGroup.set("status", `status ${String(value)}`);
+    } else if (field === "assignedTo") {
+      byGroup.set("assignee", "assignee");
+    } else if (field === "name") {
+      byGroup.set("name", "name");
+    } else if (field === "notes" || field === "remarks") {
+      byGroup.set("notes", "notes");
+    } else if (field === "category" || field === "room") {
+      byGroup.set("scope", "category/room");
+    } else if (field === "isApplicable") {
+      byGroup.set("applicability", value ? "marked applicable" : "marked N/A");
+    } else {
+      byGroup.set("details", "details");
+    }
+  }
+  return Array.from(byGroup.entries()).map(([group, label]) => ({ group, label }));
+}
+
+export function mergeScheduleFieldChanges(
+  existing: ScheduleFieldChange[],
+  incoming: ScheduleFieldChange[],
+): ScheduleFieldChange[] {
+  const merged = new Map<string, string>();
+  for (const item of existing) merged.set(item.group, item.label);
+  for (const item of incoming) merged.set(item.group, item.label);
+  return Array.from(merged.entries()).map(([group, label]) => ({ group, label }));
+}
+
+export function formatScheduleTaskUpdateDescription(
+  taskName: string,
+  changes: ScheduleFieldChange[],
+): string {
+  if (changes.length === 0) return `Updated schedule task "${taskName}"`;
+  return `Updated "${taskName}" (${changes.map(c => c.label).join(", ")})`;
+}
+
 export async function recordScheduleActivity(
   scope: ScheduleScope,
-  details: { fileName: string; description: string; taskId?: string; extraMeta?: Record<string, unknown> },
+  details: {
+    fileName: string;
+    description: string;
+    taskId?: string;
+    extraMeta?: Record<string, unknown>;
+    coalesceTaskUpdate?: boolean;
+    changedFields?: ScheduleFieldChange[];
+  },
 ) {
   try {
+    const now = new Date();
+    if (details.coalesceTaskUpdate && details.taskId) {
+      const cutoff = new Date(now.getTime() - SCHEDULE_ACTIVITY_COALESCE_MS);
+      const [recent] = await db
+        .select()
+        .from(activityLog)
+        .where(and(
+          eq(activityLog.orgId, scope.orgId),
+          eq(activityLog.projectId, scope.projectId),
+          eq(activityLog.userId, scope.userId),
+          eq(activityLog.activityType, "schedule"),
+          gte(activityLog.createdAt, cutoff),
+          sql`${activityLog.metadata}->>'taskId' = ${details.taskId}`,
+          sql`COALESCE(${activityLog.metadata}->>'action', 'task_updated') = 'task_updated'`,
+          sql`COALESCE((${activityLog.metadata}->>'updatedCount')::int, 1) = 1`,
+        ))
+        .orderBy(desc(activityLog.createdAt))
+        .limit(1);
+
+      if (recent) {
+        const prevMeta = (recent.metadata && typeof recent.metadata === "object"
+          ? recent.metadata
+          : {}) as Record<string, unknown>;
+        const prevFields = Array.isArray(prevMeta.changedFields)
+          ? (prevMeta.changedFields as ScheduleFieldChange[])
+          : [];
+        const mergedFields = mergeScheduleFieldChanges(prevFields, details.changedFields ?? []);
+        const nextEditCount = (typeof prevMeta.editCount === "number" ? prevMeta.editCount : 1) + 1;
+        await db
+          .update(activityLog)
+          .set({
+            fileName: details.fileName,
+            description: formatScheduleTaskUpdateDescription(details.fileName, mergedFields),
+            createdAt: now,
+            metadata: {
+              ...prevMeta,
+              projectId: scope.projectId,
+              taskId: details.taskId,
+              action: "task_updated",
+              updatedCount: 1,
+              editCount: nextEditCount,
+              changedFields: mergedFields,
+            },
+          })
+          .where(eq(activityLog.id, recent.id));
+        return;
+      }
+    }
+
     const user = await storage.getUser(scope.userId);
     const userName = user
       ? [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email || "Team Member"
@@ -58,6 +170,7 @@ export async function recordScheduleActivity(
       metadata: {
         projectId: scope.projectId,
         ...(details.taskId ? { taskId: details.taskId } : {}),
+        ...(details.coalesceTaskUpdate ? { action: "task_updated", editCount: 1, changedFields: details.changedFields ?? [] } : {}),
         ...(details.extraMeta ?? {}),
       },
     });
@@ -141,7 +254,7 @@ async function validateAssignee(scope: ScheduleScope, id: string | null | undefi
 export async function saveScheduleChanges(scope: ScheduleScope, raw: unknown, options?: { skipActivity?: boolean }) {
   const input = batchSchema.parse(raw);
   for (const id of Array.from(new Set(input.changes.map(c => c.changes.assignedTo).filter(Boolean)))) await validateAssignee(scope, id);
-  const changedTasks: Task[] = [];
+  const changedEntries: Array<{ task: Task; fields: ScheduleFieldChange[] }> = [];
   await db.transaction(async tx => {
     await lockProject(tx, scope);
     const { rows, schedules } = await records(scope, tx);
@@ -159,33 +272,32 @@ export async function saveScheduleChanges(scope: ScheduleScope, raw: unknown, op
         if ("startDate" in patch) patch.targetStartDate = patch.startDate;
         if ("endDate" in patch) patch.targetEndDate = patch.endDate;
       }
-      const changed = Object.entries(patch).some(([field, value]) => {
-        const old = previous[field as keyof Task];
-        if (field === "progressPercentage" || field === "duration") return Number(old) !== Number(value);
-        return old !== value;
-      });
-      return { previous, patch, changed, baselineAmended: !!(schedule?.baselineLockedAt && datesChanged) };
+      const fields = describeSchedulePatchFields(previous, patch);
+      return { previous, patch, fields, changed: fields.length > 0, baselineAmended: !!(schedule?.baselineLockedAt && datesChanged) };
     });
     // Validate the whole batch before performing any writes.
-    for (const { previous, patch, changed, baselineAmended } of updates) {
+    for (const { previous, patch, fields, changed, baselineAmended } of updates) {
       if (!changed) continue;
       await tx.update(tasks).set({
         ...patch, revision: previous.revision + 1, updatedAt: now, lastStatusAt: now, lastStatusBy: scope.userId,
       }).where(and(eq(tasks.id, previous.id), projectWhere(scope)));
       await event(tx, scope, baselineAmended ? "baseline_amended" : "task_updated", previous, { ...previous, ...patch }, previous, input.baselineReason);
-      changedTasks.push(previous);
+      changedEntries.push({ task: { ...previous, ...patch }, fields });
     }
     await refreshScheduleAlerts(scope, tx);
   });
-  if (changedTasks.length > 0 && !options?.skipActivity) {
-    const first = changedTasks[0];
+  if (changedEntries.length > 0 && !options?.skipActivity) {
+    const first = changedEntries[0];
+    const isSingle = changedEntries.length === 1;
     await recordScheduleActivity(scope, {
-      fileName: changedTasks.length === 1 ? first.name : `${changedTasks.length} schedule tasks updated`,
-      description: changedTasks.length === 1
-        ? `Updated schedule task "${first.name}"`
-        : `Updated ${changedTasks.length} schedule tasks (including "${first.name}")`,
-      taskId: first.id,
-      extraMeta: { updatedCount: changedTasks.length },
+      fileName: isSingle ? first.task.name : `${changedEntries.length} schedule tasks updated`,
+      description: isSingle
+        ? formatScheduleTaskUpdateDescription(first.task.name, first.fields)
+        : `Updated ${changedEntries.length} schedule tasks (including "${first.task.name}")`,
+      taskId: first.task.id,
+      coalesceTaskUpdate: isSingle,
+      changedFields: isSingle ? first.fields : undefined,
+      extraMeta: { updatedCount: changedEntries.length },
     });
   }
 }
