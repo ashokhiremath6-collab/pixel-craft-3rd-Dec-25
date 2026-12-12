@@ -93,7 +93,11 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
           {hasError && (
             <div className="flex items-start gap-2 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0 text-red-600" />
-              <span>The verification link is invalid or has already been used. Please sign up again.</span>
+              <span>
+                {hasError === "invalid_magic_link"
+                  ? "This 1-click access link is no longer valid. Please ask your administrator for a new link or sign in with your password below."
+                  : "The verification link is invalid or has already been used. Please sign up again."}
+              </span>
             </div>
           )}
           <Form {...loginForm}>

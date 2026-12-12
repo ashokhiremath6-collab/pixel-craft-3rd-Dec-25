@@ -312,6 +312,50 @@ export default function SettingsPage() {
   } | null>(null);
 
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
+  const [magicLinkDialog, setMagicLinkDialog] = useState<{ userId: string; email: string; url: string } | null>(null);
+  const [magicLinkCopied, setMagicLinkCopied] = useState(false);
+
+  const generateMagicLinkMutation = useMutation({
+    mutationFn: async (userId: string) => {
+      const response = await apiRequest("POST", `/api/users/${userId}/magic-link`);
+      return response.json() as Promise<{ url: string; userId: string; email: string }>;
+    },
+    onSuccess: async (data) => {
+      setMagicLinkDialog(data);
+      setMagicLinkCopied(false);
+      try {
+        await navigator.clipboard.writeText(data.url);
+        setMagicLinkCopied(true);
+        toast({ title: "1-Click Link copied", description: `Ready to share with ${data.email}.` });
+      } catch {
+        toast({ title: "1-Click Link created", description: "Tap Copy Link below to share it." });
+      }
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Could not create 1-click link",
+        description: error.message || "Failed to create 1-click access link.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const revokeMagicLinkMutation = useMutation({
+    mutationFn: async (userId: string) => {
+      return apiRequest("DELETE", `/api/users/${userId}/magic-link`);
+    },
+    onSuccess: () => {
+      setMagicLinkDialog(null);
+      toast({ title: "1-Click Link revoked", description: "The previous quick-access link will no longer work." });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Could not revoke link",
+        description: error.message || "Failed to revoke 1-click link.",
+        variant: "destructive",
+      });
+    },
+  });
 
   const removeUserMutation = useMutation({
     mutationFn: async (userId: string) => {
@@ -1278,6 +1322,19 @@ export default function SettingsPage() {
                           Change Role
                         </Button>
                       )}
+                      {user.id !== currentUser?.id && !isEditing && user.role !== "admin" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => generateMagicLinkMutation.mutate(user.id)}
+                          disabled={generateMagicLinkMutation.isPending}
+                          title="Generate a 1-click passwordless sign-in link for this person"
+                          data-testid={`button-magic-link-${user.id}`}
+                        >
+                          <Link2 className="h-3.5 w-3.5 mr-1.5" />
+                          1-Click Link
+                        </Button>
+                      )}
                       {user.id !== currentUser?.id && !isEditing && (
                         ['designer', 'project_manager', 'external_agency'].includes(user.role ?? '') && (
                           <Button
@@ -1796,6 +1853,56 @@ export default function SettingsPage() {
             }
             setConfirmAccessSave(false);
           }}>Remove and save</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    {/* 1-Click Magic Login Link dialog */}
+    <Dialog open={!!magicLinkDialog} onOpenChange={(open) => { if (!open) { setMagicLinkDialog(null); setMagicLinkCopied(false); } }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>1-Click Access Link</DialogTitle>
+          <DialogDescription>
+            Share this private link with <strong>{magicLinkDialog?.email}</strong>. Clicking it signs them straight into their workspace without a password. Generating a new link automatically cancels any older link.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center gap-2 py-2">
+          <Input
+            readOnly
+            value={magicLinkDialog?.url || ""}
+            onFocus={(e) => e.currentTarget.select()}
+            className="font-mono text-xs"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={async () => {
+              if (!magicLinkDialog?.url) return;
+              try {
+                await navigator.clipboard.writeText(magicLinkDialog.url);
+                setMagicLinkCopied(true);
+                toast({ title: "Copied to clipboard" });
+              } catch {
+                toast({ title: "Select and copy the link manually", variant: "destructive" });
+              }
+            }}
+          >
+            {magicLinkCopied ? <><Check className="h-4 w-4 mr-1.5" />Copied</> : <><Copy className="h-4 w-4 mr-1.5" />Copy</>}
+          </Button>
+        </div>
+        <DialogFooter className="flex flex-wrap justify-between gap-2 sm:justify-between">
+          <Button
+            type="button"
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            disabled={revokeMagicLinkMutation.isPending}
+            onClick={() => magicLinkDialog && revokeMagicLinkMutation.mutate(magicLinkDialog.userId)}
+          >
+            Revoke Link
+          </Button>
+          <Button type="button" onClick={() => setMagicLinkDialog(null)}>
+            Done
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

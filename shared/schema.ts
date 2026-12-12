@@ -1529,6 +1529,19 @@ export const handoverItems = pgTable("handover_items", {
   orgIdx: index("handover_items_org_idx").on(table.orgId),
 }));
 
+export const magicLoginLinks = pgTable("magic_login_links", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  orgId: varchar("org_id").notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().default(sql`now()`),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+}, (table) => ({
+  userOrgIdx: index("magic_login_links_user_org_idx").on(table.userId, table.orgId),
+}));
+
 export const insertHandoverItemSchema = createInsertSchema(handoverItems).omit({ id: true, createdAt: true });
 export type InsertHandoverItem = z.infer<typeof insertHandoverItemSchema>;
 export type HandoverItem = typeof handoverItems.$inferSelect;

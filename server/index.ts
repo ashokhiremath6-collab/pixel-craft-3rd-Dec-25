@@ -552,6 +552,29 @@ app.use((req, res, next) => {
     console.error("Failed to create pending_project_invite_assignments table:", err);
   }
 
+  // Store revocable 1-click magic login links for non-admin workspace members.
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS magic_login_links (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        token_hash VARCHAR(64) NOT NULL UNIQUE,
+        user_id VARCHAR NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        org_id VARCHAR NOT NULL,
+        created_by VARCHAR REFERENCES users(id),
+        created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        last_used_at TIMESTAMP,
+        revoked_at TIMESTAMP
+      )
+    `);
+    await db.execute(sql`
+      CREATE INDEX IF NOT EXISTS magic_login_links_user_org_idx
+        ON magic_login_links (user_id, org_id)
+    `);
+    console.log("[startup] magic_login_links table ensured.");
+  } catch (err) {
+    console.error("Failed to create magic_login_links table:", err);
+  }
+
   // Create progress-report tables. The production migration runner can skip
   // migrations after 0038, so keep this idempotent startup safeguard in sync
   // with migration 0062.

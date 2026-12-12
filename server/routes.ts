@@ -99,6 +99,7 @@ import {
   projectClients,
   projectBoqDocuments,
   projectBoqRevisions,
+  magicLoginLinks,
   userRoles,
   users,
 } from "@shared/schema";
@@ -1671,6 +1672,124 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (err) {
       console.error("Update client-projects error:", err);
       res.status(500).json({ error: "Failed to update project selections" });
+    }
+  });
+
+  // POST /api/users/:userId/magic-link — generate (or rotate) a revocable 1-click sign-in link for a non-admin member
+  app.post("/api/users/:userId/magic-link", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = req.orgId;
+      if (!orgId) return res.status(400).json({ error: "No active workspace" });
+      const { userId } = req.params;
+      const targetRole = await storage.getUserRoleForOrg(userId, orgId);
+      if (!targetRole || !targetRole.isActive) {
+        return res.status(404).json({ error: "Member not found in this workspace" });
+      }
+      if (targetRole.role === "admin") {
+        return res.status(403).json({ error: "1-click links cannot be created for workspace administrators" });
+      }
+      const targetUser = await storage.getUser(userId);
+      if (!targetUser) return res.status(404).json({ error: "User not found" });
+
+      const now = new Date();
+      // Revoke any existing active links for this user in this workspace
+      await db
+        .update(magicLoginLinks)
+        .set({ revokedAt: now })
+        .where(and(
+          eq(magicLoginLinks.userId, userId),
+          eq(magicLoginLinks.orgId, orgId),
+          isNull(magicLoginLinks.revokedAt),
+        ));
+
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      await db.insert(magicLoginLinks).values({
+        tokenHash,
+        userId,
+        orgId,
+        createdBy: (req.user as any)?.id ?? null,
+      });
+
+      const host = req.get("host") || "";
+      const isProdCustom = host === "olympikdesign.com" || host === "www.olympikdesign.com" || host === "pixelcraftdesigns.com" || host === "www.pixelcraftdesigns.com";
+      const baseUrl = isProdCustom ? "https://pixelcraftdesigns.com" : `${req.protocol}://${host}`;
+      res.json({
+        url: `${baseUrl}/magic-login/${rawToken}`,
+        userId,
+        email: targetUser.email,
+      });
+    } catch (err) {
+      console.error("Create magic link error:", err);
+      res.status(500).json({ error: "Failed to create 1-click link" });
+    }
+  });
+
+  // DELETE /api/users/:userId/magic-link — revoke active 1-click sign-in link for a member
+  app.delete("/api/users/:userId/magic-link", requireAdminOnly, async (req, res) => {
+    try {
+      const orgId = req.orgId;
+      if (!orgId) return res.status(400).json({ error: "No active workspace" });
+      await db
+        .update(magicLoginLinks)
+        .set({ revokedAt: new Date() })
+        .where(and(
+          eq(magicLoginLinks.userId, req.params.userId),
+          eq(magicLoginLinks.orgId, orgId),
+          isNull(magicLoginLinks.revokedAt),
+        ));
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Revoke magic link error:", err);
+      res.status(500).json({ error: "Failed to revoke 1-click link" });
+    }
+  });
+
+  // GET /magic-login/:token — 1-click passwordless sign-in via admin-issued revocable token
+  app.get("/magic-login/:token", async (req, res) => {
+    try {
+      const rawToken = String(req.params.token || "").trim();
+      if (!rawToken || rawToken.length < 32) {
+        return res.redirect("/login?error=invalid_magic_link");
+      }
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const [link] = await db
+        .select()
+        .from(magicLoginLinks)
+        .where(and(
+          eq(magicLoginLinks.tokenHash, tokenHash),
+          isNull(magicLoginLinks.revokedAt),
+        ))
+        .limit(1);
+
+      if (!link) return res.redirect("/login?error=invalid_magic_link");
+
+      const roleRecord = await storage.getUserRoleForOrg(link.userId, link.orgId);
+      if (!roleRecord || !roleRecord.isActive || roleRecord.role === "admin") {
+        return res.redirect("/login?error=invalid_magic_link");
+      }
+
+      const user = await storage.getUser(link.userId);
+      if (!user) return res.redirect("/login?error=invalid_magic_link");
+
+      await db
+        .update(magicLoginLinks)
+        .set({ lastUsedAt: new Date() })
+        .where(eq(magicLoginLinks.id, link.id));
+
+      req.logIn(user, (loginErr) => {
+        if (loginErr) {
+          console.error("Magic login session error:", loginErr);
+          return res.redirect("/login?error=invalid_magic_link");
+        }
+        (req.session as any).activeOrgId = link.orgId;
+        req.session.save(() => {
+          res.redirect("/");
+        });
+      });
+    } catch (err) {
+      console.error("Magic login error:", err);
+      res.redirect("/login?error=invalid_magic_link");
     }
   });
 
