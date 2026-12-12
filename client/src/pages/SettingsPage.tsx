@@ -312,8 +312,28 @@ export default function SettingsPage() {
   } | null>(null);
 
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
-  const [magicLinkDialog, setMagicLinkDialog] = useState<{ userId: string; email: string; url: string } | null>(null);
+  const [magicLinkDialog, setMagicLinkDialog] = useState<{ userId: string; email: string; firstName?: string | null; url: string } | null>(null);
   const [magicLinkCopied, setMagicLinkCopied] = useState(false);
+  const [magicLinkMessageCopied, setMagicLinkMessageCopied] = useState(false);
+
+  const buildMagicLinkMessage = (firstName: string | null | undefined, url: string) => {
+    const greeting = firstName?.trim() ? `Hi ${firstName.trim()},` : "Hi,";
+    return [
+      greeting,
+      "",
+      "Here is your private direct link to access your project files on Pixelcraft Designs:",
+      "",
+      url,
+      "",
+      "How to use it:",
+      "1. Tap the link above — it will sign you straight in with no password needed.",
+      "2. Open your project — tap any of the sections listed for you to view or upload drawings and documents.",
+      "3. Save this link — you can tap this same link anytime you want to open the portal again (or bookmark it).",
+      "4. Keep it private — please do not forward this link to anyone else, as it signs directly into your account.",
+      "",
+      "Let me know if you need any help!",
+    ].join("\n");
+  };
 
   const generateMagicLinkMutation = useMutation({
     mutationFn: async (userId: string) => {
@@ -321,14 +341,16 @@ export default function SettingsPage() {
       return response.json() as Promise<{ url: string; userId: string; email: string }>;
     },
     onSuccess: async (data) => {
-      setMagicLinkDialog(data);
+      const matchedUser = users.find((u) => u.id === data.userId);
+      setMagicLinkDialog({ ...data, firstName: matchedUser?.firstName ?? null });
       setMagicLinkCopied(false);
+      setMagicLinkMessageCopied(false);
       try {
         await navigator.clipboard.writeText(data.url);
         setMagicLinkCopied(true);
         toast({ title: "1-Click Link copied", description: `Ready to share with ${data.email}.` });
       } catch {
-        toast({ title: "1-Click Link created", description: "Tap Copy Link below to share it." });
+        toast({ title: "1-Click Link created", description: "Tap Copy Link or Copy Message below to share it." });
       }
     },
     onError: (error: Error) => {
@@ -1858,7 +1880,7 @@ export default function SettingsPage() {
     </Dialog>
 
     {/* 1-Click Magic Login Link dialog */}
-    <Dialog open={!!magicLinkDialog} onOpenChange={(open) => { if (!open) { setMagicLinkDialog(null); setMagicLinkCopied(false); } }}>
+    <Dialog open={!!magicLinkDialog} onOpenChange={(open) => { if (!open) { setMagicLinkDialog(null); setMagicLinkCopied(false); setMagicLinkMessageCopied(false); } }}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>1-Click Access Link</DialogTitle>
@@ -1866,29 +1888,58 @@ export default function SettingsPage() {
             Share this private link with <strong>{magicLinkDialog?.email}</strong>. Clicking it signs them straight into their workspace without a password. Generating a new link automatically cancels any older link.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center gap-2 py-2">
-          <Input
-            readOnly
-            value={magicLinkDialog?.url || ""}
-            onFocus={(e) => e.currentTarget.select()}
-            className="font-mono text-xs"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={async () => {
-              if (!magicLinkDialog?.url) return;
-              try {
-                await navigator.clipboard.writeText(magicLinkDialog.url);
-                setMagicLinkCopied(true);
-                toast({ title: "Copied to clipboard" });
-              } catch {
-                toast({ title: "Select and copy the link manually", variant: "destructive" });
-              }
-            }}
-          >
-            {magicLinkCopied ? <><Check className="h-4 w-4 mr-1.5" />Copied</> : <><Copy className="h-4 w-4 mr-1.5" />Copy</>}
-          </Button>
+        <div className="space-y-3 py-2">
+          <div className="flex items-center gap-2">
+            <Input
+              readOnly
+              value={magicLinkDialog?.url || ""}
+              onFocus={(e) => e.currentTarget.select()}
+              className="font-mono text-xs"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={async () => {
+                if (!magicLinkDialog?.url) return;
+                try {
+                  await navigator.clipboard.writeText(magicLinkDialog.url);
+                  setMagicLinkCopied(true);
+                  toast({ title: "Link copied to clipboard" });
+                } catch {
+                  toast({ title: "Select and copy the link manually", variant: "destructive" });
+                }
+              }}
+            >
+              {magicLinkCopied ? <><Check className="h-4 w-4 mr-1.5" />Copied</> : <><Copy className="h-4 w-4 mr-1.5" />Copy Link</>}
+            </Button>
+          </div>
+          {magicLinkDialog?.url && (
+            <div className="space-y-2 rounded-md border bg-muted/40 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">Ready-to-send WhatsApp / message</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="button-copy-magic-link-message"
+                  onClick={async () => {
+                    const message = buildMagicLinkMessage(magicLinkDialog.firstName, magicLinkDialog.url);
+                    try {
+                      await navigator.clipboard.writeText(message);
+                      setMagicLinkMessageCopied(true);
+                      toast({ title: "Message with instructions copied", description: "Paste directly into WhatsApp or email." });
+                    } catch {
+                      toast({ title: "Could not copy automatically — select the message text below", variant: "destructive" });
+                    }
+                  }}
+                >
+                  {magicLinkMessageCopied ? <><Check className="h-3.5 w-3.5 mr-1.5" />Message Copied</> : <><Copy className="h-3.5 w-3.5 mr-1.5" />Copy Message with Instructions</>}
+                </Button>
+              </div>
+              <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded bg-background p-2.5 text-xs text-foreground border">
+                {buildMagicLinkMessage(magicLinkDialog.firstName, magicLinkDialog.url)}
+              </pre>
+            </div>
+          )}
         </div>
         <DialogFooter className="flex flex-wrap justify-between gap-2 sm:justify-between">
           <Button

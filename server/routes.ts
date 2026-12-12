@@ -36,9 +36,9 @@ import fs from "fs";
 import path from "path";
 import mammoth from "mammoth";
 import libre from "libreoffice-convert";
-import { randomUUID } from "crypto";
+import { randomUUID, randomBytes, createHash } from "crypto";
 import bcrypt from "bcrypt";
-import { sql, and, eq, inArray, gt, ne, desc } from "drizzle-orm";
+import { sql, and, eq, inArray, gt, ne, desc, isNull } from "drizzle-orm";
 import { storage } from "./storage";
 import { paymentsForProject } from "@shared/vendorPaymentScope";
 import { getClientPortalAccounts } from "./clientPortalAccounts";
@@ -1702,8 +1702,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           isNull(magicLoginLinks.revokedAt),
         ));
 
-      const rawToken = crypto.randomBytes(32).toString("hex");
-      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const rawToken = randomBytes(32).toString("hex");
+      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
       await db.insert(magicLoginLinks).values({
         tokenHash,
         userId,
@@ -1712,8 +1712,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const host = req.get("host") || "";
-      const isProdCustom = host === "olympikdesign.com" || host === "www.olympikdesign.com" || host === "pixelcraftdesigns.com" || host === "www.pixelcraftdesigns.com";
-      const baseUrl = isProdCustom ? "https://pixelcraftdesigns.com" : `${req.protocol}://${host}`;
+      const isProdHost =
+        host === "olympikdesign.com" ||
+        host === "www.olympikdesign.com" ||
+        host === "pixelcraftdesigns.com" ||
+        host === "www.pixelcraftdesigns.com" ||
+        host.endsWith(".replit.app");
+      const baseUrl = isProdHost ? "https://pixelcraftdesigns.com" : `${req.protocol}://${host}`;
       res.json({
         url: `${baseUrl}/magic-login/${rawToken}`,
         userId,
@@ -1752,7 +1757,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!rawToken || rawToken.length < 32) {
         return res.redirect("/login?error=invalid_magic_link");
       }
-      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const tokenHash = createHash("sha256").update(rawToken).digest("hex");
       const [link] = await db
         .select()
         .from(magicLoginLinks)
