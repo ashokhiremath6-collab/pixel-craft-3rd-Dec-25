@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -33,10 +33,21 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const params = new URLSearchParams(window.location.search);
   const isVerified = params.get("verified") === "true";
   const hasError = params.get("error");
+  const prefilledEmail = params.get("email") || "";
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/user", { credentials: "include" })
+      .then((res) => {
+        if (!cancelled && res.ok) navigate("/");
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [navigate]);
 
   const loginForm = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: prefilledEmail, password: "" },
   });
 
   async function handleLogin(values: LoginValues) {

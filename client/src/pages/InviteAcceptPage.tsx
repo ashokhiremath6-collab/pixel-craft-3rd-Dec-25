@@ -68,6 +68,19 @@ export default function InviteAcceptPage() {
       .then(async (res) => {
         const data = await res.json();
         if (res.status === 410 && data.alreadyAccepted) {
+          // If the invited user is already signed in, take them straight to their workspace.
+          try {
+            const meRes = await fetch("/api/auth/user", { credentials: "include" });
+            if (meRes.ok) {
+              const me = await meRes.json();
+              if (me?.email && (!data.email || me.email.toLowerCase() === String(data.email).toLowerCase())) {
+                navigate("/");
+                return;
+              }
+            }
+          } catch {
+            // Fall through to pre-filled sign-in card
+          }
           setAlreadyAccepted({ email: data.email || "" });
           loginForm.setValue("email", data.email || "");
           return;
@@ -163,9 +176,9 @@ export default function InviteAcceptPage() {
                 <LogIn className="h-7 w-7 text-primary" />
               </div>
             </div>
-            <CardTitle className="text-2xl">Sign in to your portal</CardTitle>
+            <CardTitle className="text-2xl">Sign in to your workspace</CardTitle>
             <CardDescription>
-              Your account is already set up. Sign in below to access your vendor portal.
+              Your account is already set up. Sign in below to continue.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -219,6 +232,15 @@ export default function InviteAcceptPage() {
                     <><LogIn className="h-4 w-4 mr-2" />Sign in</>
                   )}
                 </Button>
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => navigate("/forgot-password")}
+                    className="text-sm text-primary hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
               </form>
             </Form>
           </CardContent>
@@ -241,7 +263,7 @@ export default function InviteAcceptPage() {
             <CardDescription>{inviteError}</CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="outline" className="w-full" onClick={() => navigate("/")}>
+            <Button variant="outline" className="w-full" onClick={() => navigate("/login")}>
               Go to sign in
             </Button>
           </CardContent>

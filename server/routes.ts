@@ -1522,7 +1522,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // No seat limit enforced — billing limits are not active
 
       const token = randomUUID();
-      const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
+      const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days
 
       const invitation = await storage.createInvitation({
         orgId,
@@ -1611,7 +1611,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const newToken = randomUUID();
-      const newExpiry = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
+      const newExpiry = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days
       const updated = await storage.updateInvitationToken(invite.id, newToken, newExpiry);
 
       const domains = process.env.REPLIT_DOMAINS;

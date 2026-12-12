@@ -243,9 +243,9 @@ export async function sendInvitationEmail(
 
   const actionLine = isVendor
     ? (alreadyHasAccount
-        ? 'Click the button below to enter your vendor portal and submit your quote. This link expires in 48 hours.'
-        : 'Click the button below to set up your account and submit your quote. This link expires in 48 hours.')
-    : 'Click the button below to get started. This link expires in 48 hours.';
+        ? 'Click the button below to enter your vendor portal and submit your quote. This link expires in 14 days.'
+        : 'Click the button below to set up your account and submit your quote. This link expires in 14 days.')
+    : 'Click the button below to get started. This link expires in 14 days.';
 
   // For vendor emails, show the studio name prominently; for internal invites, show Pixelcraft Designs branding
   const emailHeader = isVendor
@@ -280,8 +280,8 @@ export async function sendInvitationEmail(
       </div>
     `,
     text: isVendor
-      ? `Quote request from ${orgName}\n\n${invitedBy} from ${orgName} has sent you a quote request.${inviteMessage ? `\n\nDetails:\n${inviteMessage}` : ''}\n\n${alreadyHasAccount ? 'Enter your portal here' : 'Set up your account here'}:\n${inviteUrl}\n\nThis link expires in 48 hours.`
-      : `You've been invited to join ${orgName} on Pixelcraft Designs!\n\n${invitedBy} has invited you as a ${role}.\n\nAccept your invitation here:\n${inviteUrl}\n\nThis link expires in 48 hours.`,
+      ? `Quote request from ${orgName}\n\n${invitedBy} from ${orgName} has sent you a quote request.${inviteMessage ? `\n\nDetails:\n${inviteMessage}` : ''}\n\n${alreadyHasAccount ? 'Enter your portal here' : 'Set up your account here'}:\n${inviteUrl}\n\nThis link expires in 14 days.`
+      : `You've been invited to join ${orgName} on Pixelcraft Designs!\n\n${invitedBy} has invited you as a ${role}.\n\nAccept your invitation here:\n${inviteUrl}\n\nThis link expires in 14 days.`,
   });
 }
 
