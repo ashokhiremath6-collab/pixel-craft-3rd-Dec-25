@@ -150,3 +150,17 @@ mtime_ms = 1796725487635
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/b8f3457d-6925-4bda-bbf2-0301ef44335e/d4b7f4a1-6a63-4cf1-be8e-c7dd14918880"
 storage_version_token = "1796725498793952"
 content_type = "text/html"
+
+[[outputs]]
+id = "KfP5XmkT-oukjW0amLbyl"
+uri = "file://generated-artifacts/Pixelcraft_Project_Scheduling_Designer_Manual.pdf"
+type = "pdf"
+title = "Pixelcraft Designs — Project Scheduling Designer Manual"
+description = "Complete 7-page shareable PDF manual for designers covering all 5 scheduling tabs, Excel import/export, date locking, weekly Quick Updates, Alerts, two realistic sample interior schedules, and a full-page graphical Gantt chart."
+logical_id = "6f19c0ee-203e-485b-997a-86753f75529d"
+content_hash = "sha256:c1b21674ee1e9933c625d4f32e2bf304db64311c2ee59792013f9ad868f1fe3b"
+size = 32619
+mtime_ms = 1797350281828
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/6f19c0ee-203e-485b-997a-86753f75529d/67a313d0-b96d-47d0-b0c8-0ffdcfe07b20"
+storage_version_token = "1797350307849302"
+content_type = "application/pdf"
