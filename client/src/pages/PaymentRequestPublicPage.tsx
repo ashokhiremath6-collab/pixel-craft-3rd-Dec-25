@@ -4,8 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CheckCircle2, AlertCircle, Building2, Smartphone } from "lucide-react";
-import { GpayQrImage } from "@/components/GpayQrImage";
+import { CheckCircle2, AlertCircle } from "lucide-react";
+import { PaymentOptionsPanel } from "@/components/PaymentOptionsPanel";
 
 interface PublicPaymentRequest {
   id: string;
@@ -20,6 +20,7 @@ interface PublicPaymentRequest {
   vendorName: string;
   projectName: string | null;
   bankName: string | null;
+  accountHolderName: string | null;
   accountNumber: string | null;
   ifscCode: string | null;
   branch: string | null;
@@ -127,55 +128,21 @@ export default function PaymentRequestPublicPage() {
                   )}
                 </div>
 
-                {/* GPay payment details */}
-                {isGpay && !alreadyPaid && (
-                  <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-3">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Smartphone className="h-4 w-4 text-[#6e6e73]" />
-                      <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Pay via GPay / UPI</p>
-                    </div>
-                    {pr.gpayNumber && <div className="flex justify-between items-center text-sm">
-                      <span className="text-[#6e6e73]">GPay number</span>
-                      <span className="font-mono font-bold text-[#1d1d1f] text-base tracking-wide">{pr.gpayNumber}</span>
-                    </div>}
-                    <GpayQrImage src={`/api/payment-requests/public/${encodeURIComponent(token)}/gpay-qr`} />
-                    <div className="rounded-lg bg-white border border-[#e5e5ea] px-3 py-2.5 text-xs text-[#3d3d3d] space-y-1.5">
-                      <p className="font-semibold text-[#1d1d1f]">How to pay:</p>
-                      <p>1. Open <strong>Google Pay</strong> on your phone</p>
-                      <p>2. Scan the QR code if shown above{pr.gpayNumber ? " or pay the GPay number shown above" : ""}.</p>
-                      <p>3. Verify the vendor name and pay <strong>₹{Number(pr.amount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>.</p>
-                      <p>4. After payment, take a <strong>screenshot</strong> of the success screen and send it to your designer (WhatsApp works great)</p>
-                      <p>5. Then tap <strong>I've Made the Payment</strong> below</p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Bank transfer payment details */}
-                {!isGpay && !alreadyPaid && (pr.bankName || pr.accountNumber || pr.ifscCode) && (
-                  <div className="rounded-xl bg-[#f5f5f7] p-4 space-y-2">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Building2 className="h-4 w-4 text-[#6e6e73]" />
-                      <p className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wide">Transfer to (RTGS / NEFT)</p>
-                    </div>
-                    {pr.bankName && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-[#6e6e73]">Bank</span>
-                        <span className="font-medium text-[#1d1d1f]">{pr.bankName}{pr.branch ? ` — ${pr.branch}` : ""}</span>
-                      </div>
-                    )}
-                    {pr.accountNumber && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-[#6e6e73]">Account No</span>
-                        <span className="font-mono font-medium text-[#1d1d1f]">{pr.accountNumber}</span>
-                      </div>
-                    )}
-                    {pr.ifscCode && (
-                      <div className="flex justify-between text-sm">
-                        <span className="text-[#6e6e73]">IFSC</span>
-                        <span className="font-mono font-medium text-[#1d1d1f]">{pr.ifscCode}</span>
-                      </div>
-                    )}
-                  </div>
+                {/* Payment options: Net Banking, 1-Tap UPI / GPay, and Business / Bulk CSV */}
+                {!alreadyPaid && active && (
+                  <PaymentOptionsPanel
+                    vendorName={pr.vendorName}
+                    amount={pr.amount}
+                    description={pr.description}
+                    bankName={pr.bankName}
+                    accountHolderName={pr.accountHolderName}
+                    accountNumber={pr.accountNumber}
+                    ifscCode={pr.ifscCode}
+                    branch={pr.branch}
+                    paymentMethod={pr.paymentMethod}
+                    gpayNumber={pr.gpayNumber}
+                    gpayQrUrl={`/api/payment-requests/public/${encodeURIComponent(token)}/gpay-qr`}
+                  />
                 )}
 
                 {alreadyPaid ? (
