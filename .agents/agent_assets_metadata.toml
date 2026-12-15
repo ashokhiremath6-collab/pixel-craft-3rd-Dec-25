@@ -164,3 +164,17 @@ mtime_ms = 1797350837659
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/6f19c0ee-203e-485b-997a-86753f75529d/b6b03231-3793-4a24-9819-a06a041d6e5b"
 storage_version_token = "1797350847669722"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "rNWh0cNZNVdnOjePbioja"
+uri = "file://generated-artifacts/Pixelcraft_Payment_System_User_Manual.pdf"
+type = "pdf"
+title = "Pixelcraft Designs — Payment System & Vendor Accounts Manual"
+description = "Complete 6-page shareable PDF manual covering vendor bank/UPI setup, sending payment requests, the 3 zero-fee client payment options (Net Banking, 1-tap UPI/GPay, Corporate CSV), designer UTR verification, Vendor Ledger & Project Cost rules, a worked 3BHK example, and troubleshooting."
+logical_id = "78de283c-94a8-4a4c-be56-f96adfcfd3ce"
+content_hash = "sha256:c74de15106b5d3c7dd64a2a02a5b5a817ffa3af5293e2cea500a0973058c82c3"
+size = 24624
+mtime_ms = 1797357112235
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/78de283c-94a8-4a4c-be56-f96adfcfd3ce/0dcd4dab-a779-4886-bb33-4fe3bd70296a"
+storage_version_token = "1797357139627471"
+content_type = "application/pdf"
