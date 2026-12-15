@@ -84,127 +84,140 @@ function PageLoading() {
   return <div className="p-6 text-sm text-muted-foreground" role="status">Loading page…</div>;
 }
 
+function FloorPlansRedirect() {
+  useEffect(() => {
+    window.location.replace('/working-drawings');
+  }, []);
+  return null;
+}
+
 export function Router({ previewRole, readOnlyPreview = false }: { previewRole?: string; readOnlyPreview?: boolean }) {
   const { user } = useAuth();
   const externalAgency = user?.role === "external_agency";
+  // IMPORTANT: Pass JSX children to wouter <Route> rather than inline `component={() => ...}`.
+  // Inline arrow functions create a new component type on every parent re-render (e.g. when a
+  // background query refreshes after saving), which unmounts and remounts the active page and
+  // resets local state like the currently selected project.
   return (
     <Suspense fallback={<PageLoading />}>
     <Switch>
       {/* Project feature routes — wrapped with FeatureAccessGate */}
-      <Route path="/" component={() => (
-        externalAgency
+      <Route path="/">
+        {externalAgency
           ? <ExternalAgencyHome />
-          : <FeatureAccessGate feature="dashboard" previewRole={previewRole}><DashboardPage /></FeatureAccessGate>
-      )} />
-      <Route path="/projects" component={() => (
+          : <FeatureAccessGate feature="dashboard" previewRole={previewRole}><DashboardPage /></FeatureAccessGate>}
+      </Route>
+      <Route path="/projects">
         <FeatureAccessGate feature="projects" previewRole={previewRole}><ProjectsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/project-cost" component={() => (
+      </Route>
+      <Route path="/project-cost">
         <FeatureAccessGate feature="project_cost" previewRole={previewRole}><ProjectCostPage /></FeatureAccessGate>
-      )} />
-      {BOQ_ESTIMATION_READY && <Route path="/boq-estimation" component={() => (
-        <FeatureAccessGate feature="boq_estimation" previewRole={previewRole}><BoqEstimationPage /></FeatureAccessGate>
-      )} />}
-      <Route path="/gantt-chart" component={() => (
+      </Route>
+      {BOQ_ESTIMATION_READY && (
+        <Route path="/boq-estimation">
+          <FeatureAccessGate feature="boq_estimation" previewRole={previewRole}><BoqEstimationPage /></FeatureAccessGate>
+        </Route>
+      )}
+      <Route path="/gantt-chart">
         <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
-      )} />
-      <Route path="/gantt" component={() => (
+      </Route>
+      <Route path="/gantt">
         <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
-      )} />
-      <Route path="/schedule" component={() => (
+      </Route>
+      <Route path="/schedule">
         <FeatureAccessGate feature="project_scheduling" previewRole={previewRole}><GanttChartPage /></FeatureAccessGate>
-      )} />
-      <Route path="/floor-plans" component={() => { window.location.replace('/working-drawings'); return null; }} />
-      <Route path="/vendors" component={() => (
+      </Route>
+      <Route path="/floor-plans" component={FloorPlansRedirect} />
+      <Route path="/vendors">
         <FeatureAccessGate feature="vendors" previewRole={previewRole}><VendorsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/quotes" component={() => (
+      </Route>
+      <Route path="/quotes">
         <FeatureAccessGate feature="comparative_quotes" previewRole={previewRole}><QuotesPage /></FeatureAccessGate>
-      )} />
-      <Route path="/unit-rates" component={() => (
+      </Route>
+      <Route path="/unit-rates">
         <FeatureAccessGate feature="unit_rate_quotes" previewRole={previewRole}><UnitRatesPage /></FeatureAccessGate>
-      )} />
-      <Route path="/templates" component={() => (
+      </Route>
+      <Route path="/templates">
         <FeatureAccessGate feature="quote_templates" previewRole={previewRole}><TemplatesPage /></FeatureAccessGate>
-      )} />
-      <Route path="/templates/:id" component={() => (
+      </Route>
+      <Route path="/templates/:id">
         <FeatureAccessGate feature="quote_templates" previewRole={previewRole}><TemplateViewPage /></FeatureAccessGate>
-      )} />
-      <Route path="/import" component={() => (
+      </Route>
+      <Route path="/import">
         <FeatureAccessGate feature="import_quotes" previewRole={previewRole}><ImportPage /></FeatureAccessGate>
-      )} />
-      <Route path="/accounts" component={() => (
+      </Route>
+      <Route path="/accounts">
         <FeatureAccessGate feature="accounts" previewRole={previewRole}><AccountsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/catalogue" component={() => (
+      </Route>
+      <Route path="/catalogue">
         <FeatureAccessGate feature="catalogues" previewRole={previewRole}><CataloguePage /></FeatureAccessGate>
-      )} />
-      <Route path="/specifications" component={() => (
+      </Route>
+      <Route path="/specifications">
         <FeatureAccessGate feature="specifications" previewRole={previewRole}><SpecificationsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/meeting-minutes" component={() => (
+      </Route>
+      <Route path="/meeting-minutes">
         <FeatureAccessGate feature="meeting_minutes" previewRole={previewRole}><MeetingMinutesPage /></FeatureAccessGate>
-      )} />
-      <Route path="/progress-reports" component={() => (
+      </Route>
+      <Route path="/progress-reports">
         <FeatureAccessGate feature="progress_reports" previewRole={previewRole}><ProgressReportsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/works-orders" component={() => (
+      </Route>
+      <Route path="/works-orders">
         <FeatureAccessGate feature="works_orders" previewRole={previewRole}><WorksOrdersPage /></FeatureAccessGate>
-      )} />
-      <Route path="/moodboards" component={() => (
+      </Route>
+      <Route path="/moodboards">
         <FeatureAccessGate feature="moodboards" previewRole={previewRole}><MoodboardsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/working-drawings" component={() => (
+      </Route>
+      <Route path="/working-drawings">
         <FeatureAccessGate feature="working_drawings" previewRole={previewRole}><WorkingDrawingsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/permission-drawings" component={() => (
+      </Route>
+      <Route path="/permission-drawings">
         <FeatureAccessGate feature="permission_drawings" previewRole={previewRole}><PermissionDrawingsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/concept-drawings" component={() => (
+      </Route>
+      <Route path="/concept-drawings">
         <FeatureAccessGate feature="concept_drawings" previewRole={previewRole}><ConceptDrawingsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/renders" component={() => (
+      </Route>
+      <Route path="/renders">
         <FeatureAccessGate feature="renders" previewRole={previewRole}><RendersPage /></FeatureAccessGate>
-      )} />
-      <Route path="/ai-renders" component={() => (
+      </Route>
+      <Route path="/ai-renders">
         <FeatureAccessGate feature="ai_renders" previewRole={previewRole}><AIRendersPage /></FeatureAccessGate>
-      )} />
-      <Route path="/asset-ingestion" component={() => (
+      </Route>
+      <Route path="/asset-ingestion">
         <FeatureAccessGate feature="asset_ingestion" previewRole={previewRole}><AssetIngestionPage /></FeatureAccessGate>
-      )} />
-      <Route path="/ai-assistant" component={() => (
+      </Route>
+      <Route path="/ai-assistant">
         <FeatureAccessGate feature="design_intelligence" previewRole={previewRole}><AIAssistantPage /></FeatureAccessGate>
-      )} />
-      <Route path="/project-brief" component={() => (
+      </Route>
+      <Route path="/project-brief">
         <FeatureAccessGate feature="project_brief" previewRole={previewRole}><ProjectBriefPage /></FeatureAccessGate>
-      )} />
-      <Route path="/sops" component={() => (
+      </Route>
+      <Route path="/sops">
         <FeatureAccessGate feature="sops" previewRole={previewRole}><SOPsPage /></FeatureAccessGate>
-      )} />
-      <Route path="/chat" component={() => (
+      </Route>
+      <Route path="/chat">
         <FeatureAccessGate feature="chat" previewRole={previewRole}><ProjectChatPage /></FeatureAccessGate>
-      )} />
-      <Route path="/accessories-checklist" component={() => (
+      </Route>
+      <Route path="/accessories-checklist">
         <FeatureAccessGate feature="accessories_checklist" previewRole={previewRole}><AccessoriesChecklistPage /></FeatureAccessGate>
-      )} />
+      </Route>
       {/* Non-feature-gated routes — governed by existing role rules */}
-      <Route path="/client-access" component={() => (
-        readOnlyPreview || externalAgency
+      <Route path="/client-access">
+        {readOnlyPreview || externalAgency
           ? <AccessDenied message="Administration pages are not available during a team member preview." />
-          : <ClientAccessPage />
-      )} />
+          : <ClientAccessPage />}
+      </Route>
       <Route path="/user-guide" component={UserGuidePage} />
-      <Route path="/settings" component={() => (
-        readOnlyPreview || previewRole === "project_manager" || externalAgency
+      <Route path="/settings">
+        {readOnlyPreview || previewRole === "project_manager" || externalAgency
           ? <AccessDenied message="Workspace Settings are not available during a team member preview." />
-          : <SettingsPage />
-      )} />
+          : <SettingsPage />}
+      </Route>
       <Route path="/account" component={AccountPage} />
-      <Route path="/superadmin" component={() => (
-        readOnlyPreview
+      <Route path="/superadmin">
+        {readOnlyPreview
           ? <AccessDenied message="Administration pages are not available during a team member preview." />
-          : <SuperAdminPage />
-      )} />
+          : <SuperAdminPage />}
+      </Route>
       <Route component={NotFound} />
     </Switch>
     </Suspense>

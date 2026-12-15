@@ -643,7 +643,7 @@ export default function MoodboardsPage() {
       setTags("");
       setCanvaLink("");
       setExternalLinkTitle("");
-      setSelectedProjectId("");
+      if (filterProjectId) setSelectedProjectId(filterProjectId);
       setSelectedFolder("");
       setSelectedRoomType("");
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -945,7 +945,7 @@ export default function MoodboardsPage() {
       setDescription("");
       setTags("");
       setCanvaLink("");
-      setSelectedProjectId("");
+      if (filterProjectId) setSelectedProjectId(filterProjectId);
       setSelectedFolder("");
       setSelectedRoomType("");
       if (fileInputRef.current) fileInputRef.current.value = "";

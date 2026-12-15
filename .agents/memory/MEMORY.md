@@ -52,3 +52,4 @@
 - [Scheduling simplicity](scheduling-simplicity-policy.md) — preserve checklist hierarchy and original commitments; no duplicate module, mandatory dependencies or extra approval workflows.
 - [SheetJS native ESM](xlsx-native-esm.md) — namespace imports can omit SSF in production even when development tests pass; test numeric Excel dates in native Node.
 - [Brand domain preference](brand-domain-preference.md) — always refer to the live app URL as pixelcraftdesigns.com rather than olympikdesign.com.
+- [Wouter route JSX children](wouter-route-remounts.md) — never pass inline arrow functions to wouter Route component prop; background polls and post-save refreshes remount the page and reset the selected project.
