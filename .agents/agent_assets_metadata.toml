@@ -206,3 +206,17 @@ mtime_ms = 1797391266145
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/9e41445c-bb84-47a9-8cc1-a5da8f8b6978/73030bd2-1955-4d67-84dc-171e2090b23f"
 storage_version_token = "1797391296105034"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "rM3yYbxA8izWwPWpHOhys"
+uri = "file://generated-artifacts/Pixelcraft_BOQ_System_User_Manual.pdf"
+type = "pdf"
+title = "BOQ & Cost Estimation User Guide (6 pages)"
+description = "Complete studio guide to building or uploading BOQs, reviewing quantities and rate sources, matching comparable vendor offers, tendering unpriced BOQs with Rev 0/1/2 tracking, selecting winners for Project Cost, saving immutable snapshots, and exporting 8 report types."
+logical_id = "cb352edf-6641-4a91-b7b0-12bf6475bc47"
+content_hash = "sha256:4591f7f2b2f67f75a77410d63ed8aad13389d8408be10a02264fb02ce71ee1ed"
+size = 27573
+mtime_ms = 1797393506045
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/cb352edf-6641-4a91-b7b0-12bf6475bc47/5a5fe9f5-4e1b-4521-b465-123a26e95dca"
+storage_version_token = "1797393528264312"
+content_type = "application/pdf"
