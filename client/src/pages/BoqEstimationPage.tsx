@@ -140,6 +140,12 @@ export default function BoqEstimationPage() {
       ...structuredClone(selectedDoc.current.payload), id: selectedDoc.id, expectedRevision: selectedDoc.currentRevision,
     });
   }, [selectedDoc?.id, selectedDoc?.currentRevision]);
+  useEffect(() => {
+    if (!selectedId && !draft && documents.length > 0) {
+      const firstActive = documents.find(d => d.status !== "archived");
+      if (firstActive) setSelectedId(firstActive.id);
+    }
+  }, [documents, selectedId, draft]);
   useEffect(() => { setRfqItems([]); }, [selectedDoc?.id, selectedDoc?.currentRevision]);
   useEffect(() => {
     setSelectedId("");
@@ -224,6 +230,9 @@ export default function BoqEstimationPage() {
   const documentNames = useMemo(() => Object.fromEntries(documents.map(doc => [doc.id, `${doc.number} · ${doc.title}`])), [documents]);
   const suggestedMatches = (workspace as unknown as { suggestedMatches?: Array<{ documentId: string; quoteId: string; score: number }> } | undefined)?.suggestedMatches ?? [];
 
+  function scrollToEditor() {
+    window.requestAnimationFrame(() => document.getElementById("boq-document-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
   function openEstimateDocument(documentId: string) {
     if (documentId === "draft") return;
     if (hasUnsavedDocumentEdits && documentId !== selectedDoc?.id) {
@@ -231,7 +240,7 @@ export default function BoqEstimationPage() {
       return;
     }
     setSelectedId(documentId);
-    window.requestAnimationFrame(() => document.getElementById("boq-document-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    scrollToEditor();
   }
   function toggleEstimateGroup(key: string) {
     setExpandedEstimateGroups(current => {
@@ -277,13 +286,15 @@ export default function BoqEstimationPage() {
         title: file.name.replace(/\.[^.]+$/, ""), status: "draft", categoryId: "", subcategoryId: "", room: "",
         sourceToken: extraction.sourceToken, items: extraction.items.length ? extraction.items.map(normalizeLineQuotes) : [newBoqLine()],
       };
-      setDraft(next); setSelectedId(""); setUploadWarnings(extraction.warnings); setNotice("Extraction is a draft. Review every line, then save a revision.");
+      setDraft(next); setSelectedId(""); setUploadWarnings(extraction.warnings); setWorkspaceTab("estimate"); setNotice("Extraction is a draft. Review every line below, then click Save revision.");
+      scrollToEditor();
     });
     return result;
   }
   function createBlank() {
-    setSelectedId(""); setUploadWarnings([]);
+    setSelectedId(""); setUploadWarnings([]); setWorkspaceTab("estimate");
     setDraft({ number: `BOQ-${new Date().getFullYear()}-${String(documents.length + 1).padStart(3, "0")}`, title: "Untitled BOQ", status: "draft", categoryId: "", subcategoryId: "", room: "", items: [newBoqLine()] });
+    scrollToEditor();
   }
   async function openHistory(doc: BoqDocumentView) {
     const result = await guarded("history", () => boq.getRevisions(doc.id), revisions => { setHistory(revisions); setHistoryOpen(true); });
@@ -415,15 +426,16 @@ export default function BoqEstimationPage() {
       </div>
       {preview?.warnings?.length ? <details className="rounded-lg border border-amber-300/70 bg-amber-50/50 p-3 text-sm text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><summary className="cursor-pointer font-medium"><AlertTriangle className="mr-2 inline h-4 w-4" />Calculation notes ({preview.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-6">{preview.warnings.map((warning, i) => <li key={`${warning}-${i}`}>{warning}</li>)}</ul></details> : null}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(300px,370px)_minmax(0,1fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(280px,350px)_minmax(0,1fr)]">
         <section className="space-y-3 rounded-lg border bg-card p-3 md:p-4">
-          <div className="flex items-center justify-between gap-2"><div><h2 className="font-semibold">Project BOQ library</h2><p className="text-xs text-muted-foreground">Search and filter reviewed documents</p></div><Button size="sm" onClick={createBlank}><Plus className="mr-1.5 h-4 w-4" />New</Button></div>
+          <div className="flex items-center justify-between gap-2"><div><h2 className="font-semibold">Project BOQ library</h2><p className="text-xs text-muted-foreground">Click any BOQ to review and edit lines</p></div><Button size="sm" onClick={createBlank}><Plus className="mr-1.5 h-4 w-4" />New</Button></div>
           <label className="relative block"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search title, item or specification" className="pl-9" /></label>
           <div className="grid grid-cols-2 gap-2"><Select value={categoryFilter} onValueChange={setCategoryFilter}><SelectTrigger aria-label="Filter by category"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categories.map(c => <SelectItem key={c.id} value={c.id}>{c.parentId ? `↳ ${c.name}` : c.name}</SelectItem>)}</SelectContent></Select><Select value={roomFilter} onValueChange={setRoomFilter}><SelectTrigger aria-label="Filter by room"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All rooms</SelectItem>{rooms.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent></Select><Select value={authorFilter} onValueChange={setAuthorFilter}><SelectTrigger aria-label="Filter by designer"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All designers</SelectItem>{Array.from(new Set(documents.map(d=>d.current.authorName))).map(author=><SelectItem key={author} value={author}>{author}</SelectItem>)}</SelectContent></Select><Select value={vendorFilter} onValueChange={setVendorFilter}><SelectTrigger aria-label="Filter by vendor"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All vendors</SelectItem>{workspace.vendors.map(v=><SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent></Select><Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger aria-label="Filter by status"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{statusOptions.map(s=><SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent></Select><Select value={revisionFilter} onValueChange={setRevisionFilter}><SelectTrigger aria-label="Filter by revision"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All revisions</SelectItem>{Array.from(new Set(documents.map(d=>String(d.currentRevision)))).sort((a,b)=>Number(b)-Number(a)).map(revision=><SelectItem key={revision} value={revision}>Revision {revision}</SelectItem>)}</SelectContent></Select></div>
           <div className="flex flex-wrap gap-1 rounded-md bg-muted/60 p-1" role="group" aria-label="Estimate view">{(["category", "room", "consolidated"] as const).map(mode => <button key={mode} onClick={() => setViewMode(mode)} className={`flex-1 rounded px-2 py-1.5 text-xs capitalize ${viewMode === mode ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}>{mode}</button>)}</div>
           {documents.length === 0 ? <div className="rounded-md border border-dashed p-6 text-center"><FileText className="mx-auto mb-2 h-6 w-6 text-muted-foreground" /><p className="text-sm font-medium">No BOQs yet</p><p className="mt-1 text-xs text-muted-foreground">Upload a quantity schedule or start a reviewed document.</p></div> : filteredDocs.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No documents match these filters.</p> : <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">{filteredDocs.map(doc => {
             const docTender = workspace.tenders?.[doc.id];
-            return <button key={doc.id} onClick={() => setSelectedId(doc.id)} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/50 ${selectedId === doc.id ? "border-primary/50 bg-primary/5" : "bg-background"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{doc.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{doc.number} · Rev {doc.currentRevision}</p></div><Badge variant={doc.status === "approved" ? "default" : "secondary"}>{doc.status}</Badge></div><div className="mt-3 flex justify-between gap-2 text-xs text-muted-foreground"><span>{doc.current.payload.items.length} lines · {doc.current.authorName}</span><span>{money(calculateBoqEstimate([{ id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items }], workspace.settings).total)}</span></div>{docTender && (docTender.invitedCount > 0 || docTender.selectedProjectVendorId) && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">{docTender.selectedProjectVendorId ? <Badge className="bg-emerald-600 text-[10px] text-white hover:bg-emerald-600">Quote selected</Badge> : <Badge variant="outline" className="text-[10px]">{docTender.quotedVendorCount}/{docTender.invitedCount} quoted</Badge>}</div>}</button>;
+            const isOpen = selectedId === doc.id;
+            return <button key={doc.id} onClick={() => { setSelectedId(doc.id); scrollToEditor(); }} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/50 ${isOpen ? "border-primary/50 bg-primary/5" : "bg-background"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{doc.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{doc.number} · Rev {doc.currentRevision}</p></div><Badge variant={doc.status === "approved" ? "default" : "secondary"}>{doc.status}</Badge></div><div className="mt-3 flex justify-between gap-2 text-xs text-muted-foreground"><span>{doc.current.payload.items.length} lines · {doc.current.authorName}</span><span>{money(calculateBoqEstimate([{ id: doc.id, status: doc.status, items: doc.current.payload.items, originalItems: doc.initial?.payload.items }], workspace.settings).total)}</span></div><div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">{docTender && (docTender.invitedCount > 0 || docTender.selectedProjectVendorId) ? (docTender.selectedProjectVendorId ? <Badge className="bg-emerald-600 text-[10px] text-white hover:bg-emerald-600">Quote selected</Badge> : <Badge variant="outline" className="text-[10px]">{docTender.quotedVendorCount}/{docTender.invitedCount} quoted</Badge>) : <span />}<span className={`font-medium ${isOpen ? "text-primary" : "text-muted-foreground"}`}>{isOpen ? "Reviewing now" : "Review & edit →"}</span></div></button>;
           })}</div>}
           <div className="grid grid-cols-2 gap-2 border-t pt-3">
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted"><Upload className="h-4 w-4" />Upload BOQ<input type="file" accept=".xlsx,.xls,.csv,.pdf,.doc,.docx" className="sr-only" onChange={e => { void startUpload(e.target.files?.[0]); e.currentTarget.value = ""; }} /></label>
