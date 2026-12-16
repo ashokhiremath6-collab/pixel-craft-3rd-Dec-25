@@ -178,3 +178,31 @@ mtime_ms = 1797357112235
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/78de283c-94a8-4a4c-be56-f96adfcfd3ce/0dcd4dab-a779-4886-bb33-4fe3bd70296a"
 storage_version_token = "1797357139627471"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "e2nhyoBspdPQuq-dVQ2Yn"
+uri = "file://generated-artifacts/Pixelcraft_Payment_System_Designer_Manual.pdf"
+type = "pdf"
+title = "Payment System Manual — Designers & Studio Team (5 pages)"
+description = "Studio guide covering vendor bank/UPI setup, sending payment requests, verifying UTRs, Direct Confirm, accounting safeguards, worked 3BHK ledger example, and troubleshooting."
+logical_id = "b0b7c195-af4c-4e99-8a71-b75ff1527f54"
+content_hash = "sha256:1fd4b0a4971852ed92a42d48f9b37851f5ff8b7dfc197339f2ceb7192f281b90"
+size = 22107
+mtime_ms = 1797391266097
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/b0b7c195-af4c-4e99-8a71-b75ff1527f54/504c620d-9559-44ed-9daf-98a4c5fa8560"
+storage_version_token = "1797391294779304"
+content_type = "application/pdf"
+
+[[outputs]]
+id = "AJP6-Jb51lOaJ8CN3SKsl"
+uri = "file://generated-artifacts/Pixelcraft_Payment_System_Client_Manual.pdf"
+type = "pdf"
+title = "Client Vendor Payment Guide — For Clients (4 pages)"
+description = "Client-ready guide covering how to open payment links (no login needed), pay with zero fees via Net Banking, UPI/GPay, or Corporate CSV, submit UTR/GPay IDs, track status in the Client Portal, and FAQs."
+logical_id = "9e41445c-bb84-47a9-8cc1-a5da8f8b6978"
+content_hash = "sha256:de7cbcb08ed9bcaa2d6c0d2546039f24f5ec93e5a68c99021b8251f6b5d9202e"
+size = 17247
+mtime_ms = 1797391266145
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:210b8442-4fe8-4b47-9541-b0d29770d286/9e41445c-bb84-47a9-8cc1-a5da8f8b6978/73030bd2-1955-4d67-84dc-171e2090b23f"
+storage_version_token = "1797391296105034"
+content_type = "application/pdf"
