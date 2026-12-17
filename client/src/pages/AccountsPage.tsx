@@ -2,6 +2,7 @@ import { FileViewerModal } from "@/components/FileViewerModal";
 import { VendorGpayQrUpload } from "@/components/VendorGpayQrUpload";
 import { GpayQrImage } from "@/components/GpayQrImage";
 import { PaymentEmailSearch } from "@/components/PaymentEmailSearch";
+import { FeatureHint } from "@/components/FeatureHint";
 import { useState, useEffect, useRef } from "react";
 import { useSearch } from "wouter";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
@@ -1044,7 +1045,9 @@ export default function AccountsPage() {
 
       <Tabs defaultValue="ledger" className="space-y-3">
         <TabsList>
-          <TabsTrigger value="ledger" data-testid="tab-vendor-ledger">Vendor Ledger</TabsTrigger>
+          <FeatureHint id="accounts_vendor_ledger" side="bottom" align="start">
+            <TabsTrigger value="ledger" data-testid="tab-vendor-ledger">Vendor Ledger</TabsTrigger>
+          </FeatureHint>
           <TabsTrigger value="summary" data-testid="tab-payments-summary">Payments Summary</TabsTrigger>
           {canManagePaymentRequests && (
             <TabsTrigger value="requests">
@@ -1195,17 +1198,19 @@ export default function AccountsPage() {
             {canManageAccounts && (
               <>
                 {/* Request Payment Button */}
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setPaymentRequestVendorId(selectedVendorId || "");
-                    paymentRequestForm.reset({ vendorId: selectedVendorId || "", projectId: "", description: "" });
-                    setRequestPaymentOpen(true);
-                  }}
-                >
-                  <SendHorizonal className="h-4 w-4 mr-2" />
-                  Request Payment
-                </Button>
+                <FeatureHint id="accounts_request_payment" side="bottom" align="end">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setPaymentRequestVendorId(selectedVendorId || "");
+                      paymentRequestForm.reset({ vendorId: selectedVendorId || "", projectId: "", description: "" });
+                      setRequestPaymentOpen(true);
+                    }}
+                  >
+                    <SendHorizonal className="h-4 w-4 mr-2" />
+                    Request Payment
+                  </Button>
+                </FeatureHint>
 
                 {/* Edit Payment Details Button */}
                 <Button
@@ -2061,19 +2066,21 @@ export default function AccountsPage() {
                               </div>
                             )}
                             {(pr.status === 'pending' || pr.status === 'acknowledged') && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  setDirectConfirmDialog(pr);
-                                  setDirectConfirmDate(format(new Date(), 'yyyy-MM-dd'));
-                                  setDirectConfirmUtr("");
-                                  setDirectConfirmNotes("");
-                                }}
-                              >
-                                <CheckCircle2 className="h-4 w-4 mr-1.5" />
-                                Mark as Paid
-                              </Button>
+                              <FeatureHint id="accounts_direct_confirm" side="top" align="end">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setDirectConfirmDialog(pr);
+                                    setDirectConfirmDate(format(new Date(), 'yyyy-MM-dd'));
+                                    setDirectConfirmUtr("");
+                                    setDirectConfirmNotes("");
+                                  }}
+                                >
+                                  <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                                  Mark as Paid
+                                </Button>
+                              </FeatureHint>
                             )}
                             {pr.status !== 'confirmed' && (
                               <DropdownMenu>

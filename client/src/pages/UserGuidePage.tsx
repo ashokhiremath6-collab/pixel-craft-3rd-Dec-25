@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearch } from "wouter";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -480,7 +481,27 @@ const sections: Section[] = [
 ];
 
 export default function UserGuidePage() {
-  const [activeId, setActiveId] = useState("overview");
+  const search = useSearch();
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const resolveSectionFromSearch = (queryStr: string) => {
+    const params = new URLSearchParams(queryStr);
+    const requested = params.get("section");
+    if (requested && sections.some((s) => s.id === requested)) return requested;
+    return "overview";
+  };
+
+  const [activeId, setActiveId] = useState(() =>
+    typeof window !== "undefined" ? resolveSectionFromSearch(window.location.search) : "overview"
+  );
+
+  useEffect(() => {
+    const target = resolveSectionFromSearch(search || (typeof window !== "undefined" ? window.location.search : ""));
+    if (target && sections.some((s) => s.id === target)) {
+      setActiveId(target);
+      contentRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [search]);
+
   const activeSection = sections.find((s) => s.id === activeId) ?? sections[0];
 
   return (
@@ -529,7 +550,7 @@ export default function UserGuidePage() {
           )}
         </div>
         <ScrollArea className="flex-1">
-          <div className="px-6 py-6 max-w-2xl">
+          <div ref={contentRef} className="px-6 py-6 max-w-2xl">
             {activeSection.content}
           </div>
         </ScrollArea>

@@ -7,7 +7,9 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
-import { Bell, User } from "lucide-react";
+import { Bell, Lightbulb, User } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { useFeatureHints } from "@/hooks/useFeatureHints";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -75,6 +77,7 @@ export default function AccountPage() {
   });
 
   const { handleChange: handleNotifChange, optimisticOverrides } = useNotifPrefBatcher();
+  const { enabled: hintsEnabled, setEnabled: setHintsEnabled } = useFeatureHints();
 
   const isAdmin = currentUser?.role === "admin";
 
@@ -235,6 +238,35 @@ export default function AccountPage() {
                 </div>
               );
             })}
+          </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Lightbulb className="h-5 w-5 text-amber-500" />
+            Feature Hints
+          </CardTitle>
+          <CardDescription>
+            Linger on any sidebar item or key button to see a plain-English explanation of what it does and how to use it.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <label htmlFor="account-feature-hints-switch" className="text-sm font-medium cursor-pointer">
+                Show Feature Hints on hover
+              </label>
+              <p className="text-sm text-muted-foreground">
+                Helpful for new team members. Turn off anytime if you already know your way around Pixelcraft.
+              </p>
+            </div>
+            <Switch
+              id="account-feature-hints-switch"
+              checked={hintsEnabled}
+              onCheckedChange={setHintsEnabled}
+              data-testid="account-feature-hints-switch"
+            />
           </div>
         </CardContent>
       </Card>

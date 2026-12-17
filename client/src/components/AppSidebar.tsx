@@ -1,6 +1,10 @@
 import { useState, useEffect } from "react";
 import { Building2, Users, BarChart3, Settings, Home, FileText, Upload, Map, UserCheck, ImageIcon, PenTool, Sparkles, GanttChart, DollarSign, Wallet, BookOpen, Calendar, FileSignature, Wand2, Camera, BrainCircuit, User, Receipt, ClipboardList, Lightbulb, PackageCheck, ChevronDown, Check, MessageSquare, HelpCircle, Bug } from "lucide-react";
 import { BugReportDialog } from "@/components/BugReportDialog";
+import { FeatureHint } from "@/components/FeatureHint";
+import { useFeatureHints } from "@/hooks/useFeatureHints";
+import { Switch } from "@/components/ui/switch";
+import type { FeatureHintKey } from "@/lib/featureHelpContent";
 import {
   Sidebar,
   SidebarContent,
@@ -34,6 +38,8 @@ interface NavigationItem {
   icon: typeof Home;
   /** Feature key — if set, item is filtered by allowedFeatures. */
   feature?: ProjectFeatureKey;
+  /** Optional explicit FeatureHint key when no project feature key applies. */
+  hintKey?: FeatureHintKey;
 }
 
 /**
@@ -81,13 +87,13 @@ const projectBriefItem: NavigationItem = {
 
 /** Settings — admin/designer only, no feature key */
 const settingsItems: NavigationItem[] = [
-  { title: "Settings", url: "/settings", icon: Settings },
+  { title: "Settings", url: "/settings", icon: Settings, hintKey: "settings" },
 ];
 
 /** Account, User Guide — always visible, no feature key */
 const accountItems: NavigationItem[] = [
-  { title: "Account",    url: "/account",    icon: User },
-  { title: "User Guide", url: "/user-guide", icon: HelpCircle },
+  { title: "Account",    url: "/account",    icon: User,       hintKey: "account" },
+  { title: "User Guide", url: "/user-guide", icon: HelpCircle, hintKey: "user_guide" },
 ];
 
 interface OrgSummary {
@@ -110,6 +116,7 @@ export function AppSidebar({
   const { user } = useAuth();
   const [logoError, setLogoError] = useState(false);
   const [bugReportOpen, setBugReportOpen] = useState(false);
+  const { enabled: hintsEnabled, setEnabled: setHintsEnabled } = useFeatureHints();
   const queryClient = useQueryClient();
 
   const role = previewRole || ((user as any)?.role as string | undefined);
@@ -190,26 +197,36 @@ export function AppSidebar({
   const renderMenuItems = (items: NavigationItem[], badgeCounts: Record<string, number> = {}) =>
     items.map((item) => {
       const badge = badgeCounts[item.url] ?? 0;
+      const hintId = item.hintKey ?? item.feature;
+      const button = (
+        <SidebarMenuButton
+          asChild
+          data-active={location === item.url}
+          data-testid={`sidebar-link-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+        >
+          <Link href={item.url} onClick={handleLinkClick}>
+            <item.icon />
+            <span className="flex-1">{item.title}</span>
+            {badge > 0 && (
+              <span
+                className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground"
+                data-testid={`badge-${item.url.replace(/\//g, '')}-count`}
+              >
+                {badge > 99 ? "99+" : badge}
+              </span>
+            )}
+          </Link>
+        </SidebarMenuButton>
+      );
       return (
         <SidebarMenuItem key={item.title}>
-          <SidebarMenuButton
-            asChild
-            data-active={location === item.url}
-            data-testid={`sidebar-link-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
-          >
-            <Link href={item.url} onClick={handleLinkClick}>
-              <item.icon />
-              <span className="flex-1">{item.title}</span>
-              {badge > 0 && (
-                <span
-                  className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-destructive-foreground"
-                  data-testid={`badge-${item.url.replace(/\//g, '')}-count`}
-                >
-                  {badge > 99 ? "99+" : badge}
-                </span>
-              )}
-            </Link>
-          </SidebarMenuButton>
+          {hintId ? (
+            <FeatureHint id={hintId} side="right" className="flex items-center w-full" onGuideNavigate={handleLinkClick}>
+              {button}
+            </FeatureHint>
+          ) : (
+            button
+          )}
         </SidebarMenuItem>
       );
     });
@@ -297,12 +314,14 @@ export function AppSidebar({
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem>
-                  <SidebarMenuButton asChild data-active={location === "/project-brief"} data-testid="sidebar-link-project-brief">
-                    <Link href="/project-brief" onClick={handleLinkClick}>
-                      <FileText />
-                      <span>Briefs &amp; Proposals</span>
-                    </Link>
-                  </SidebarMenuButton>
+                  <FeatureHint id="project_brief" side="right" className="flex items-center w-full" onGuideNavigate={handleLinkClick}>
+                    <SidebarMenuButton asChild data-active={location === "/project-brief"} data-testid="sidebar-link-project-brief">
+                      <Link href="/project-brief" onClick={handleLinkClick}>
+                        <FileText />
+                        <span>Briefs &amp; Proposals</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </FeatureHint>
                 </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroupContent>
@@ -325,16 +344,18 @@ export function AppSidebar({
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem>
-                  <SidebarMenuButton
-                    asChild
-                    data-active={location === "/client-access"}
-                    data-testid="sidebar-link-client-access"
-                  >
-                    <Link href="/client-access" onClick={handleLinkClick}>
-                      <UserCheck />
-                      <span>Client Access</span>
-                    </Link>
-                  </SidebarMenuButton>
+                  <FeatureHint id="client_access" side="right" className="flex items-center w-full" onGuideNavigate={handleLinkClick}>
+                    <SidebarMenuButton
+                      asChild
+                      data-active={location === "/client-access"}
+                      data-testid="sidebar-link-client-access"
+                    >
+                      <Link href="/client-access" onClick={handleLinkClick}>
+                        <UserCheck />
+                        <span>Client Access</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </FeatureHint>
                 </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroupContent>
@@ -343,6 +364,24 @@ export function AppSidebar({
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          <SidebarMenuItem>
+            <div
+              className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
+              data-testid="sidebar-feature-hints-toggle"
+            >
+              <label htmlFor="sidebar-hints-switch" className="flex items-center gap-2 cursor-pointer select-none">
+                <Lightbulb className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                <span>Feature Hints</span>
+              </label>
+              <Switch
+                id="sidebar-hints-switch"
+                checked={hintsEnabled}
+                onCheckedChange={setHintsEnabled}
+                aria-label="Toggle Feature Hints"
+                className="scale-90"
+              />
+            </div>
+          </SidebarMenuItem>
           {renderMenuItems(accountItems)}
           {isAdminOrDesigner && !readOnlyPreview && renderMenuItems(settingsItems)}
           <SidebarMenuItem>

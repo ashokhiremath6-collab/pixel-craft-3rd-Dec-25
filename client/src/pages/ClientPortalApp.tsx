@@ -3,6 +3,10 @@ import { applicable, normalizedStatus, STATUS_LABELS } from "@shared/scheduling"
 import { PaymentEmailSearch } from "@/components/PaymentEmailSearch";
 import { GpayQrImage } from "@/components/GpayQrImage";
 import { PaymentOptionsPanel } from "@/components/PaymentOptionsPanel";
+import { FeatureHint } from "@/components/FeatureHint";
+import { useFeatureHints } from "@/hooks/useFeatureHints";
+import { Switch } from "@/components/ui/switch";
+import type { ClientPortalHintKey } from "@/lib/featureHelpContent";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -2925,6 +2929,7 @@ export default function ClientPortalApp({
   onExitPreview?: () => void;
 } = {}) {
   const { user, logout } = useAuth();
+  const { enabled: hintsEnabled, setEnabled: setHintsEnabled } = useFeatureHints();
   const [logoError, setLogoError] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(() => {
     if (previewMode && typeof window !== 'undefined') {
@@ -3158,15 +3163,22 @@ export default function ClientPortalApp({
                 <SidebarMenu>
                   {visibleTabs.map(tab => (
                     <SidebarMenuItem key={tab.id}>
-                      <SidebarMenuButton
-                        isActive={activeTab === tab.id}
-                        onClick={() => setActiveTab(tab.id)}
-                        tooltip={tab.label}
-                        className="cursor-pointer"
+                      <FeatureHint
+                        id={`client_${tab.id}` as ClientPortalHintKey}
+                        side="right"
+                        hideGuideLink
+                        className="flex items-center w-full"
                       >
-                        <tab.icon />
-                        <span>{tab.label}</span>
-                      </SidebarMenuButton>
+                        <SidebarMenuButton
+                          isActive={activeTab === tab.id}
+                          onClick={() => setActiveTab(tab.id)}
+                          tooltip={tab.label}
+                          className="cursor-pointer"
+                        >
+                          <tab.icon />
+                          <span>{tab.label}</span>
+                        </SidebarMenuButton>
+                      </FeatureHint>
                     </SidebarMenuItem>
                   ))}
                   {!isUnlocked && (
@@ -3183,8 +3195,20 @@ export default function ClientPortalApp({
             </SidebarGroup>
           </SidebarContent>
 
-          {projects.length > 1 && (
-            <SidebarFooter className="border-t px-3 py-3">
+          <SidebarFooter className="border-t px-3 py-2.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+              <label htmlFor="client-hints-switch" className="cursor-pointer select-none">
+                Feature Hints
+              </label>
+              <Switch
+                id="client-hints-switch"
+                checked={hintsEnabled}
+                onCheckedChange={setHintsEnabled}
+                aria-label="Toggle Feature Hints"
+                className="scale-90"
+              />
+            </div>
+            {projects.length > 1 && (
               <Select
                 value={effectiveProjectId}
                 onValueChange={v => {
@@ -3202,8 +3226,8 @@ export default function ClientPortalApp({
                   ))}
                 </SelectContent>
               </Select>
-            </SidebarFooter>
-          )}
+            )}
+          </SidebarFooter>
         </Sidebar>
 
         {/* ── MAIN AREA ── */}

@@ -1,5 +1,6 @@
 import { useState, useMemo, Fragment, useRef, useEffect } from "react";
 import { sortProjectsForDropdown } from "@/lib/projectSort";
+import { FeatureHint } from "@/components/FeatureHint";
 import { useLocation, useSearch } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -1010,12 +1011,14 @@ export function LegacyScheduleTools() {
                     setSelectedFile(null);
                   }
                 }}>
-                  <DialogTrigger asChild>
-                    <Button size="sm" variant="outline" data-testid="button-import-schedule-header">
-                      <Upload className="h-4 w-4 mr-2" />
-                      Import Schedule
-                    </Button>
-                  </DialogTrigger>
+                  <FeatureHint id="scheduling_import_excel" side="bottom" align="end">
+                    <DialogTrigger asChild>
+                      <Button size="sm" variant="outline" data-testid="button-import-schedule-header">
+                        <Upload className="h-4 w-4 mr-2" />
+                        Import Schedule
+                      </Button>
+                    </DialogTrigger>
+                  </FeatureHint>
                   <DialogContent>
                     <DialogHeader>
                       <DialogTitle>Import Schedule for {selectedProject?.projectName}</DialogTitle>
@@ -2297,20 +2300,22 @@ export function LegacyScheduleTools() {
                               <Palette className="h-4 w-4 mr-1" />
                               Designer
                             </Button>
-                            <Button 
-                              size="sm" 
-                              variant="outline"
-                              onClick={() => {
-                                setReimportScheduleId(schedule.id);
-                                reimportInputRef.current?.click();
-                              }}
-                              disabled={reimportMutation.isPending}
-                              title="Re-import edited Designer Export to update tasks"
-                              data-testid={`button-reimport-${schedule.id}`}
-                            >
-                              <Upload className="h-4 w-4 mr-1" />
-                              {reimportMutation.isPending && reimportScheduleId === schedule.id ? 'Updating...' : 'Re-import'}
-                            </Button>
+                            <FeatureHint id="scheduling_reimport_excel" side="top" align="end">
+                              <Button 
+                                size="sm" 
+                                variant="outline"
+                                onClick={() => {
+                                  setReimportScheduleId(schedule.id);
+                                  reimportInputRef.current?.click();
+                                }}
+                                disabled={reimportMutation.isPending}
+                                title="Re-import edited Designer Export to update tasks"
+                                data-testid={`button-reimport-${schedule.id}`}
+                              >
+                                <Upload className="h-4 w-4 mr-1" />
+                                {reimportMutation.isPending && reimportScheduleId === schedule.id ? 'Updating...' : 'Re-import'}
+                              </Button>
+                            </FeatureHint>
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
                                 <Button size="sm" variant="ghost" data-testid={`button-menu-schedule-${schedule.id}`}>
